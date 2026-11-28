@@ -63,7 +63,7 @@ usr/bin/hanoip-ml-abl-slot:hanoip-ml-abl-slot
 usr/bin/hanoip-ml-charge:hanoip-ml-charge
 etc/modprobe.d/hanoip-ml.conf:hanoip-ml.conf
 etc/NetworkManager/conf.d/hanoip-ml.conf:hanoip-ml-networkmanager.conf
-etc/NetworkManager/dispatcher.d/50-hanoip-ml-chrony:hanoip-ml-chrony
+usr/lib/NetworkManager/dispatcher.d/50-hanoip-ml-chrony:hanoip-ml-chrony
 "
 
 # Verify each exists in root-overlay and matches the copy in device package
