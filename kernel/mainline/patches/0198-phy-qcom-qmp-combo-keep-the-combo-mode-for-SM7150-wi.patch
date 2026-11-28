@@ -1,0 +1,32 @@
+From f9871344648596b26f0d4badaa9fc5b2a8087948 Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sat, 28 Nov 2026 00:52:01 -0300
+Subject: [PATCH 198/198] phy: qcom-qmp-combo: keep the combo mode for SM7150
+ without DP
+
+With no DP alternate mode active, the Type-C mux switches the PHY to
+USB3-only (PHY_MODE_CTRL 0x1). The stock tree keeps the combo mode (0x3)
+while the USB 3 host link is up, and the partner in this case (a USB 3
+hub) advertises DP without activating it. Keep USB3DP for SM7150 only;
+the other PHYs keep their behaviour.
+---
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index 5f950f202..3b31dc417 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -4942,6 +4942,9 @@ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_s
+ 			new_mode = QMPPHY_MODE_USB3DP;
+ 			break;
+ 		}
++	} else if (cfg == &sm7150_usb3dpphy_cfg) {
++		/* The stock tree keeps the combo mode (0x3) while a USB 3 host link is up */
++		new_mode = QMPPHY_MODE_USB3DP;
+ 	} else {
+ 		/* No DP SVID => don't care, assume it's just USB3 */
+ 		new_mode = QMPPHY_MODE_USB3_ONLY;
+-- 
+2.56.1
+

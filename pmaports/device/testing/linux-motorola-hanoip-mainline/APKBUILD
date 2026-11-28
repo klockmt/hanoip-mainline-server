@@ -37,7 +37,7 @@ makedepends="
 "
 
 _base_tree=30fd2ef82912c26cf3a58ad0ba6afc375fa851ac # git tree of tag v7.3
-_tree=78962c15ad98fca5331c67b27a02eea7ac23da3a      # v7.3 + the patches (196): 0196 has not booted yet; 195 booted (images 26111302 and 26111303)
+_tree=f7ebb6e34cd3f394a650b01c7f6bf125b44287b7      # v7.3 + the patches (198): 0196-0198 have not booted yet; 195 booted (images 26111302 and 26111303)
 source="
 	https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$pkgver.tar.xz
 	0001-FROMLIST-dt-bindings-cpufreq-qcom-hw-Add-the-SM7150-.patch
@@ -236,6 +236,8 @@ source="
 	0194-media-i2c-add-Motorola-hanoip-camera-sensor-and-VCM-.patch
 	0195-firmware-qcom-add-a-legacy-QSEECOM-transport-for-HLO.patch
 	0196-phy-qcom-qmp-combo-give-SM7150-its-USB-3-tables.patch
+	0197-phy-qcom-qmp-combo-keep-the-SM7150-SIGDET-at-the-sto.patch
+	0198-phy-qcom-qmp-combo-keep-the-combo-mode-for-SM7150-wi.patch
 	config-7.3-hanoip
 	server.config
 	Kbuild
@@ -486,6 +488,8 @@ aecc10a5db7319694d13b844c103fb63bc80a5a7a0a436d51506d48831721c0af822b36b349f5458
 e5426e1efa4f3fe45bb8ebbc7370f62e20c8f1897edb5d1ffd6835d0ec3156a5604ae36164b77de7f0f56b5ee1498ddc58f75ce51a4865ded5b02aa6d761db27  0194-media-i2c-add-Motorola-hanoip-camera-sensor-and-VCM-.patch
 60176f56ea78c830b61dc672c9319019c9b4e0d35400614ad740fd646c95655ef9d8ff72b44b1b8901ee582ebf0d0ad755a3c9e36f3af4f90ecd01475a338a96  0195-firmware-qcom-add-a-legacy-QSEECOM-transport-for-HLO.patch
 bd900c2e541ce69b27e1031d626200c4581176d52fac39976f5ae29464ad5ebb52c52c33e49b3b24653a2bad67a20fa84b622107711f3ca57836eb23477b64d3  0196-phy-qcom-qmp-combo-give-SM7150-its-USB-3-tables.patch
+90acb5e786978a607d48b82f84e0da2bf09f22d21d62e51749546d91bfbe3765d4720cfff67de2c8af668e4af7b9dff5525b5399c7d75754c002e32f2cc389d0  0197-phy-qcom-qmp-combo-keep-the-SM7150-SIGDET-at-the-sto.patch
+8d74a839ce38ade1c8a4a3c925af52b476535f37d4333faebbeee9d080874abd284bdd6d8d97d9d3bfb4ab0a279f8f1d948c9349a3f5cb5cf690a5147e61bcf8  0198-phy-qcom-qmp-combo-keep-the-combo-mode-for-SM7150-wi.patch
 c4b1aa49449dc80b1b261f5853107791904ce2fdec9f7d5b1d54d2ca6764c9a4b89a107724274f142a51b9bdb4b4bef5a48e69df701f1e8e1f56cc6816489f04  config-7.3-hanoip
 b5a2841687f8fc0efcdca9cbf40986e1a4c29ccd3def54d893e91e2887f8f91e1bcb8786f4e3495e8584ea8ef4c330050db57b6a6aeb95060d8b4cc16c1bda91  server.config
 968fdec98e1b098e9f39e9ee9425fbbf5b41f29490be352b34c0497584fecaefbd683ad5abb353844119f621fa49f0145365e2831d51db692a4d04ff44cff659  Kbuild
