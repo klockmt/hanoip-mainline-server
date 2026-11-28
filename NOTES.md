@@ -321,5 +321,27 @@ Decisions, with the options that were left:
   pair. `scripts/test-server-dtb` checks them in the source (it failed before the change) and in the DTB (passes after it).
 - **The phone, read only (2026-11-27):** the Bridgesil USB 2.1 hub `35d6:2510` and the WCH Ethernet are on bus 1 at 480 Mbit/s; bus 2 (the
   SuperSpeed root hub) has no device, so the USB 3 hub `35d6:3510` is not seen.
-- **Not done:** the rails are not in `regulator_summary` yet; RxDetect is not rechecked on the phone (that needs the hub on the cable and a
-  boot the owner agrees to); the supply change is not tested on hardware.
+- **RAM boot with the server tree (2026-11-27, `120b0ae`).** `build-mainline-uboot` with `HANOIP_UBOOT_DT=sm7150-motorola-hanoip-server`,
+  `scripts/reboot-bootloader`, `fastboot boot` of that image: nothing written, back on SSH in about 15 s. The running tree has
+  `vdda-phy-supply` and `vdda-pll-supply` on `phy@88e8000`, and `regulator_summary` lists the PHY as a consumer of `vreg_l4a_0p88` (21 mA)
+  and `vreg_l3c_1p23` (36 mA). Before, only the UFS PHY was on those rails: the supplies are right, but they are not the RxDetect cause.
+- **RxDetect remains with the hub on the phone's Type-C port (same day).** The hub was enumerated once at 217 s after the boot (the
+  WCH Ethernet became `eth0`), then the xHCI was torn down at 225 s and the port went back to the device role. With the USB role forced
+  to `host` (`/sys/class/usb_role/a600000.usb-role-switch/role`), the USB 2.1 hub `35d6:2510` and the Ethernet came up at 480 Mbit/s, the
+  USB 3 hub `35d6:3510` did not appear, and `xhci-hcd.1.auto/ports/port02/portsc` stayed at `Speed=0 Link=RxDetect` for more than 10 s.
+  The PD contract was fine (`SNK_READY` at 5 V). The hub itself links at SuperSpeed on a notebook (5000M), so the problem is on the
+  phone side: the cable polarity or the QMP lane mapping are the next suspects. The TCPM debugfs `log` is read-once, so the attach
+  message with the polarity is lost after one read: read it right after the next attach.
+- **Flip test: RxDetect in both orientations (same day).** The plug was turned 180 degrees and re-attached: the hub came back at 539 s
+  (dmesg), the USB 2.1 hub and the Ethernet at 480 Mbit/s, and `port02` stayed at `Link=RxDetect`. With the PHY `88e8000.phy` runtime-active
+  and `gcc_usb3_prim_phy_pipe_clk` and `gcc_usb3_prim_clkref_clk` enabled, the PHY is powered and clocked, so it is not a PHY that is off.
+  Polarity is not the cause (both orientations failed). The TCPM `log` was read once by `wc -l` before the `grep`, which emptied it:
+  the polarity of the attach is lost. The next software suspects are the seven PHY writes the SDM845 tables do not have and the
+  `PCS_RX_SIGDET_LVL` value (0xcc vendor against 0xba).
+- **Patch 0196 (2026-11-27).** The SM7150 gets its own copies of the two USB 3 tables, with the seven writes and SIGDET 0xcc, and its own
+  config; only the `qcom,sm7150-qmp-usb3-dp-phy` compatible uses it. `scripts/build-mainline-kernel` compiles it (tree `78962c15…`, 196
+  patches) and `scripts/test-mainline-kernel-package` checks the values. Not booted. Most of the writes act on the receive side, after
+  receiver detection, so this may not move RxDetect.
+- **The PIPE gate is not the cause, by the tree.** `gcc_usb3_prim_phy_pipe_clk` has no parent in `gcc-sm7150.c`, and the SDM845, SC7180 and
+  SM8150 drivers declare it the same way, so rate 0 is how that gate is declared here. The gate is enabled (`usb3_pipe` of the PHY), and the
+  PHY's own `88e8000.phy::pipe_clk` (125 MHz) is registered with enable 0, which nothing requested. Nothing in the tree shows a wrong clock.
