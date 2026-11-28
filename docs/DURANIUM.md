@@ -116,7 +116,7 @@ NetworkManager's configuration and chrony's dispatcher. Duranium is systemd, so 
   (`Restart=always`, the modules and the debugfs mount), `hanoip-usb-net` (the configfs gadget and `unudhcpd`),
   `hanoip-slot-mark` (oneshot after sshd, `systemctl is-active` instead of `rc-service`), `hanoip-bot`, and
   `RuntimeWatchdogSec=` in `systemd.conf.d` in place of the watchdog daemon. NetworkManager runs
-  `dispatcher.d/50-hanoip-ml-chrony` under systemd too.
+  `dispatcher.d/50-hanoip-ml-chrony` under systemd too, from `/usr/lib` (`/etc` is `noexec` there; PITFALLS).
 - Build the mainline kernel package (step 1) so the modules the units load exist.
 - Test on the phone once the Duranium image boots.
 

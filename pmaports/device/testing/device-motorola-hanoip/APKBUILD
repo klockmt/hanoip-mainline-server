@@ -216,7 +216,7 @@ package() {
 	install -Dm644 "$srcdir/hanoip-ml-up.service" "$pkgdir/etc/systemd/system/hanoip-ml-up.service"
 	install -Dm644 "$srcdir/hanoip-ml-networkmanager.conf" "$pkgdir/etc/NetworkManager/conf.d/hanoip-ml.conf"
 	install -Dm644 "$srcdir/hanoip-arp.conf" "$pkgdir/etc/sysctl.d/90-hanoip-arp.conf"
-	install -Dm755 "$srcdir/hanoip-ml-chrony" "$pkgdir/etc/NetworkManager/dispatcher.d/50-hanoip-ml-chrony"
+	install -Dm755 "$srcdir/hanoip-ml-chrony" "$pkgdir/usr/lib/NetworkManager/dispatcher.d/50-hanoip-ml-chrony"
 	install -Dm644 "$srcdir/90-hanoip-watchdog.conf" "$pkgdir/etc/systemd/system.conf.d/90-hanoip-watchdog.conf"
 	install -Dm644 "$srcdir/90-hanoip-path.conf" "$pkgdir/etc/systemd/system.conf.d/90-hanoip-path.conf"
 	install -Dm755 "$srcdir/hanoip-ml-abl-slot" "$pkgdir/usr/bin/hanoip-ml-abl-slot"
@@ -346,7 +346,7 @@ mainline() {
 		usr/bin/hanoip-ml-abl-slot usr/bin/hanoip-ml-charge \
 		etc/modprobe.d/hanoip-ml.conf \
 		etc/NetworkManager/conf.d/hanoip-ml.conf etc/sysctl.d/90-hanoip-arp.conf \
-		etc/NetworkManager/dispatcher.d/50-hanoip-ml-chrony \
+		usr/lib/NetworkManager/dispatcher.d/50-hanoip-ml-chrony \
 		usr/bin/hanoip-usb-gadget etc/systemd/system/hanoip-usb-gadget.service \
 		usr/bin/hanoip-usb-role etc/systemd/system/hanoip-usb-role.service etc/systemd/system/hanoip-usb-role-watch.service \
 		usr/bin/hanoip-usb-recover etc/systemd/system/hanoip-usb-recover.service \
@@ -425,7 +425,7 @@ ace468554ecfaac9daef10e75acada7c9c9e5b76d818a4e0b4a31c47de62701da2013def363e37d7
 1d2bc548ec0ae0351aa303e8e9d71daecba6a9acbc1bb23af67ca4f875aadd15a125267eb4f588a1da3d3eca77a0b631759929bb662f974f56db6c60f0f322a9  hanoip-ml-up.service
 0140ded190ff7739c8df9b7c6009afdfa666d60cb01de5b485ad92d65166eea137731bda1ad8dc97a52f3fff0e8f1f0118aa922636aba2b36affdac69bda1002  hanoip-ml-networkmanager.conf
 d3d72219d031741b5fe7b6fff6e771dc2b4fdcf5870dd5b3a27423f2ba900fc4abeab7f42afed33c3f765ff1ab9e149c0c02b487b73c44e860ef7d2ed72cb306  hanoip-arp.conf
-fe1de4984e9fbd01f2d1b0d9b47f8e46014fd438e8dcaee8b292796b8d0d086cb8d36836a0be7d3da97c7d92133e42240e24dcc2171d26c018c3dc2a3a271adf  hanoip-ml-chrony
+c58fb2242b7de1eb703fcdf4da17e37fbeb8caf5c03b4d47425f59ca35bd848a5944eab25a791906b82835a2539086440b2fda97d4d6c269a92e34267e8dc319  hanoip-ml-chrony
 fb9b0f62de9f74cf57ffde5efa25b0484852ead3de09fedb2eb754b39af75f6346533bcc09dfc370e1f3e013fe3f33f1e13b5d1440321cd652c83346a27d01fc  90-hanoip-watchdog.conf
 5923c165cee28acf7f5a0aa1a277f76b4703cff6c1c5c9f957cd2d845773513423d42ab70d76f0daa19f40d8941ffbaa42563cf9b9c28d9fb2e7ab5161bd454a  90-hanoip-path.conf
 fc7ae62bf0f2e70299a2b35098ea42d7b5b7fa5729ed93ab5be6705c725481fe38f0a95d29558f1f59421922d375ce970fb0cf9ec6e6a08bb0a17401f89e7785  hanoip-ml-abl-slot

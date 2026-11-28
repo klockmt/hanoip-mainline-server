@@ -42,7 +42,7 @@ grep -qx 'unmanaged-devices=interface-name:usb0' "$ov/etc/NetworkManager/conf.d/
 grep -qF '[ "$(cat "$r/name")" = modem ] && [ "$(cat "$r/state")" = offline ] && echo start > "$r/state"' "$m" ||
 	fail "nothing starts the modem"
 # The clock: no RTC (it read 1974), chrony up before the Wi-Fi had no source, and Tailscale's TLS failed (2026-11-07).
-d=$ov/etc/NetworkManager/dispatcher.d/50-hanoip-ml-chrony
+d=$ov/usr/lib/NetworkManager/dispatcher.d/50-hanoip-ml-chrony
 [ -x "$d" ] || fail "$d is not executable (NetworkManager runs only a dispatcher it may execute)"
 # This root runs OpenRC: run the dispatcher with stand-ins and nothing else on PATH (never the PC's own systemctl).
 t=$(mktemp -d)
@@ -55,6 +55,13 @@ i=0; while ! grep -qx 'chronyc makestep' "$t/calls" 2>/dev/null && [ $i -lt 50 ]
 grep -qx 'rc-service chronyd restart' "$t/calls" 2>/dev/null ||
 	fail "nothing restarts chronyd under OpenRC when the network comes up"
 grep -qx 'chronyc makestep' "$t/calls" || fail "the chrony dispatcher does not step the clock once chronyd has a source"
+# Duranium runs systemd and has no rc-service, and its chronyd is not a unit: there the dispatcher must do nothing.
+t2=$(mktemp -d)
+trap 'rm -rf "$t" "$t2"' EXIT
+for c in chronyc sleep; do printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$c" "$t2" > "$t2/$c"; chmod +x "$t2/$c"; done
+PATH=$t2 /bin/sh "$d" wlan0 up
+i=0; while [ ! -e "$t2/calls" ] && [ $i -lt 20 ]; do i=$((i + 1)); /bin/sleep 0.1; done
+[ ! -e "$t2/calls" ] || fail "the chrony dispatcher acts on a systemd system with no rc-service"
 grep -qF 'rc-update del hwclock boot' "$mk" && grep -q 'swclock; do chroot $MNT rc-update add $s boot' "$mk" ||
 	fail "the root still sets the clock from the RTC instead of swclock"
 # The PMIC arbiter does not let Linux write the RTC: with chrony's rtcsync the kernel retried it about 30 times a
