@@ -306,3 +306,20 @@ Decisions, with the options that were left:
 - **Mistakes worth keeping:** a variant U-Boot build named after its DT (`...-server`) overwrote the production `u-boot-hanoip-server.img`
   in `out/`; every build embeds its date, so the old hash cannot be rebuilt (the phone's `boot_a`/`boot_b` and `$HANOIP_BACKUP_DIR` are the
   reference), and variants are now `u-boot-hanoip-dt-<name>.img`. And `pkill -f 'iperf3 -s'` matches its own command line.
+
+## USB 3 on the server, the next checks (2026-11-27, issue #42)
+
+- **The PHY tables are not the first suspect.** Against the SDM845 tables that patch `0075` reuses, 101 of the 109 writes of the vendor
+  `usb_qmp_dp_phy` sequence (`atoll-usb.dtsi`, the SM7150 downstream tree) match in register and value, once the names are normalised
+  (`QSERDES_V3_*`, `TXA`/`TXB`). Left: `PCS_RX_SIGDET_LVL` 0xcc (vendor) against 0xba (SDM845), and seven writes missing from the SDM845
+  tables (`PCS_LFPS_DET_HIGH_COUNT_VAL`, `PCS_REFGEN_REQ_CONFIG1/2`, `QSERDES_RX_RX_MODE_00`, `QSERDES_RX_VGA_CAL_CNTRL2`). Not applied yet.
+- **The board routes SuperSpeed.** The stock DT (`docs/device-info/running.dts`) has the dwc3 at `maximum-speed = "super-speed"`, both PHYs
+  in `usb-phy`, an enabled `ssphy@88e8000` and no mux, redriver or orientation node. Nothing in the hardware description blocks USB 3.
+- **The server DT gave the PHY no rails.** The stock PHY takes `vdd` (pm6150 L4, 0.88 V) and `core` (pm6150l L3, 1.23 V); the mainline
+  driver calls them `vdda-phy` and `vdda-pll`. `sm7150-motorola-hanoip-server.dts` set neither, so the PHY ran on whatever the bootloader
+  left on. Now it uses `&vdda_ufs_core` (`vreg_l4a_0p88`) and `&vdda_ufs_1p2` (`vreg_l3c_1p23`), the rails the UFS node uses for the same
+  pair. `scripts/test-server-dtb` checks them in the source (it failed before the change) and in the DTB (passes after it).
+- **The phone, read only (2026-11-27):** the Bridgesil USB 2.1 hub `35d6:2510` and the WCH Ethernet are on bus 1 at 480 Mbit/s; bus 2 (the
+  SuperSpeed root hub) has no device, so the USB 3 hub `35d6:3510` is not seen.
+- **Not done:** the rails are not in `regulator_summary` yet; RxDetect is not rechecked on the phone (that needs the hub on the cable and a
+  boot the owner agrees to); the supply change is not tested on hardware.

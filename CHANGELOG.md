@@ -21,6 +21,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - The Bridgesil hub's Ethernet (WCH `1a86:e398`) gets an address: `eth0` keeps the chip's own MAC (NetworkManager's random one made it drop every reply, so DHCP failed) and `arp_ignore=1` stops `wlan0` from answering the ARP probe for `eth0`'s address (NetworkManager read it as a conflict, `eth0` got no route and Wi-Fi stayed on). Tested without the phone (`scripts/test-ethernet-wifi`); both settings were also tried by hand on the phone, the package itself is not installed there yet (#41)
 - `tailscaled` starts after `nftables.service` (a systemd drop-in in `device-motorola-hanoip`): a reload of nftables wipes the `ts-forward` chains Tailscale adds, and the subnet route stopped working until `tailscaled` was restarted. `scripts/test-firewall` checks the drop-in and its install line.
 
+- The server's USB 3 PHY gets the two rails the stock device tree gives it (pm6150 L4 and pm6150l L3, as `vdda-phy-supply` and `vdda-pll-supply`); the server tree set neither, so the PHY ran on whatever the bootloader left on. Tested without the phone: `scripts/test-server-dtb` failed on the old tree and passes on this one. The link to the hub is not checked on the phone yet (#42)
 ## [1.0.1] - 2026-11-14
 
 Documentation only. Nothing in the image, the packages, the scripts or the phone changed: v1.0.0 is still the system that runs.
