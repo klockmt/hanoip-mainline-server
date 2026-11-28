@@ -25,7 +25,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - `scripts/build-mainline-uboot` builds again with OpenSSL 4 (the host tools no longer use libcrypto, the target image is not affected), and `HANOIP_UBOOT_DT=<name>` builds a U-Boot with another device tree, such as the server's, into its own object directory and `out/u-boot-hanoip-dt-<name>.img`, never the production image (#41)
 - The Bridgesil hub's Ethernet (WCH `1a86:e398`) gets an address: `eth0` keeps the chip's own MAC (NetworkManager's random one made it drop every reply, so DHCP failed) and `arp_ignore=1` stops `wlan0` from answering the ARP probe for `eth0`'s address (NetworkManager read it as a conflict, `eth0` got no route and Wi-Fi stayed on). Tested without the phone (`scripts/test-ethernet-wifi`); both settings were also tried by hand on the phone, the package itself is not installed there yet (#41)
 - `tailscaled` starts after `nftables.service` (a systemd drop-in in `device-motorola-hanoip`): a reload of nftables wipes the `ts-forward` chains Tailscale adds, and the subnet route stopped working until `tailscaled` was restarted. `scripts/test-firewall` checks the drop-in and its install line.
-- The NetworkManager chrony dispatcher runs on Duranium: it moved to `/usr/lib/NetworkManager/dispatcher.d` (the `/etc` confext is `noexec`) and exits when `rc-service` is absent. It failed with "Permission denied" on every network change (2026-11-28).
+- The NetworkManager chrony dispatcher runs on Duranium: it moved to `/usr/lib/NetworkManager/dispatcher.d` (the `/etc` confext is `noexec`) and exits when `rc-service` is absent. It failed with "Permission denied" on every network change (2026-11-28, #48).
 
 ## [1.0.1] - 2026-11-14
 
