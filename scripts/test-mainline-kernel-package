@@ -65,4 +65,14 @@ grep -A1 '^+	if (info->fix.smem_start == 0x9c000000 &&$' "$ml/patches/0121-hanoi
 dts=$ml/patches/0127-hanoip-dts.patch
 grep -qx '^+	dr_mode = "otg";' "$dts" && grep -qx '^+	usb-role-switch;' "$dts" && ! grep -q '^+	dr_mode = "peripheral";' "$dts" ||
 	fail "patch 0127 gives the USB controller dr_mode other than otg, or no usb-role-switch (no host path)"
+# The SM7150 USB 3 PHY has its own tables (patch 0196): the SDM845 ones lack seven writes of the stock tree, and they write SIGDET
+# 0xba where the stock tree writes 0xcc (2026-11-27, issue #42). The patch has each write at the stock tree's value, and only the
+# sm7150 compatible uses the new config, so SDM845 and the other config that shares the tables keep theirs.
+p=$(ls "$ml"/patches/0196-*.patch 2>/dev/null | head -1)
+[ -n "$p" ] || fail "no patch 0196 (the SM7150 USB 3 tables, issue #42)"
+for w in 'QPHY_V3_PCS_RX_SIGDET_LVL, 0xcc' 'QSERDES_V3_RX_RX_MODE_00, 0x05' 'QSERDES_V3_RX_VGA_CAL_CNTRL2, 0x03' \
+	'QPHY_V3_PCS_LFPS_DET_HIGH_COUNT_VAL, 0x04' 'QPHY_V3_PCS_REFGEN_REQ_CONFIG1, 0x21' 'QPHY_V3_PCS_REFGEN_REQ_CONFIG2, 0x60'; do
+	grep -qF "+	QMP_PHY_INIT_CFG($w)," "$p" || fail "patch 0196 lacks QMP_PHY_INIT_CFG($w)"
+done
+grep -qF '+		.data = &sm7150_usb3dpphy_cfg,' "$p" || fail "patch 0196 does not give the sm7150 compatible its own config"
 echo "mainline kernel package: ok"
