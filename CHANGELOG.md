@@ -34,6 +34,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 - The server's USB 3 PHY gets the two rails the stock device tree gives it (pm6150 L4 and pm6150l L3, as `vdda-phy-supply` and `vdda-pll-supply`); the server tree set neither, so the PHY ran on whatever the bootloader left on. Tested without the phone: `scripts/test-server-dtb` failed on the old tree and passes on this one. The link to the hub is not checked on the phone yet (#42)
 - `serial-getty@ttyMSM0` is masked on Duranium: no agetty is installed, so the unit failed at every boot and left the system `degraded`. The kernel console stays on `ttyMSM0` (2026-11-28).
+- The `qcom_qg` charge cycle counter is back in the kernel: patch 0200 (`beta`'s `0196`) was missing from the series, so the next image would have lost `cycle_count`, which the dashboard reads. Checked by `scripts/test-battery-cycles`; the build tree of the 200 patches compiles it.
 ## [1.0.1] - 2026-11-14
 
 Documentation only. Nothing in the image, the packages, the scripts or the phone changed: v1.0.0 is still the system that runs.
