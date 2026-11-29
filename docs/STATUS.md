@@ -98,3 +98,38 @@ server keeps running on slot `b`, frozen as release v0.2.2.
   Last, after a verified backup of the 4.14 root and a new confirmation from the user: `userdata` is written.
   The server's services move with it. The steps in detail: [`DURANIUM.md`](DURANIUM.md).
 - The 2026-11-02 plan (our own hardened 4.14 kernel) is on hold; the 4.14 still gets fixes while it is the server.
+
+## 6. Pending, 2026-11-29
+
+Open items, from the USB 3 and NCM work of 2026-11-29. Each one says what it needs and who decides it.
+
+- **USB 3 on the phone (issues #42, #41).** SuperSpeed does not link. The xHCI port stays in `Link=RxDetect`, and the phone
+  negotiates 480 Mbit/s on a direct cable. The cause is open: cable, PHY state at link time, or reset order. Next: a cable
+  known to carry SuperSpeed pins, or a USB 3 pendrive through the phone's cable, then read `pcs_status` at the attach.
+  Needs: the cable and the phone on the notebook.
+- **Patches 0197 to 0200 are not booted.** SM7150 PHY tables (0197), SIGDET (0198), combo mode (0199), and the NCM TX timer
+  (0200). The validated tree is `81dacd70` with 200 patches. A full kernel built from it is not done. Needs: that build, then
+  a RAM boot (`fastboot boot`); a flash only with the user's word.
+- **NCM stall (issue #2).** Patch 0200 fixes the timer, but nothing measures the stall after it. The check in
+  `scripts/test-mainline-kernel-package` verifies the patch text, not the behaviour. Needs: a 20 MB transfer throttled with
+  `pv -L 1m`, with `ip -s link show usb0` before and after, on a kernel that has 0200. The issue stays open.
+- **Hub 1 result (issue #41).** The notes do not record a result for hub 1. The USB 2 pendrive test on the hub port was
+  dropped by the user. Needs: a new test only if the hub is tried again.
+- **Debug kernel as default.** The ESP entry `hanoip-dbg3-test.conf` boots first, with the fallback `hanoip-dbg-test.conf`.
+  The PHY dump only runs after a RAM boot of the server-DT U-Boot. A normal boot uses the installed U-Boot, whose production
+  DT disables the PHY. Making the dump appear on normal boots means writing the server U-Boot to `boot_a` or `boot_b`. Needs
+  the user's word.
+- **Build tree hazard.** `scripts/build-mainline-kernel` runs `reset --hard base` in
+  `$HANOIP_SRC_DIR/hanoip-mainline-7.3`, which is on branch `usb3-sm7150-tables` with 195 commits outside the series. Its tip
+  is kept in `backup/usb3-sm7150-tables-before-wip-drop`. Do not run the script there. Needs: point `HANOIP_MAINLINE_DIR`
+  at a clean tree, or decide what to do with that branch.
+- **Patch 0075 (sunfish WIP) is kept.** It creates the PHY node and the Type-C mux link (`orientation-switch`). Removing it
+  changes the validated tree and needs a test of the Type-C orientation. Needs: a decision.
+- **`reboot-bootloader` hides errors.** `scripts/reboot-bootloader` runs its root command with `|| true`. On 2026-11-29 the
+  Tailscale call timed out, and the script went on as if it had worked. Needs: a test that a failed command stops the script.
+- **Cache files in git.** The device package's `__pycache__` shows as untracked, and one file of it was committed by mistake
+  and removed before the push. Needs: an ignore rule.
+- **Local branches out of date.** `feat/server-dtb` does not carry the beta renumbering, so merging it again conflicts on the
+  series. The `beta` checked out in another worktree is behind `origin/beta`. Needs: each owner syncs their own.
+- **Uncommitted work of another session.** About fourteen modified or untracked files in the working tree (NOTES, dashboard
+  and status scripts). They are not from this change. Needs: their owner's commit.
