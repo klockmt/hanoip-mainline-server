@@ -16,6 +16,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - `scripts/hanoip-boot-log [0|-N]` prints the warnings and errors of one boot from the phone's persistent journal, through `scripts/hanoip-sudo`. It needs the phone, so the test suite does not run it.
 - The Telegram bot writes its heartbeat to `/run/hanoip-bot/heartbeat` every 30 s, and the dashboard shows how old it is. Checked by `scripts/test-bot`, including the Rust unit test; not run on the phone yet.
 - `hanoip-boot-entries.timer` counts the boot entries on the ESP every 5 min into `/run/hanoip-boot-entries.json`, and the dashboard shows how many have no tries left (`boot.rollback`). Checked by `scripts/test-boot-entries`; not run on the phone yet.
+- The dashboard's `/api/status` gains the figures of the metrics contract: pressure, load, kernel taint, cooling and clock sync in `system`; failed units, AdGuard Home's counters (loopback), the bot's heartbeat and the boot rollback in `services` and `boot`; and the NIC errors and the day's energy, above-limit time and cycles, kept in `/var/lib/hanoip-dashboard`. Checked by `scripts/test-dashboard` with fixtures; not run on the phone yet.
 
 ### Changed
 - Kernel patches 0196 to 0198 give the SM7150 USB 3 PHY its own tables (the seven writes the SDM845 ones lack), keep its SIGDET at the stock 0xba and keep the combo mode without DP. Built with `scripts/build-mainline-kernel` (198 patches); not booted yet, and the SuperSpeed link to the hub was still in RxDetect with the kernel before them (#42)
