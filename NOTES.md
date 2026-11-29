@@ -351,3 +351,51 @@ Decisions, with the options that were left:
 - **Two investigations of the stock tree (2026-11-28).** The vendor 4.14 path (`sdmmagpie-usb.dtsi`, `phy-msm-ssusb-qmp.c`, `dwc3-msm.c`) brings the link up with the same init writes, the same PHYSTATUS poll and no SS-specific quirk; the one difference found is the combo mode above. The mainline path has the orientation wired through the Type-C graph (`typec_set_orientation` into `qmp_combo_typec_switch_set`), which re-runs the COM init when the PHY is already on.
 - **Ftrace on the phone gave no events.** The function tracer was set (filters accepted, 304 wildcard matches, cpumask ff, buffer 1410 kB) and a role switch from device to host re-enumerated the hub, but the trace buffer stayed empty. Not explained yet; do not rely on it.
 - **Not done:** `/dev/mem` reads of the PHY (the pitfalls forbid them); the flip with the kernel from 0196-0198 on the phone (needs a write to the boot or the Duranium image, with the user's word).
+
+## USB 3 on the phone: state on 2026-11-29 (issues #41, #42)
+
+Continues "USB 3 on the server, the next checks (2026-11-27, issue #42)". The facts below are the state on this date.
+
+- **State.** SuperSpeed does not work on the phone so far. With the USB 3 PHY on, the xHCI SuperSpeed port (`port02`) stays in
+  `Link=RxDetect` in both cable orientations. The cause is open: the cable, the state of the PHY when a SuperSpeed link is tried, and
+  the reset order are all still possible. No hardware limit has been shown.
+- **Direct cable to a notebook.** The phone on a direct cable negotiates 480 Mbit/s (high-speed) at both ends, on the notebook's previous
+  port and on its new port. The controller of each port has a sibling SuperSpeed root bus (10000M), and a USB 3 pendrive had already
+  negotiated 5000M on that notebook. So the SuperSpeed link fails on the phone side or in the cable; which one is not proven.
+- **Hubs on a notebook.** Hub 2 is a USB 3 hub: the notebook sees its SuperSpeed half (`05e3:0626`) and its USB 2 half (`05e3:0610`).
+  With the phone behind hub 2, the notebook never enumerated the phone. Hub 1 was tested earlier too; no separate result for it is
+  recorded here. A USB 2 device on the same hub port was not tested.
+- **Debug dump of the PHY (read only).** It is in `phy-qcom-qmp-combo`, reads registers, and runs only while the QMP PHY is on. The
+  production U-Boot device tree leaves that PHY disabled (`status` disabled), so a normal boot never shows it. It ran only in a RAM boot
+  (`fastboot boot`) of U-Boot built with the server device tree; nothing was written. The dump is not one of the patches in
+  `kernel/mainline/patches`.
+- **Dump results.** 66 reads per marker. `power_on` and `com_init` (force=0) ran once; `switch_set` ran five times. When the plug was
+  turned, the orientation became reverse (orient=2), and the forced Type-C cycle (`com_init` force=1) ran once. No reset, regulator or
+  pipe_clk error line appeared.
+- **Registers.** TXMGN_V2 (0x014) read 0xb7b7b7b7 in every read. pcs_status (0x174) read 0xb7b7b7b7 in most reads and 0xa6a6a6a6 in
+  one read, in the middle of the sequence, with no Type-C event nearby. So 0x174 is not an echo of 0x014, and that single 0xa6a6a6a6
+  read is not explained. Bit 6 (PHYSTATUS) was zero in every read, so the PHY reports ready. `typec_ctrl` is 0x2020202 in normal and
+  0x3030303 in reverse; `phy_mode` reads 0x3030303.
+- **Patches in the series.** The build tree, outside the repository, dropped a WIP commit from another upstream author (2025), with a
+  backup. The series keeps patch 0075, which has the same WIP content and creates the PHY node and the Type-C mux link
+  (orientation-switch). It was not removed.
+- **Patches 0196 to 0198.** Own SM7150 copies of the two USB 3 tables (0196), SIGDET 0xba (0197), and the combo mode kept for SM7150
+  (0198). They are in the series, but no link has been measured with them, so their effect on `RxDetect` is unknown.
+- **Patch 0199 (NCM, not USB 3).** Fix for the f_ncm TX timer: it was not rescheduled when `ndo_start_xmit` returned
+  `NETDEV_TX_BUSY`. It is upstream commit 78585f90, which is not in v7.3 (it is 17740 commits ahead of that tag). It builds without
+  warnings. It has not been booted on the phone, and no transfer was measured with it.
+- **Open causes, and the test that would separate each.**
+  - Cable: run a cable known to carry SuperSpeed pins, or a USB 3 pendrive through the same cable to the notebook. If the pendrive
+    reaches 5000M, the cable carries SuperSpeed and the phone side is the suspect. If it does not, the cable is.
+  - PHY state at link time: read `pcs_status`, PHYSTATUS and the port state at the moment of the attach, not before it. If those
+    registers do not change at attach, the PHY state at that point is not the cause.
+  - Reset order: the order of PHY power-on, COM init, the Type-C role and orientation switch, and the xHCI port power. Run the same
+    steps in different orders and read the port after each. Only one forced Type-C cycle has run, and its effect on the link was not
+    measured by an independent reading.
+  - Board routing: the older notes say the board routes SuperSpeed, based on the stock device tree (`super-speed`, `ssphy` enabled).
+    That was not checked on the phone's own Type-C connector. The test is a continuity check of the SuperSpeed pairs (physical, not done).
+  - Patches 0196 to 0198: build and boot them (a RAM boot where possible; a flash only with the user's word), then read the port state.
+- **Not measured.** Any SuperSpeed transfer; the NCM fix on the phone; the effect of the forced Type-C cycle on the link; the single
+  0xa6a6a6a6 read.
+- **Not done.** A behavioural test for patch 0199. The pitfalls row for the NCM symptom (row 30) names patch 0199 and the 
+  kernel-package check; that check verifies the patch text and does not reproduce the stall. The tests above are still open.
