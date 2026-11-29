@@ -26,6 +26,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - The Bridgesil hub's Ethernet (WCH `1a86:e398`) gets an address: `eth0` keeps the chip's own MAC (NetworkManager's random one made it drop every reply, so DHCP failed) and `arp_ignore=1` stops `wlan0` from answering the ARP probe for `eth0`'s address (NetworkManager read it as a conflict, `eth0` got no route and Wi-Fi stayed on). Tested without the phone (`scripts/test-ethernet-wifi`); both settings were also tried by hand on the phone, the package itself is not installed there yet (#41)
 - `tailscaled` starts after `nftables.service` (a systemd drop-in in `device-motorola-hanoip`): a reload of nftables wipes the `ts-forward` chains Tailscale adds, and the subnet route stopped working until `tailscaled` was restarted. `scripts/test-firewall` checks the drop-in and its install line.
 - The NetworkManager chrony dispatcher runs on Duranium: it moved to `/usr/lib/NetworkManager/dispatcher.d` (the `/etc` confext is `noexec`) and exits when `rc-service` is absent. It failed with "Permission denied" on every network change (2026-11-28, #48).
+- `serial-getty@ttyMSM0` is masked on Duranium: no agetty is installed, so the unit failed at every boot and left the system `degraded`. The kernel console stays on `ttyMSM0` (2026-11-28).
 
 ## [1.0.1] - 2026-11-14
 

@@ -406,4 +406,9 @@ for f in hanoip-usb-recover hanoip-usb-recover.service; do
 done
 grep -qx 'enable hanoip-usb-recover.service' "$d/hanoip.preset" || fail "hanoip-usb-recover.service is not enabled by hanoip.preset"
 grep -qx 'ExecStart=/usr/bin/hanoip-usb-recover watch' "$d/hanoip-usb-recover.service" || fail "hanoip-usb-recover.service does not run the watch"
+# The getty on ttyMSM0 has no agetty to run on Duranium (no util-linux agetty) and no UART is in use: mask it.
+# The kernel keeps console=ttyMSM0, so the kernel messages still reach the UART.
+echo "$pk" | grep -qF 'ln -sf /dev/null "$pkgdir/etc/systemd/system/serial-getty@ttyMSM0.service"' ||
+	fail "package() does not mask serial-getty@ttyMSM0 (Duranium has no agetty, so the unit fails at every boot)"
+case $cmd in *console=ttyMSM0*) ;; *) fail "the kernel command line lost console=ttyMSM0" ;; esac
 echo "ok    test-duranium-boot"
