@@ -65,4 +65,28 @@ grep -A1 '^+	if (info->fix.smem_start == 0x9c000000 &&$' "$ml/patches/0121-hanoi
 dts=$ml/patches/0127-hanoip-dts.patch
 grep -qx '^+	dr_mode = "otg";' "$dts" && grep -qx '^+	usb-role-switch;' "$dts" && ! grep -q '^+	dr_mode = "peripheral";' "$dts" ||
 	fail "patch 0127 gives the USB controller dr_mode other than otg, or no usb-role-switch (no host path)"
+# The SM7150 USB 3 PHY has its own tables (patch 0197): the SDM845 ones lack seven writes of the stock tree (2026-11-27, issue #42).
+# Patch 0198 sets SIGDET to the stock SM7150 value 0xba (0xcc came from the SM6150 tree), and patch 0199 keeps the combo mode (0x3)
+# for SM7150 when no DP alternate mode is active. Only the sm7150 compatible uses the new config.
+p=$(ls "$ml"/patches/0197-*.patch 2>/dev/null | head -1)
+[ -n "$p" ] || fail "no patch 0197 (the SM7150 USB 3 tables, issue #42)"
+for w in 'QSERDES_V3_RX_RX_MODE_00, 0x05' 'QSERDES_V3_RX_VGA_CAL_CNTRL2, 0x03' \
+	'QPHY_V3_PCS_LFPS_DET_HIGH_COUNT_VAL, 0x04' 'QPHY_V3_PCS_REFGEN_REQ_CONFIG1, 0x21' 'QPHY_V3_PCS_REFGEN_REQ_CONFIG2, 0x60'; do
+	grep -qF "+	QMP_PHY_INIT_CFG($w)," "$p" || fail "patch 0197 lacks QMP_PHY_INIT_CFG($w)"
+done
+grep -qF '+		.data = &sm7150_usb3dpphy_cfg,' "$p" || fail "patch 0197 does not give the sm7150 compatible its own config"
+p198=$(ls "$ml"/patches/0198-*.patch 2>/dev/null | head -1)
+[ -n "$p198" ] || fail "no patch 0198 (SIGDET for SM7150, issue #42)"
+grep -qx '^-	QMP_PHY_INIT_CFG(QPHY_V3_PCS_RX_SIGDET_LVL, 0xcc),' "$p198" && grep -qx '^+	QMP_PHY_INIT_CFG(QPHY_V3_PCS_RX_SIGDET_LVL, 0xba),' "$p198" ||
+	fail "patch 0198 does not change the SM7150 SIGDET from 0xcc to the stock 0xba"
+p199=$(ls "$ml"/patches/0199-*.patch 2>/dev/null | head -1)
+[ -n "$p199" ] || fail "no patch 0199 (combo mode for SM7150, issue #42)"
+grep -qx '^+	} else if (cfg == &sm7150_usb3dpphy_cfg) {' "$p199" || fail "patch 0199 does not keep the combo mode for SM7150 without DP"
+# The NCM TX timer (issue #2): when ndo_start_xmit() is busy because the TX freelist is empty, the timer must restart, or the
+# NTB stays half-built until it fills (upstream 78585f90, patch 0200).
+p200=$(ls "$ml"/patches/0200-*.patch 2>/dev/null | head -1)
+[ -n "$p200" ] || fail "no patch 0200 (NCM TX timer restart, issue #2)"
+t=$(printf '\t')
+grep -qx "^+${t}${t}if (ret == NETDEV_TX_BUSY) {" "$p200" && grep -qx "^+${t}${t}${t}return HRTIMER_RESTART;" "$p200" ||
+	fail "patch 0200 does not restart the NCM TX timer when ndo_start_xmit() returns NETDEV_TX_BUSY"
 echo "mainline kernel package: ok"

@@ -1,0 +1,38 @@
+From 0f612755db3e5c9d1bc21ce8782327c2f1daeb93 Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sat, 28 Nov 2026 00:52:01 -0300
+Subject: [PATCH 197/198] phy: qcom-qmp-combo: keep the SM7150 SIGDET at the
+ stock 0xba
+
+The SM7150 stock tree (sdmmagpie) writes RX_SIGDET_LVL 0xba, the same as
+the SDM845 table. The 0xcc in the previous patch came from the atoll
+tree, which is SM6150, not SM7150. The SM6350 table keeps its own value.
+---
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index 7cdae8898..5f950f202 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -722,7 +722,7 @@ static const struct qmp_phy_init_tbl qmp_v3_usb3_pcs_tbl[] = {
+ 	QMP_PHY_INIT_CFG(QPHY_V3_PCS_RXEQTRAINING_RUN_TIME, 0x13),
+ };
+ 
+-/* SM7150: the SDM845 USB 3 tables, plus the stock tree's writes they lack and SIGDET at the stock value */
++/* SM7150: the SDM845 USB 3 tables, plus the stock tree's writes they lack */
+ static const struct qmp_phy_init_tbl sm7150_usb3_rx_tbl[] = {
+ 	QMP_PHY_INIT_CFG(QSERDES_V3_RX_UCDR_FASTLOCK_FO_GAIN, 0x0b),
+ 	QMP_PHY_INIT_CFG(QSERDES_V3_RX_RX_EQU_ADAPTOR_CNTRL2, 0x0f),
+@@ -751,7 +751,7 @@ static const struct qmp_phy_init_tbl sm7150_usb3_pcs_tbl[] = {
+ 	QMP_PHY_INIT_CFG(QPHY_V3_PCS_LOCK_DETECT_CONFIG3, 0x47),
+ 	QMP_PHY_INIT_CFG(QPHY_V3_PCS_POWER_STATE_CONFIG2, 0x1b),
+ 
+-	QMP_PHY_INIT_CFG(QPHY_V3_PCS_RX_SIGDET_LVL, 0xcc),
++	QMP_PHY_INIT_CFG(QPHY_V3_PCS_RX_SIGDET_LVL, 0xba),
+ 	QMP_PHY_INIT_CFG(QPHY_V3_PCS_TXMGN_V0, 0x9f),
+ 	QMP_PHY_INIT_CFG(QPHY_V3_PCS_TXMGN_V1, 0x9f),
+ 	QMP_PHY_INIT_CFG(QPHY_V3_PCS_TXMGN_V2, 0xb7),
+-- 
+2.56.1
+

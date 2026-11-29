@@ -312,3 +312,96 @@ Decisions, with the options that were left:
 - **Boot problems seen in the journal (2026-11-28, not investigated yet).** The NetworkManager dispatcher `50-hanoip-ml-chrony` fails with "exec failed" on each network change. The NAS partitions `hd-a` and `hd-b` time out, so Syncthing and Samba do not start. `serial-getty@ttyMSM0` hits its start limit. The user journal was corrupt after an unclean shutdown and was renamed.
 - **The chrony dispatcher failed on every network change because of its place (2026-11-28).** NetworkManager 1.58 logged `failed to execute script: ... (Permission denied)` for `50-hanoip-ml-chrony`. The file was `root:root 755`, so the cause was the mount: on Duranium `/etc` is a systemd confext with `noexec`. NetworkManager reads `/usr/lib/NetworkManager/dispatcher.d` too, and the image already ships a dispatcher there (`90-nm-cloud-setup.sh`). The script was also OpenRC-only (`rc-service chronyd restart`): Duranium has no `rc-service`, and its `chronyd` is not a unit (`systemd-timesyncd` keeps the clock). The fix moves the file to `/usr/lib` in the package, the root overlay and `mainline-make-root`, and makes the script exit when `rc-service` is absent. Tests: `scripts/test-device-mainline-subpackage` and `scripts/test-mainline-root` failed on the old path, then passed. Not tested: the Alpine root's NetworkManager reading `/usr/lib` (that root is not running now); the phone still has the old file in `/etc` until the next Duranium image.
 - **The serial getty on ttyMSM0 failed at every boot (2026-11-28).** The journal said `Unable to locate executable '/usr/bin/agetty'`. Systemd starts a getty on the kernel console (`console=ttyMSM0`), and Duranium has no agetty. The UART is not in use, so the fix masks the unit in the device package and leaves the kernel console. The fix goes in the next image: the image `26112803` still has it. Test: `scripts/test-duranium-boot`.
+
+## USB 3 on the server, the next checks (2026-11-27, issue #42)
+
+- **The PHY tables are not the first suspect.** Against the SDM845 tables that patch `0075` reuses, 101 of the 109 writes of the vendor
+  `usb_qmp_dp_phy` sequence (`atoll-usb.dtsi`, the SM7150 downstream tree) match in register and value, once the names are normalised
+  (`QSERDES_V3_*`, `TXA`/`TXB`). Left: `PCS_RX_SIGDET_LVL` 0xcc (vendor) against 0xba (SDM845), and seven writes missing from the SDM845
+  tables (`PCS_LFPS_DET_HIGH_COUNT_VAL`, `PCS_REFGEN_REQ_CONFIG1/2`, `QSERDES_RX_RX_MODE_00`, `QSERDES_RX_VGA_CAL_CNTRL2`). Not applied yet.
+- **The board routes SuperSpeed.** The stock DT (`docs/device-info/running.dts`) has the dwc3 at `maximum-speed = "super-speed"`, both PHYs
+  in `usb-phy`, an enabled `ssphy@88e8000` and no mux, redriver or orientation node. Nothing in the hardware description blocks USB 3.
+- **The server DT gave the PHY no rails.** The stock PHY takes `vdd` (pm6150 L4, 0.88 V) and `core` (pm6150l L3, 1.23 V); the mainline
+  driver calls them `vdda-phy` and `vdda-pll`. `sm7150-motorola-hanoip-server.dts` set neither, so the PHY ran on whatever the bootloader
+  left on. Now it uses `&vdda_ufs_core` (`vreg_l4a_0p88`) and `&vdda_ufs_1p2` (`vreg_l3c_1p23`), the rails the UFS node uses for the same
+  pair. `scripts/test-server-dtb` checks them in the source (it failed before the change) and in the DTB (passes after it).
+- **The phone, read only (2026-11-27):** the Bridgesil USB 2.1 hub `35d6:2510` and the WCH Ethernet are on bus 1 at 480 Mbit/s; bus 2 (the
+  SuperSpeed root hub) has no device, so the USB 3 hub `35d6:3510` is not seen.
+- **RAM boot with the server tree (2026-11-27, `120b0ae`).** `build-mainline-uboot` with `HANOIP_UBOOT_DT=sm7150-motorola-hanoip-server`,
+  `scripts/reboot-bootloader`, `fastboot boot` of that image: nothing written, back on SSH in about 15 s. The running tree has
+  `vdda-phy-supply` and `vdda-pll-supply` on `phy@88e8000`, and `regulator_summary` lists the PHY as a consumer of `vreg_l4a_0p88` (21 mA)
+  and `vreg_l3c_1p23` (36 mA). Before, only the UFS PHY was on those rails: the supplies are right, but they are not the RxDetect cause.
+- **RxDetect remains with the hub on the phone's Type-C port (same day).** The hub was enumerated once at 217 s after the boot (the
+  WCH Ethernet became `eth0`), then the xHCI was torn down at 225 s and the port went back to the device role. With the USB role forced
+  to `host` (`/sys/class/usb_role/a600000.usb-role-switch/role`), the USB 2.1 hub `35d6:2510` and the Ethernet came up at 480 Mbit/s, the
+  USB 3 hub `35d6:3510` did not appear, and `xhci-hcd.1.auto/ports/port02/portsc` stayed at `Speed=0 Link=RxDetect` for more than 10 s.
+  The PD contract was fine (`SNK_READY` at 5 V). The hub itself links at SuperSpeed on a notebook (5000M), so the problem is on the
+  phone side: the cable polarity or the QMP lane mapping are the next suspects. The TCPM debugfs `log` is read-once, so the attach
+  message with the polarity is lost after one read: read it right after the next attach.
+- **Flip test: RxDetect in both orientations (same day).** The plug was turned 180 degrees and re-attached: the hub came back at 539 s
+  (dmesg), the USB 2.1 hub and the Ethernet at 480 Mbit/s, and `port02` stayed at `Link=RxDetect`. With the PHY `88e8000.phy` runtime-active
+  and `gcc_usb3_prim_phy_pipe_clk` and `gcc_usb3_prim_clkref_clk` enabled, the PHY is powered and clocked, so it is not a PHY that is off.
+  Polarity is not the cause (both orientations failed). The TCPM `log` was read once by `wc -l` before the `grep`, which emptied it:
+  the polarity of the attach is lost. The next software suspects are the seven PHY writes the SDM845 tables do not have and the
+  `PCS_RX_SIGDET_LVL` value (0xcc vendor against 0xba).
+- **Patch 0196 (2026-11-27).** The SM7150 gets its own copies of the two USB 3 tables, with the seven writes and SIGDET 0xcc, and its own
+  config; only the `qcom,sm7150-qmp-usb3-dp-phy` compatible uses it. `scripts/build-mainline-kernel` compiles it (tree `78962c15…`, 196
+  patches) and `scripts/test-mainline-kernel-package` checks the values. Not booted. Most of the writes act on the receive side, after
+  receiver detection, so this may not move RxDetect.
+- **The PIPE gate is not the cause, by the tree.** `gcc_usb3_prim_phy_pipe_clk` has no parent in `gcc-sm7150.c`, and the SDM845, SC7180 and
+  SM8150 drivers declare it the same way, so rate 0 is how that gate is declared here. The gate is enabled (`usb3_pipe` of the PHY), and the
+  PHY's own `88e8000.phy::pipe_clk` (125 MHz) is registered with enable 0, which nothing requested. Nothing in the tree shows a wrong clock.
+
+- **Correction (2026-11-28): the SM7150 is sdmmagpie, not atoll.** `atoll` is the SM6150. The values I took as the SM7150 vendor reference (SIGDET 0xcc) came from the atoll tree. The phone's own device tree (`docs/device-info/running.dts`) writes RX_SIGDET_LVL 0xba, as the SDM845 table does. Patch 0197 puts that back; the seven writes of 0196 stay, because the magpie init sequence matches the atoll one apart from SIGDET.
+- **The Type-C mux drops the PHY out of the combo mode.** With no DP alternate mode active, `qmp_combo_typec_mux_set` switches the PHY to USB3-only (PHY_MODE_CTRL 0x1). The stock tree keeps the combo mode (0x3) while a USB 3 host link is up, and this hub advertises DP (`svid=ff01`, `active=no`). Patch 0198 keeps the combo mode for SM7150 in that case. It is the one register the stock tree writes with the link up that the mainline driver changes. Not tested on hardware.
+- **Two investigations of the stock tree (2026-11-28).** The vendor 4.14 path (`sdmmagpie-usb.dtsi`, `phy-msm-ssusb-qmp.c`, `dwc3-msm.c`) brings the link up with the same init writes, the same PHYSTATUS poll and no SS-specific quirk; the one difference found is the combo mode above. The mainline path has the orientation wired through the Type-C graph (`typec_set_orientation` into `qmp_combo_typec_switch_set`), which re-runs the COM init when the PHY is already on.
+- **Ftrace on the phone gave no events.** The function tracer was set (filters accepted, 304 wildcard matches, cpumask ff, buffer 1410 kB) and a role switch from device to host re-enumerated the hub, but the trace buffer stayed empty. Not explained yet; do not rely on it.
+- **Not done:** `/dev/mem` reads of the PHY (the pitfalls forbid them); the flip with the kernel from 0196-0198 on the phone (needs a write to the boot or the Duranium image, with the user's word).
+
+## USB 3 on the phone: state on 2026-11-29 (issues #41, #42)
+
+Continues "USB 3 on the server, the next checks (2026-11-27, issue #42)". The facts below are the state on this date.
+
+- **State.** SuperSpeed does not work on the phone so far. With the USB 3 PHY on, the xHCI SuperSpeed port (`port02`) stays in
+  `Link=RxDetect` in both cable orientations. The cause is open: the cable, the state of the PHY when a SuperSpeed link is tried, and
+  the reset order are all still possible. No hardware limit has been shown.
+- **Direct cable to a notebook.** The phone on a direct cable negotiates 480 Mbit/s (high-speed) at both ends, on the notebook's previous
+  port and on its new port. The controller of each port has a sibling SuperSpeed root bus (10000M), and a USB 3 pendrive had already
+  negotiated 5000M on that notebook. So the SuperSpeed link fails on the phone side or in the cable; which one is not proven.
+- **Hubs on a notebook.** Hub 2 is a USB 3 hub: the notebook sees its SuperSpeed half (`05e3:0626`) and its USB 2 half (`05e3:0610`).
+  With the phone behind hub 2, the notebook never enumerated the phone. Hub 1 was tested earlier too; no separate result for it is
+  recorded here. A USB 2 device on the same hub port was not tested.
+- **Debug dump of the PHY (read only).** It is in `phy-qcom-qmp-combo`, reads registers, and runs only while the QMP PHY is on. The
+  production U-Boot device tree leaves that PHY disabled (`status` disabled), so a normal boot never shows it. It ran only in a RAM boot
+  (`fastboot boot`) of U-Boot built with the server device tree; nothing was written. The dump is not one of the patches in
+  `kernel/mainline/patches`.
+- **Dump results.** 66 reads per marker. `power_on` and `com_init` (force=0) ran once; `switch_set` ran five times. When the plug was
+  turned, the orientation became reverse (orient=2), and the forced Type-C cycle (`com_init` force=1) ran once. No reset, regulator or
+  pipe_clk error line appeared.
+- **Registers.** TXMGN_V2 (0x014) read 0xb7b7b7b7 in every read. pcs_status (0x174) read 0xb7b7b7b7 in most reads and 0xa6a6a6a6 in
+  one read, in the middle of the sequence, with no Type-C event nearby. So 0x174 is not an echo of 0x014, and that single 0xa6a6a6a6
+  read is not explained. Bit 6 (PHYSTATUS) was zero in every read, so the PHY reports ready. `typec_ctrl` is 0x2020202 in normal and
+  0x3030303 in reverse; `phy_mode` reads 0x3030303.
+- **Patches in the series.** The build tree, outside the repository, dropped a WIP commit from another upstream author (2025), with a
+  backup. The series keeps patch 0075, which has the same WIP content and creates the PHY node and the Type-C mux link
+  (orientation-switch). It was not removed.
+- **Patches 0197 to 0199.** Own SM7150 copies of the two USB 3 tables (0197), SIGDET 0xba (0198), and the combo mode kept for SM7150
+  (0199). They are in the series, but no link has been measured with them, so their effect on `RxDetect` is unknown.
+- **Patch 0200 (NCM, not USB 3).** Fix for the f_ncm TX timer: it was not rescheduled when `ndo_start_xmit` returned
+  `NETDEV_TX_BUSY`. It is upstream commit 78585f90, which is not in v7.3 (it is 17740 commits ahead of that tag). It builds without
+  warnings. It has not been booted on the phone, and no transfer was measured with it.
+- **Open causes, and the test that would separate each.**
+  - Cable: run a cable known to carry SuperSpeed pins, or a USB 3 pendrive through the same cable to the notebook. If the pendrive
+    reaches 5000M, the cable carries SuperSpeed and the phone side is the suspect. If it does not, the cable is.
+  - PHY state at link time: read `pcs_status`, PHYSTATUS and the port state at the moment of the attach, not before it. If those
+    registers do not change at attach, the PHY state at that point is not the cause.
+  - Reset order: the order of PHY power-on, COM init, the Type-C role and orientation switch, and the xHCI port power. Run the same
+    steps in different orders and read the port after each. Only one forced Type-C cycle has run, and its effect on the link was not
+    measured by an independent reading.
+  - Board routing: the older notes say the board routes SuperSpeed, based on the stock device tree (`super-speed`, `ssphy` enabled).
+    That was not checked on the phone's own Type-C connector. The test is a continuity check of the SuperSpeed pairs (physical, not done).
+  - Patches 0197 to 0199: build and boot them (a RAM boot where possible; a flash only with the user's word), then read the port state.
+- **Not measured.** Any SuperSpeed transfer; the NCM fix on the phone; the effect of the forced Type-C cycle on the link; the single
+  0xa6a6a6a6 read.
+- **Not done.** A behavioural test for patch 0200. The pitfalls row for the NCM symptom (row 30) names patch 0200 and the 
+  kernel-package check; that check verifies the patch text and does not reproduce the stall. The tests above are still open.

@@ -40,6 +40,9 @@
 
 &usb_1_qmpphy {
 	status = "okay";
+	/* The stock DT gives the PHY these two rails (pm6150 L4 0.88 V, pm6150l L3 1.23 V); the driver takes them by these names. */
+	vdda-phy-supply = <&vdda_ufs_core>;
+	vdda-pll-supply = <&vdda_ufs_1p2>;
 };
 
 /*

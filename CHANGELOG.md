@@ -16,10 +16,14 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - Subnet route to the home LAN: the phone advertises the LAN to the tailnet, so the router's admin page opens from a phone on the cellular network. `52_hanoip-tailscale.nft` forwards from `tailscale0` and the replies from `eth*`, and `device-motorola-hanoip` (pkgrel 58) removes the hand-made `53_hanoip-tailscale-forward.nft` on install and upgrade. Checked by the owner on 2026-11-14 (`docs/HOMELAB.md`, "Reaching the home LAN from the tailnet"); `scripts/test-firewall` checks the rule without the phone.
 - `scripts/hanoip-boot-log`: prints the warnings and errors of one boot from the phone's persistent journal over ssh (`0` for this boot, `-N` for an earlier one).
 
+### Changed
+- Kernel patches 0197 to 0199 give the SM7150 USB 3 PHY its own tables (the seven writes the SDM845 ones lack), keep its SIGDET at the stock 0xba and keep the combo mode without DP. Built with `scripts/build-mainline-kernel` (198 patches); not booted yet, and the SuperSpeed link to the hub was still in RxDetect with the kernel before them (#42)
+
 ### Fixed
 - The ROM and body temperatures are read from the PMIC thermistors again (`nvm-therm-adc`, `quiet_therm`): the ADC-TMs were off in the device tree. The server DTB and the production U-Boot enable them; built and checked as DTBs, not booted on the phone yet
 - The status dashboard showed "Wi-Fi caiu" while Wi-Fi was off on purpose and Ethernet carried the server, and its health score counted Wi-Fi as a failure. With Ethernet up the Wi-Fi pill is neutral ("Wi-Fi desligado (Ethernet)") and the health check counts it as ok; the Ethernet state (`network.ethernet.up` in `/api/status`) uses the rule of `hanoip-ethernet-wifi`. Checked without the phone (`scripts/test-dashboard`, `scripts/test-dashboard-page`); not opened on the phone
 - The body temperature in `/status` and in the dashboard's `body_temp_c` is `quiet_therm` when it converts, else the PMIC die temperature (`pm6150-thermal`), which `hanoip-status -h` labels as such. The case thermistor does not convert on PM6150 yet (#44)
+- The NCM network stalled under sustained TX: `ncm_tx_timeout()` did not restart its flush timer when `ndo_start_xmit()` returned NETDEV_TX_BUSY, so the NTB waited for more packets. Kernel patch 0200 takes the upstream fix (78585f90), not booted on the phone yet; the cause is not proven on the phone (#2).
 - Services find `ip`, `modprobe` and `swapon` again: systemd 262 starts them with `PATH=/usr/local/bin:/usr/bin`, so on an image built on 2026-11-25 `hanoip-modem` (Wi-Fi), `hanoip-usb-gadget` and zram failed at boot. `90-hanoip-path.conf` sets `DefaultEnvironment` with the sbin directories (`pkgrel` 61). Tested by `scripts/test-device-mainline-subpackage`; on the phone, image 26112401 booted with the three units failed, and started once the PATH was set by hand.
 - `hanoip-usb-gadget` can be restarted: it linked the NCM function with `ln -sf`, which put the link inside the function directory the second time and failed, so after a hub on the cable the PC never got `usb0` back until the next boot (#41)
 - `scripts/build-mainline-uboot` builds again with OpenSSL 4 (the host tools no longer use libcrypto, the target image is not affected), and `HANOIP_UBOOT_DT=<name>` builds a U-Boot with another device tree, such as the server's, into its own object directory and `out/u-boot-hanoip-dt-<name>.img`, never the production image (#41)
@@ -28,6 +32,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - The NetworkManager chrony dispatcher runs on Duranium: it moved to `/usr/lib/NetworkManager/dispatcher.d` (the `/etc` confext is `noexec`) and exits when `rc-service` is absent. It failed with "Permission denied" on every network change (2026-11-28, #48).
 - `serial-getty@ttyMSM0` is masked on Duranium: no agetty is installed, so the unit failed at every boot and left the system `degraded`. The kernel console stays on `ttyMSM0` (2026-11-28).
 
+- The server's USB 3 PHY gets the two rails the stock device tree gives it (pm6150 L4 and pm6150l L3, as `vdda-phy-supply` and `vdda-pll-supply`); the server tree set neither, so the PHY ran on whatever the bootloader left on. Tested without the phone: `scripts/test-server-dtb` failed on the old tree and passes on this one. The link to the hub is not checked on the phone yet (#42)
 ## [1.0.1] - 2026-11-14
 
 Documentation only. Nothing in the image, the packages, the scripts or the phone changed: v1.0.0 is still the system that runs.
