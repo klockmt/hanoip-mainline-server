@@ -33,6 +33,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - `tailscaled` starts after `nftables.service` (a systemd drop-in in `device-motorola-hanoip`): a reload of nftables wipes the `ts-forward` chains Tailscale adds, and the subnet route stopped working until `tailscaled` was restarted. `scripts/test-firewall` checks the drop-in and its install line.
 
 - The server's USB 3 PHY gets the two rails the stock device tree gives it (pm6150 L4 and pm6150l L3, as `vdda-phy-supply` and `vdda-pll-supply`); the server tree set neither, so the PHY ran on whatever the bootloader left on. Tested without the phone: `scripts/test-server-dtb` failed on the old tree and passes on this one. The link to the hub is not checked on the phone yet (#42)
+- `serial-getty@ttyMSM0` is masked on Duranium: no agetty is installed, so the unit failed at every boot and left the system `degraded`. The kernel console stays on `ttyMSM0` (2026-11-28).
 ## [1.0.1] - 2026-11-14
 
 Documentation only. Nothing in the image, the packages, the scripts or the phone changed: v1.0.0 is still the system that runs.

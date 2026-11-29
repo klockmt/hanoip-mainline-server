@@ -202,6 +202,9 @@ package() {
 	install -Dm644 "$srcdir/rmtfs.service" "$pkgdir/etc/systemd/system/rmtfs.service"
 	install -Dm644 "$srcdir/hanoip-qrtr-ns.service" "$pkgdir/etc/systemd/system/hanoip-qrtr-ns.service"
 	install -Dm644 "$srcdir/hanoip-pd-mapper.service" "$pkgdir/etc/systemd/system/hanoip-pd-mapper.service"
+	# No agetty on Duranium and no UART in use: the getty kernel console on ttyMSM0 would fail at every boot.
+	install -d "$pkgdir/etc/systemd/system"
+	ln -sf /dev/null "$pkgdir/etc/systemd/system/serial-getty@ttyMSM0.service"
 	install -Dm644 "$srcdir/tqftpserv.service" "$pkgdir/etc/systemd/system/tqftpserv.service"
 	install -Dm644 "$srcdir/hanoip-modem.service" "$pkgdir/etc/systemd/system/hanoip-modem.service"
 	install -Dm755 "$srcdir/hanoip-modem-load-modules" "$pkgdir/usr/bin/hanoip-modem-load-modules"
