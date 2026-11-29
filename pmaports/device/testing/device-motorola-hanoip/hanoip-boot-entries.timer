@@ -1,0 +1,11 @@
+[Unit]
+Description=Count the boot entries every 5 minutes (hanoip-boot-entries.service)
+
+[Timer]
+# Runs once after boot too, then every 5 minutes after each run.
+OnBootSec=1min
+OnUnitActiveSec=5min
+Persistent=no
+
+[Install]
+WantedBy=timers.target

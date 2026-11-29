@@ -63,6 +63,9 @@ source="
 	hanoip-watchdog.initd
 	hanoip-dashboard
 	hanoip-dashboard.service
+	hanoip-boot-entries
+	hanoip-boot-entries.service
+	hanoip-boot-entries.timer
 	org.freedesktop.login1.service
 	pd-mapper-subsys-fallback.patch
 	tqftpserv-subsys-fallback.patch
@@ -185,6 +188,9 @@ package() {
 	install -Dm755 "$srcdir/hanoip-dashboard" "$pkgdir/usr/bin/hanoip-dashboard"
 	install -Dm644 "$startdir/dashboard/index.html" "$pkgdir/usr/share/hanoip-dashboard/index.html"
 	install -Dm644 "$srcdir/hanoip-dashboard.service" "$pkgdir/etc/systemd/system/hanoip-dashboard.service"
+	install -Dm755 "$srcdir/hanoip-boot-entries" "$pkgdir/usr/bin/hanoip-boot-entries"
+	install -Dm644 "$srcdir/hanoip-boot-entries.service" "$pkgdir/etc/systemd/system/hanoip-boot-entries.service"
+	install -Dm644 "$srcdir/hanoip-boot-entries.timer" "$pkgdir/etc/systemd/system/hanoip-boot-entries.timer"
 	# The dashboard reads its package revision from here: nothing else on the image records it.
 	install -d "$pkgdir/usr/share/device-motorola-hanoip"
 	printf '%s\n' "$pkgrel" > "$pkgdir/usr/share/device-motorola-hanoip/pkgrel"
@@ -393,6 +399,9 @@ d73f8a395f5f4a886322cc6dc042b1bbe5cdd0f0a7f92123350874b312f7884b52d7031bcd08299a
 833a8bef7313c05857e423034ade9dc22724e850e2d5eff5f583cb779d370586b732acaa8e452c9acfca213b798fc1310e78ff1c2a5b3e2ddca9e0ac6b6cab3d  hanoip-watchdog.initd
 e39d57407771deb71bd24588bc273400cffe027ecc92d6bf7555c86c84adc5c1c3c05147a0aa7c163e4cef1bbf1dbd4fe6aec9381656708a43b4baf0cf826f9c  hanoip-dashboard
 fc825b7148a181054778326f8595c2ba483c1e519495d46bd35cd1e612d8d4365969117180550da5e93cc40a9b52f5723e46a6c114b93490726260da7acd3241  hanoip-dashboard.service
+6f615e1603f9090067e49fb94d2e326ecb2ea4f608b1616a8437fdc420d7d0e39098f451b66a7c15b889a027bb459ce0635feb4451832bf3d628da71c6261487  hanoip-boot-entries
+52b6d84c83ff54f9393a9ff66fc54c59c4beaaa94072b864d539fd39f6566240041b325fd926aa9612eaae4d84548f124786d8b5a2d943e43153200845d4c7fd  hanoip-boot-entries.service
+1eb1dbeb5deee77151a9ae20e1e40fba1ed678b8c4dfc2fbd453d34979889b5fb5b6bbb1ce01c7000bdde838131bfcdaf58bc1a1a1db2719216bf63aa17f9593  hanoip-boot-entries.timer
 123071b96bb753cb017c28959fdc8f9a7bb479fd837ba46709a97409b40b86a66861de5ff4cf4a3520bb5fc64d570828e30f358268fb787995034d86e0d6acfd  org.freedesktop.login1.service
 777d1dfc321840b6569981fc552742bac0b6c64e48f68c458775121fc1056017c371903862657de2c16eb98ff8942e9d3fbb52261735341ab172ed60752eba20  pd-mapper-subsys-fallback.patch
 0669d496aaa63bc654f8ea63b6f51426035e72b587d11ed17cd960b07a341ecbf705fdbd93fb04f0e07b6ed11f7c93a25148446b7c4bc266778ae9ad2f54f6b0  tqftpserv-subsys-fallback.patch
@@ -439,7 +448,7 @@ ca85d44d47dfbf71723236f0ddc0d655da6d513584db3ab4b35ccfe98530ee796689bc88c2d59956
 b0bf18d5039d61e5479202ba56670d10cc3d81685a3d19b7690327fcbd7e2062792a389bfbad60a018a66d80a7d05750d6404e9f1852adbf7902c4ac1dbdd511  hanoip-usb-role-watch.service
 c79e4aebf041436c76f62b06e42c860922ee831c0a23ace9111fb96a43fd5ba05aeab49e6a52de1069292a99e842bebc889929a3e4e2d52cf3f4cd3d0013c555  hanoip-usb-recover
 fb545cc61ac690aac8b9065587f3dc5d8e7b938c3ad2820c26e0430ac8f168660be375acf90c252d3febd5c3efb535f6cf48b1641e6be7edc43393c01b425f63  hanoip-usb-recover.service
-7463d07b81e068de2057406da17720bf34b423c6a7ab6c04fc32192178444d0d0296076d192ff90c8dbd56853687c0d2722c74709d71f7a7d53e44075fb6b889  hanoip.preset
+2c30a3e2b0f0a98ede2907838cff69ca48e87505cebfa722b60ff58410799a502cc151257798aa549050d1baf8d8e3c04907a55ae4bfff30220f2f057ccde62e  hanoip.preset
 a7d7f15455264025e1d9d411af7f733ea2d3bace44d3920e3d328b3596bf454494e2e11c83231836f317773b6d7c24517cd7335f305d619f649dcf75621692b0  hanoip-health
 f7a55fa78f777b6bd8f59faed0370ce2a4147db68e41f93136c13384ccee61b9121c3fb02edc2f4515f5ccd18fc5150bd51426ba629e3becd9efbab92fc7a192  hanoip-health.service
 0b2c775e319d7ef348689fab38568468c33b1474ac4f478c0ec889ed102e2e8bcc7f20ee6752d820a761202157196b83a9dd1e6df10419a86fda4756d9143161  hanoip-ethernet-wifi

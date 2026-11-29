@@ -1,0 +1,15 @@
+[Unit]
+Description=Count the boot entries on the ESP for the dashboard (/run/hanoip-boot-entries.json)
+Documentation=man:systemd.service(5)
+
+[Service]
+Type=oneshot
+# Root, because the ESP is root-only (dmask=0077). It reads the names of /boot/EFI/Linux/*.efi and writes /run, nothing else.
+ExecStart=/usr/bin/hanoip-boot-entries
+ProtectSystem=strict
+# /run is read-only under ProtectSystem=strict; the JSON is written there (a temporary file, then a rename).
+ReadWritePaths=/run
+ReadOnlyPaths=/boot
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
