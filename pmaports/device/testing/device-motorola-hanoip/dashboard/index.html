@@ -180,6 +180,7 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 }
 .kv dt { color: var(--text-2); font-size: 0.8125rem; min-width: 0; }
 .kv dd { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.kv dd.vp > .pill { margin-left: 0.5rem; vertical-align: middle; }
 .trow {
 	display: grid; grid-template-columns: minmax(0, 1fr) auto 5.5rem; align-items: center; gap: 0.5rem;
 	padding: 0.25rem 0; border-top: 1px solid var(--line);
@@ -420,6 +421,83 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		</dl>
 	</section>
 
+	<section class="t" style="--i:14;--pw:2;--mw:4;--dw:6" aria-labelledby="h-host">
+		<h2 id="h-host">Saúde do host</h2>
+		<dl class="kv">
+			<div><dt>CPU: pressão (60 s)</dt><dd data-k="ps.cpu">n/a</dd></div>
+			<div><dt>Memória: pressão parcial (10 s)</dt><dd data-k="ps.mem_some">n/a</dd></div>
+			<div><dt>Memória: pressão total (10 s)</dt><dd class="vp"><span data-k="ps.mem_full">n/a</span><span class="pill" data-pill="g.mem_full" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>E/S: pressão parcial (10 s)</dt><dd data-k="ps.io_some">n/a</dd></div>
+			<div><dt>E/S: pressão total (10 s)</dt><dd class="vp"><span data-k="ps.io_full">n/a</span><span class="pill" data-pill="g.io_full" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Carga média (1 min)</dt><dd data-k="load.avg">n/a</dd></div>
+			<div><dt>Carga por núcleo (1 min)</dt><dd class="vp"><span data-k="load.core">n/a</span><span class="pill" data-pill="g.load" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Núcleos</dt><dd data-k="load.cores">n/a</dd></div>
+			<div><dt>Marcas do kernel (tainted)</dt><dd data-k="taint.val">n/a</dd></div>
+			<div><dt>Aviso do kernel (bit 9)</dt><dd class="vp"><span data-k="taint.warn">n/a</span><span class="pill" data-pill="g.taint" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Módulo fora da árvore (bit 12)</dt><dd data-k="taint.ext">n/a</dd></div>
+			<div><dt>Inodes usados em /</dt><dd class="vp"><span data-k="ino.pct">n/a</span><span class="pill" data-pill="g.ino" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Dispositivos de resfriamento</dt><dd data-k="cool.dev">n/a</dd></div>
+			<div><dt>Resfriamento ativo</dt><dd class="vp"><span data-k="cool.act">n/a</span><span class="pill" data-pill="g.cool" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Flash: tipo</dt><dd data-k="flash.type">n/a</dd></div>
+			<div><dt>Flash: vida útil A / B (bruto)</dt><dd data-k="flash.life">n/a</dd></div>
+			<div><dt>Flash: fim de vida (bruto)</dt><dd data-k="flash.eol">n/a</dd></div>
+			<div><dt>Desvio do relógio</dt><dd class="vp"><span data-k="time.off">n/a</span><span class="pill" data-pill="g.time" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Sincronizado por NTP</dt><dd class="vp"><span data-k="time.ntp">n/a</span><span class="pill" data-pill="g.ntp" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+		</dl>
+		<p class="cap">Avisos e críticos são limites escolhidos neste painel, não valores oficiais.</p>
+	</section>
+
+	<section class="t" style="--i:15;--pw:2;--mw:4;--dw:6" aria-labelledby="h-redesvc">
+		<h2 id="h-redesvc">Rede e serviços</h2>
+		<dl class="kv">
+			<div><dt>Sinal do Wi-Fi</dt><dd class="vp"><span data-k="wifi.sig">n/a</span><span class="pill" data-pill="g.sig" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Retransmissões do Wi-Fi (total)</dt><dd data-k="wifi.retry">n/a</dd></div>
+			<div><dt>Falhas de envio do Wi-Fi (total)</dt><dd data-k="wifi.fail">n/a</dd></div>
+			<div><dt>Velocidade do Wi-Fi</dt><dd data-k="wifi.rate">n/a</dd></div>
+			<div><dt>Interface da rota padrão</dt><dd data-k="err.iface">n/a</dd></div>
+			<div><dt>Erros RX / TX (total)</dt><dd data-k="err.errs">n/a</dd></div>
+			<div><dt>Pacotes perdidos RX / TX (total)</dt><dd data-k="err.drop">n/a</dd></div>
+			<div><dt>Erros nos últimos 5 min</dt><dd class="vp"><span data-k="err.d5">n/a</span><span class="pill" data-pill="g.err" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Tailscale: diretos / relé / offline</dt><dd class="vp"><span data-k="ts.peers">n/a</span><span class="pill" data-pill="g.relay" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Tempo de DNS</dt><dd data-k="dns.ms">n/a</dd></div>
+			<div><dt>Nome consultado no DNS</dt><dd data-k="dns.name">n/a</dd></div>
+			<div><dt>Serviços com falha</dt><dd class="vp"><span data-k="svc.failn">n/a</span><span class="pill" data-pill="g.failed" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Quais serviços falharam</dt><dd data-k="svc.failnames">n/a</dd></div>
+			<div><dt>AdGuard: consultas</dt><dd data-k="ag.q">n/a</dd></div>
+			<div><dt>AdGuard: bloqueadas</dt><dd data-k="ag.blk">n/a</dd></div>
+			<div><dt>AdGuard: tempo médio</dt><dd data-k="ag.ms">n/a</dd></div>
+			<div><dt>Bot do Telegram: último sinal</dt><dd class="vp"><span data-k="bot.hb">n/a</span><span class="pill" data-pill="g.bot" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Backup</dt><dd class="vp"><span data-k="bkp.val">n/a</span><span class="pill" data-pill="g.bkp" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+		</dl>
+		<p class="cap">Avisos e críticos são limites escolhidos neste painel, não valores oficiais.</p>
+	</section>
+
+	<section class="t" style="--i:16;--pw:2;--mw:4;--dw:12" aria-labelledby="h-energia">
+		<h2 id="h-energia">Bateria, energia e atualização</h2>
+		<dl class="kv">
+			<div><dt>Saúde da bateria (SoH)</dt><dd class="vp"><span data-k="bat.soh">n/a</span><span class="pill" data-pill="g.soh" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Limite de carga</dt><dd data-k="bat.lim">n/a</dd></div>
+			<div><dt>Acima do limite agora</dt><dd data-k="bat.above">n/a</dd></div>
+			<div><dt>Tempo acima do limite hoje</dt><dd class="vp"><span data-k="bat.above_s">n/a</span><span class="pill" data-pill="g.above" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Energia desde a meia-noite</dt><dd data-k="pow.energy">n/a</dd></div>
+			<div><dt>Tensão da entrada</dt><dd data-k="pow.inv">n/a</dd></div>
+			<div><dt>Corrente da entrada</dt><dd data-k="pow.ina">n/a</dd></div>
+			<div><dt>Tipo de USB</dt><dd data-k="pow.usb">n/a</dd></div>
+			<div><dt>Modo USB-C (PD)</dt><dd data-k="pow.pd">n/a</dd></div>
+			<div><dt>Contador de ciclos (último dia)</dt><dd data-k="bat.cyc">n/a</dd></div>
+		</dl>
+		<figure class="chart" data-chart="cyc" role="img" aria-label="Ciclos por dia"><svg class="spark" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="area"/><path class="line"/></svg></figure>
+		<p class="cap" data-cap="cyc">sem registro diário</p>
+		<dl class="kv">
+			<div><dt>Entradas de boot</dt><dd data-k="rb.n">n/a</dd></div>
+			<div><dt>Entradas de boot com problema</dt><dd class="vp"><span data-k="rb.bad">n/a</span><span class="pill" data-pill="g.rb" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+			<div><dt>Versão da imagem</dt><dd data-k="ver.img">n/a</dd></div>
+			<div><dt>Última verificação de atualização</dt><dd data-k="upd.at">n/a</dd></div>
+			<div><dt>Verificação de atualização ok</dt><dd class="vp"><span data-k="upd.ok">n/a</span><span class="pill" data-pill="g.upd" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
+		</dl>
+		<p class="cap">Avisos e críticos são limites escolhidos neste painel, não valores oficiais.</p>
+	</section>
+
 </main>
 
 <details class="raw">
@@ -580,6 +658,27 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		if (wu === false && eu === false) return { state: 'bad', text: 'Wi-Fi caiu' };
 		return { state: 'na', text: 'Wi-Fi n/a' };
 	}
+	// Display thresholds are this page's own choice (the cards say so). A null value is n/a, never ok.
+	function gt(n) { return function (v) { return v > n; }; }
+	function ge(n) { return function (v) { return v >= n; }; }
+	function lt(n) { return function (v) { return v < n; }; }
+	function absGt(n) { return function (v) { return Math.abs(v) > n; }; }
+	function isTrue(v) { return v === true; }
+	function isFalse(v) { return v === false; }
+	function grade(v, warnIf, critIf) {
+		if (v == null) return 'na';
+		if (critIf && critIf(v)) return 'bad';
+		return warnIf && warnIf(v) ? 'warn' : 'ok';
+	}
+	var GRADE_TXT = { ok: 'ok', warn: 'atenção', bad: 'crítico', na: NA };
+	var F3 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
+	function fPct1(v) { return fmtNum(v, F1, '%'); }
+	function fA(v) { return fmtNum(v, F3, 'A'); }
+	function fWh(v) { return fmtNum(v, F1, 'Wh'); }
+	function fDbm(v) { return fmtNum(v, F0, 'dBm'); }
+	function fMbps(v) { return fmtNum(v, F1, 'Mb/s'); }
+	// several counts on one line, "2 / 0 / 1"; each null shows as n/a
+	function fJoin(vals) { return vals.map(fCount).join(' / '); }
 	/* pure:end */
 
 	var BUF = {};
@@ -733,6 +832,119 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		if (c.cap) c.cap.textContent = txt;
 	}
 
+	// A threshold pill: colour, glyph and word, as the other pills. The limits are this page's local choice.
+	function gp(name, v, warnIf, critIf) { var g = grade(v, warnIf, critIf); pill(name, g, GRADE_TXT[g]); }
+	// cycles_daily is a cumulative counter (cycle_count at each day's first sample): a sparkline of it, oldest on the left.
+	// A null list, or a single day, draws no line.
+	function drawCycles(list) {
+		var c = CHART.cyc, rows = Array.isArray(list) ? list : [];
+		var vals = rows.map(function (r) { return get(r, 'cycles'); }), st = stats(vals), last = rows[rows.length - 1];
+		var enough = st && st.n >= 2, p = paths(vals, scale(st ? st.min : 0, st ? st.max : 0), 80);
+		c.fig.classList.toggle('skel', !enough);
+		c.line.setAttribute('d', enough ? p.line : 'M0 40L300 40');
+		c.area.setAttribute('d', '');
+		put('bat.cyc', last ? fCount(get(last, 'cycles')) : NA);
+		var txt = !rows.length ? 'sem registro diário' : rows.length < 2 ? 'um dia registrado' :
+			'de ' + fText(get(rows[0], 'day')) + ' a ' + fText(get(last, 'day'));
+		c.fig.setAttribute('aria-label', 'Ciclos por dia: ' + txt);
+		if (c.cap) c.cap.textContent = txt;
+	}
+	// The three new cards: host health, network and services, battery and power.
+	function renderNew(d) {
+		put('ps.cpu', fPct1(get(d, 'system.pressure.cpu_some_60')));
+		put('ps.mem_some', fPct1(get(d, 'system.pressure.memory_some_10')));
+		put('ps.mem_full', fPct1(get(d, 'system.pressure.memory_full_10')));
+		gp('g.mem_full', get(d, 'system.pressure.memory_full_10'), gt(5));
+		put('ps.io_some', fPct1(get(d, 'system.pressure.io_some_10')));
+		put('ps.io_full', fPct1(get(d, 'system.pressure.io_full_10')));
+		gp('g.io_full', get(d, 'system.pressure.io_full_10'), gt(5));
+		var per = get(d, 'system.load.per_core_1');
+		put('load.avg', fmtNum(get(d, 'system.load.avg_1'), F2));
+		put('load.core', fmtNum(per, F2));
+		gp('g.load', per, gt(1), gt(2));
+		put('load.cores', fCount(get(d, 'system.load.cores')));
+		var tw = get(d, 'system.tainted.warn');
+		put('taint.val', fCount(get(d, 'system.tainted.value')));
+		put('taint.warn', fBool(tw));
+		gp('g.taint', tw, null, isTrue);
+		put('taint.ext', fBool(get(d, 'system.tainted.out_of_tree')));
+		var ino = get(d, 'system.inodes_used_pct');
+		put('ino.pct', fPct(ino));
+		gp('g.ino', ino, ge(60), ge(80));
+		var ca = get(d, 'system.cooling.active');
+		put('cool.dev', fCount(get(d, 'system.cooling.devices')));
+		put('cool.act', fCount(ca));
+		pill('g.cool', isNum(ca) ? 'off' : 'na', isNum(ca) ? (ca > 0 ? 'em uso' : 'parado') : NA);
+		var ft = get(d, 'storage.flash.type');
+		put('flash.type', typeof ft === 'string' ? ft.toUpperCase() : NA);
+		put('flash.life', fJoin([get(d, 'storage.flash.life_a'), get(d, 'storage.flash.life_b')]));
+		put('flash.eol', fCount(get(d, 'storage.flash.eol')));
+		var off = get(d, 'system.time.offset_ms'), ntp = get(d, 'system.time.ntp_sync');
+		put('time.off', fmtNum(off, F1, 'ms'));
+		gp('g.time', off, absGt(50));
+		put('time.ntp', fBool(ntp));
+		gp('g.ntp', ntp, isFalse);
+
+		var sig = get(d, 'network.wifi.signal_dbm');
+		put('wifi.sig', fDbm(sig));
+		gp('g.sig', sig, lt(-75), lt(-85));
+		put('wifi.retry', fCount(get(d, 'network.wifi.tx_retries')));
+		put('wifi.fail', fCount(get(d, 'network.wifi.tx_failed')));
+		put('wifi.rate', fMbps(get(d, 'network.wifi.bitrate_mbps')));
+		put('err.iface', fText(get(d, 'network.errors.iface')));
+		put('err.errs', fJoin([get(d, 'network.errors.rx_errors'), get(d, 'network.errors.tx_errors')]));
+		put('err.drop', fJoin([get(d, 'network.errors.rx_dropped'), get(d, 'network.errors.tx_dropped')]));
+		var d5 = get(d, 'network.errors.delta_5min');
+		putNote('err.d5', fCount(d5), isNum(d5) ? '' : 'aguarda 5 min de amostras');
+		gp('g.err', d5, gt(0));
+		var relayed = get(d, 'network.tailscale.peers.relayed');
+		put('ts.peers', fJoin([get(d, 'network.tailscale.peers.direct'), relayed, get(d, 'network.tailscale.peers.offline')]));
+		gp('g.relay', relayed, gt(0));
+		put('dns.ms', fMs(get(d, 'network.dns.ms')));
+		put('dns.name', fText(get(d, 'network.dns.name')));
+		var fc = get(d, 'services.failed.count'), fnm = get(d, 'services.failed.names');
+		put('svc.failn', fCount(fc));
+		gp('g.failed', fc, null, gt(0));
+		put('svc.failnames', Array.isArray(fnm) ? (fnm.length ? fnm.join(', ') : 'nenhum') : NA);
+		put('ag.q', fCount(get(d, 'services.adguard.queries')));
+		put('ag.blk', fmtNum(get(d, 'services.adguard.blocked_pct'), F1, '%'));
+		put('ag.ms', fMs(get(d, 'services.adguard.avg_ms')));
+		var hb = get(d, 'services.bot_heartbeat.age_s');
+		put('bot.hb', fAgo(hb));
+		gp('g.bot', hb, gt(120));
+		// no backup configured is a fact, not a fault: a neutral pill
+		// no stamp: both fields are null. age_s null is the only meaning of "no backup", and it is not a fault.
+		var ba = get(d, 'storage.backup.age_s'), bi = get(d, 'storage.backup.interval_s');
+		if (!isNum(ba)) { put('bkp.val', 'Nenhum backup configurado'); pill('g.bkp', 'off', 'não é falha'); }
+		else {
+			putNote('bkp.val', 'há ' + fUptime(ba), isNum(bi) ? 'a cada ' + fUptime(bi) : '');
+			gp('g.bkp', isNum(bi) ? ba : null, function (v) { return v > 2 * bi; });
+		}
+
+		var soh = get(d, 'metrics.battery.soh_pct'), as = get(d, 'metrics.battery.above_limit_s_today');
+		put('bat.soh', fPct1(soh));
+		gp('g.soh', soh, lt(80));
+		put('bat.lim', fPct(get(d, 'metrics.battery.charge_limit_pct')));
+		put('bat.above', fBool(get(d, 'metrics.battery.above_limit')));
+		put('bat.above_s', isNum(as) ? fUptime(as) : NA);
+		gp('g.above', as, gt(600));
+		put('pow.energy', fWh(get(d, 'metrics.power.energy_today_wh')));
+		put('pow.inv', fV(get(d, 'metrics.power.input_v')));
+		put('pow.ina', fA(get(d, 'metrics.power.input_a')));
+		put('pow.usb', fText(get(d, 'metrics.power.usb_type')));
+		put('pow.pd', fText(get(d, 'metrics.power.pd_mode')));
+		drawCycles(get(d, 'metrics.battery.cycles_daily'));
+		var rbad = get(d, 'boot.rollback.bad_entries');
+		put('rb.n', fCount(get(d, 'boot.rollback.entries')));
+		put('rb.bad', fCount(rbad));
+		gp('g.rb', rbad, gt(0));
+		put('ver.img', fText(get(d, 'version.image')));
+		put('upd.at', fTime(get(d, 'version.sysupdate.last_check_at')));
+		var sok = get(d, 'version.sysupdate.last_check_ok');
+		put('upd.ok', fBool(sok));
+		gp('g.upd', sok, isFalse);
+	}
+
 	var lastData = null, lastOkAt = 0, lastSlowAt = null, failing = null, R0 = null, inFlight = false, timer = null, ticker = null;
 
 	function sample(d) {
@@ -879,6 +1091,7 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		put('ver.pkgrel', fText(get(d, 'version.pkgrel')));
 		put('raw', fText(get(d, 'status_text')));
 
+		renderNew(d);
 		['cpu', 'pow', 'ping', 'wd', 't_cpu', 't_gpu', 't_ram', 't_rom', 't_bat', 't_body', 'net'].forEach(draw);
 		SNAP = false;
 	}
