@@ -250,7 +250,8 @@ builddir="$srcdir/linux-$pkgver"
 # Every make goes through here: LOCALVERSION= keeps the release 7.3.0-sm7150 (in a git tree it would get a "+", and
 # the modules would sit where the kernel does not look), and the banner must not carry this PC's user or host name.
 _make() { KBUILD_BUILD_USER=hanoip KBUILD_BUILD_HOST=hanoip-build make ARCH="$_carch" LOCALVERSION= "$@"; }
-_git() { git -c user.name=hanoip -c user.email=hanoip@localhost -c core.autocrlf=false "$@"; }
+# No automatic gc: a detached gc prunes loose objects of this tree while abuild cleans it up, and the cleanup fails.
+_git() { git -c user.name=hanoip -c user.email=hanoip@localhost -c core.autocrlf=false -c gc.auto=0 -c maintenance.auto=false "$@"; }
 
 prepare() {
 	# Not default_prepare, which would apply the patches with patch -p1: git am them, as scripts/build-mainline-kernel

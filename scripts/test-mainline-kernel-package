@@ -38,6 +38,11 @@ done
 # The patches go in with git am, never with default_prepare's patch -p1, so the tree hash can be checked after them;
 # and the server's config options must survive olddefconfig, as in the script.
 echo "$code" | grep -q 'git .*am' || fail "prepare() does not git am the patches"
+# The source tree's git helper runs no automatic gc: a detached gc prunes loose objects while abuild cleans up the tree, and
+# that cleanup then fails on .git/objects (2026-11-29, kernel builds 18:01 and 18:25).
+gl=$(echo "$code" | grep '^_git()')
+case $gl in *gc.auto=0*) ;; *) fail "_git does not set gc.auto=0, so a detached gc can prune during the cleanup" ;; esac
+case $gl in *maintenance.auto=false*) ;; *) fail "_git does not set maintenance.auto=false" ;; esac
 if echo "$code" | grep -qw default_prepare; then fail "default_prepare would apply the patches with patch -p1"; fi
 echo "$code" | grep -qF 'did not survive olddefconfig' || fail "nothing checks that server.config survives olddefconfig"
 
