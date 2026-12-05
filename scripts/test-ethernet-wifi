@@ -11,6 +11,14 @@ script=$pkg/hanoip-ethernet-wifi
 unit=$pkg/hanoip-ethernet-wifi.service
 
 # --- 1. Wiring: the device package installs both files, the mainline subpackage moves them, the sums match ---
+# The NIC on the USB host port must be eth0: every unit here and the NM profile name it. Image 26120502 (a newer base) let
+# udev rename it to enu1u4, so hanoip-ethernet never came up and AdGuard stayed off (2026-12-05).
+link=$pkg/hanoip-usb-eth.link
+[ -f "$link" ] || fail "$link is missing (the USB-host NIC would be renamed away from eth0)"
+grep -qx 'Path=platform-xhci-hcd.\*' "$link" || fail "$link does not match the USB host controller's path"
+grep -qx 'Name=eth0' "$link" || fail "$link does not name the NIC eth0"
+grep -q '"$pkgdir/usr/lib/systemd/network/10-hanoip-usb-eth.link"' "$apk" || fail "the APKBUILD does not install the link file"
+sed -n '/^mainline() {/,/^}/p' "$apk" | grep -q 'usr/lib/systemd/network/10-hanoip-usb-eth.link' || fail "the mainline subpackage does not take the link file"
 [ -f "$script" ] || fail "$script is missing"
 [ -f "$unit" ] || fail "$unit is missing"
 [ -x "$script" ] || fail "$script is not executable (NetworkManager and systemd run it: 0755)"
