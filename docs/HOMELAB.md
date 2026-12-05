@@ -197,16 +197,15 @@ the installer until step (d) is fixed and tested. The steps it will take, once f
 - (b) The three units from the package, the tailnet drop-in `10-tailnet.conf` for the admin socket, then `daemon-reload`.
 - (c) The NetworkManager profile `hanoip-ethernet` on `eth0`: static address, the router as gateway and DNS. It is
   created, not brought up.
-- (d) Three keys of `AdGuardHome.yaml`: `cache_size`, `cache_optimistic` and `ratelimit_whitelist`. It stops the cable unit
+- (d) Three keys of `AdGuardHome.yaml`: `cache_size`, `cache_optimistic` and `ratelimit` (set to 0). It stops the cable unit
   and AdGuard first, keeps the old file as `AdGuardHome.yaml.before-install`, and puts that back if AdGuard does not start.
 - (e) `adguardhome.service` is disabled at boot; the cable unit starts it.
 - (f) Enables the cable unit and the admin socket.
 
 The cable unit does nothing without `/etc/hanoip/adguard.env`, and `adguardhome.service` does nothing without its YAML.
 
-**Open:** step (d) writes `$HANOIP_LAN_SUBNET`, a CIDR, into `ratelimit_whitelist`. AdGuard refuses a CIDR there (see
-PITFALLS), so the step would fail and roll back. It also does not set `ratelimit` to 0, as the live config does. Until
-both are fixed and tested, the installer stays out of the repo.
+`scripts/test-adguard` runs the installer without the phone: the root scripts it would send are recorded, and step (d) is
+run on a fixture YAML. The installer has not been run on the phone yet.
 
 **Checks** (2026-11-29/30; PC on Wi-Fi, 30 cold names unless said)
 
