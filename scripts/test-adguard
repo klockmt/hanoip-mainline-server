@@ -90,5 +90,13 @@ fi
 grep -q '^ConditionPathExists=/etc/hanoip/adguard.env$' "$pkg/hanoip-adguard-cable.service" || fail "the cable unit does not wait for /etc/hanoip/adguard.env"
 grep -q '^FreeBind=yes$' "$pkg/hanoip-adguard-admin.socket" || fail "the admin socket is not FreeBind"
 
+# The package carries the units too, next to adguardhome.service (which it moves to the mainline subpackage, the one that
+# depends on adguardhome): a rebuilt image has them without the install script.
+for u in hanoip-adguard-cable.service hanoip-adguard-admin.socket hanoip-adguard-admin.service; do
+	grep -q "^[[:space:]]*$u\$" "$pkg/APKBUILD" || fail "the APKBUILD does not list $u as a source"
+	grep -Fq "\$pkgdir/etc/systemd/system/$u" "$pkg/APKBUILD" || fail "the APKBUILD does not install $u"
+	sed -n '/^mainline() {/,/^}/p' "$pkg/APKBUILD" | grep -Fq "etc/systemd/system/$u" || fail "the mainline subpackage does not take $u"
+done
+
 [ $bad -eq 0 ] && echo "adguard: ok"
 exit $bad

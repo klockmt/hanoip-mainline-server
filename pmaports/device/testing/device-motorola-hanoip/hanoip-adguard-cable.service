@@ -1,0 +1,15 @@
+[Unit]
+Description=Run AdGuard Home only while eth0 carries the LAN DNS address
+# Written by scripts/adguard-install. Until then there is no address to watch, so the unit stays off (a fresh image).
+ConditionPathExists=/etc/hanoip/adguard.env
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/hanoip/adguard.env
+# A poll, not a NetworkManager dispatcher: /etc is mounted noexec on Duranium, so a dispatcher script cannot run.
+ExecStart=/bin/sh -c "while :; do if ip -4 -o addr show dev eth0 | grep -q ' ${HANOIP_DNS_IP}/'; then systemctl start adguardhome; else systemctl stop adguardhome; fi; sleep 5; done"
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -4,7 +4,7 @@
 pkgname=device-motorola-hanoip
 pkgdesc="Motorola Moto G (60)"
 pkgver=0
-pkgrel=62
+pkgrel=63
 _qrtr_rev=29e36ae164389580a0f8ea7a7fdb728140ae978d
 _pdmapper_rev=5ecd2fe926aca7abfe40724177f63b942cff3947
 url="https://postmarketos.org"
@@ -51,6 +51,9 @@ source="
 	hanoip-rmtfs.initd
 	hanoip-samba.nft
 	hanoip-adguard.nft
+	hanoip-adguard-cable.service
+	hanoip-adguard-admin.socket
+	hanoip-adguard-admin.service
 	hanoip-ssh.nft
 	hanoip-sshd.conf
 	hanoip-status
@@ -257,6 +260,9 @@ package() {
 
 	# The services of the 4.14 server on systemd (Alpine ships only OpenRC scripts): their users keep the old IDs, the NAS disk mounts on its own
 	install -Dm644 "$srcdir/adguardhome.service" "$pkgdir/etc/systemd/system/adguardhome.service"
+	install -Dm644 "$srcdir/hanoip-adguard-cable.service" "$pkgdir/etc/systemd/system/hanoip-adguard-cable.service"
+	install -Dm644 "$srcdir/hanoip-adguard-admin.socket" "$pkgdir/etc/systemd/system/hanoip-adguard-admin.socket"
+	install -Dm644 "$srcdir/hanoip-adguard-admin.service" "$pkgdir/etc/systemd/system/hanoip-adguard-admin.service"
 	install -Dm644 "$srcdir/smb.service" "$pkgdir/etc/systemd/system/smb.service"
 	install -Dm644 "$srcdir/syncthing.service" "$pkgdir/etc/systemd/system/syncthing.service"
 	install -Dm644 "$srcdir/hanoip-mnt-hd-a.mount" "$pkgdir/etc/systemd/system/mnt-hd\x2da.mount"
@@ -365,7 +371,7 @@ mainline() {
 		usr/bin/hanoip-ethernet-wifi etc/systemd/system/hanoip-ethernet-wifi.service \
 		etc/systemd/system/hanoip-local.service \
 		usr/lib/systemd/system-preset etc/systemd/system/qbootctl.service etc/udev/rules.d/90-bootmac-bluetooth.rules \
-		etc/systemd/system/adguardhome.service etc/systemd/system/smb.service etc/systemd/system/syncthing.service etc/systemd/system/mnt-hd\\x2da.mount etc/systemd/system/mnt-hd\\x2db.mount usr/lib/sysusers.d/20-hanoip-services.conf \
+		etc/systemd/system/adguardhome.service etc/systemd/system/hanoip-adguard-cable.service etc/systemd/system/hanoip-adguard-admin.socket etc/systemd/system/hanoip-adguard-admin.service etc/systemd/system/smb.service etc/systemd/system/syncthing.service etc/systemd/system/mnt-hd\\x2da.mount etc/systemd/system/mnt-hd\\x2db.mount usr/lib/sysusers.d/20-hanoip-services.conf \
 		etc/systemd/system/hanoip-thermal.service etc/systemd/system/hanoip-led.service \
 		etc/systemd/journald.conf.d/90-hanoip.conf etc/tmpfiles.d/hanoip-rtc.conf etc/systemd/resolved.conf.d/10-hanoip.conf etc/systemd/coredump.conf.d/10-hanoip.conf etc/systemd/system/hanoip-screen-off.service \
 		etc/pam.d/sudo
@@ -392,6 +398,9 @@ f08301d2d0b6d4e2488fc257d627a99f84c69c6af387f07aa343d64f25e3328c109d8a3a09f2b9a7
 d053952c44b67385f7adc7153df5bd95e970956a839380192a8c1d2bc4254be479711ac1833a150490b3c47f2ec3fdccf138f4757cf3b7d80a7643b3190e0f4e  hanoip-rmtfs.initd
 808985c9506b74278ce7ab595e51db4aaacabefbfeefbf867efc8909b5847fc76ae6c819619463038925226a3cc7882290594960a7332bf1129a9ae463f91b21  hanoip-samba.nft
 1a50091d177c983a50cf7301b1d022547d918cf6a055dbf81ca7a44acea88ebe2518338a578f6830a9bf209549856cfc9f7e8ef2fca625612ab9d7bf02b00abd  hanoip-adguard.nft
+82e52fe1bfd8443478257d4a951bcccc53b638c184fafc21f014ad753539b4867a9f976083acfe887d4804a37c18afafdab24d468475817839ebe9b53511643e  hanoip-adguard-cable.service
+0b919bc8399fc40ec66da840f8fca63b574159b50c57ea00a449c90ee17e7a61df75a0752c570f3a049b6d0f4d42d3086790ec69a0f245d480f4186f9b202f3c  hanoip-adguard-admin.socket
+1b79e3d4d981ff6e5d5d5445021e7ee84e07a26d9038b6852860e41c3bff1c09cebb9fab0ed0557bacfe30c97bf2baa094be608f6d91aa043ecfeff8b6e3d8c5  hanoip-adguard-admin.service
 ca6c611b6e2509e9116604586233c665eba858f7dce9329d08a072e79a67b8f00c11effcc47c53f8d5f8c28527a84d7664d270bfddea82c26202bc2eae112566  hanoip-ssh.nft
 e9ca1358374ffd74680d371dd99bfce32d51940e9ed1f60dcae301a85808fb4e46af01f8ddc13a2c1ed57777c1989a8c672178714f8d8b466ea695780ef3a974  hanoip-sshd.conf
 0bba42431b61b1868c0c0b78932d8c88debe80b55ae61257291214fff25e8a47606d75ffb81b92fa75f272bade0c42a4b74e283701704a177d69303042d37e4b  hanoip-status
