@@ -52,6 +52,7 @@ sh "$tmp/scripts/adguard-install" > "$tmp/run.out" 2>&1 || { cat "$tmp/run.out" 
 # the script it writes is the file in pmaports (base64 in the root script).
 grep -q '"fallback_dns":\["1.1.1.2","9.9.9.9"\]' "$sent/07.sh" || fail "the API step does not set the fallback servers"
 grep -q '"upstream_dns":\["tls://security.cloudflare-dns.com","tls://dns.quad9.net"\],"upstream_mode":"parallel"' "$sent/07.sh" || fail "the API step does not set the pair hanoip-dns-guard watches"
+grep -q '"upstream_timeout":3' "$sent/07.sh" || fail "the API step does not cut the upstream timeout to 3 s (it was 10 s)"
 grep -q '"ignore_querylog":true,"ignore_statistics":true' "$sent/07.sh" || fail "the warm-up client is not kept out of the log and stats"
 for f in hanoip-dns-guard hanoip-dns-warm; do
 	grep -q "$(base64 -w0 < $pkg/$f)" "$sent/08.sh" || fail "the last step does not write /etc/hanoip/$f from pmaports"

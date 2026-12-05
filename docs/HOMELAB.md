@@ -245,7 +245,7 @@ already set, and a reboot with the cable brought AdGuard back by itself.
   2-3 ms in both. In parallel mode the first answer wins, so a name only one of the two blocks can come back unblocked
   from the other. `hanoip-dns-guard` moves AdGuard to plain 1.1.1.2 and 9.9.9.9 after two minutes with the encrypted
   pair failing and plain answering, and back after five good minutes; AdGuard's `fallback_dns` (the same plain pair)
-  covers single queries until then, but only after `upstream_timeout` (10 s). A list other than those two pairs is
+  covers single queries until then, but only after `upstream_timeout` (3 s since the installer sets it; it was 10 s). A list other than those two pairs is
   treated as a manual choice and left alone; `scripts/adguard-install` (step g) sets the encrypted pair. Both units need
   AdGuard's API to answer on loopback without a login: with a login set, the guard's unit fails (it shows among the
   failed units). Not tested on the phone with port 853 really blocked yet.
