@@ -40,6 +40,7 @@ chmod +x "$tmp/bin/systemctl" "$tmp/bin/sleep"
 DRY_RUN=1 sh "$tmp/scripts/adguard-install" > "$tmp/dry.out" 2>&1 || { cat "$tmp/dry.out" >&2; fail "DRY_RUN=1 run failed"; }
 [ -z "$(ls "$sent")" ] || fail "DRY_RUN=1 sent a root script"
 grep -q 'nothing was sent' "$tmp/dry.out" || fail "DRY_RUN=1 does not say that nothing was sent"
+if grep -q ratelimit_whitelist "$tmp/dry.out"; then fail "the YAML step is still labelled with ratelimit_whitelist"; fi
 if HANOIP_DNS_IP='10.0.0.1;reboot' DRY_RUN=1 sh "$tmp/scripts/adguard-install" > /dev/null 2>&1; then
 	fail "an address with a shell character was accepted"
 fi

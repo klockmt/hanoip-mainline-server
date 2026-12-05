@@ -116,7 +116,7 @@ EOF
 step "(a) /etc/hanoip/adguard.env: the LAN DNS address and subnet (mode 0644)" s_env
 step "(b) the three units from pmaports and the tailnet drop-in of the admin socket; daemon-reload" s_units
 step "(c) NetworkManager profile hanoip-ethernet, if it is missing (not brought up here)" s_nm
-step "(d) AdGuard YAML: cache_size, cache_optimistic, ratelimit_whitelist (AdGuard is stopped and restarted)" s_yaml
+step "(d) AdGuard YAML: cache_size, cache_optimistic, ratelimit (AdGuard is stopped and restarted)" s_yaml
 step "(e) adguardhome is not enabled at boot (the cable unit starts it)" s_disable
 step "(f) enable the cable unit and the admin socket" s_enable
 if [ -n "${DRY_RUN:-}" ]; then echo "DRY_RUN: nothing was sent to the phone"; fi
