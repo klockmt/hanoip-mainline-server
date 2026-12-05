@@ -1,0 +1,124 @@
+#!/bin/sh
+# Checks hanoip-dns-guard against a fake AdGuard API (no phone): it keeps the encrypted upstreams while they answer,
+# drops to plain DNS after two runs in a row with the encrypted ones failing and plain answering, and says so once;
+# a full outage (plain fails too) changes nothing and sends nothing; it goes back after five good runs in a row, not
+# fewer; a manual upstream list and a stopped AdGuard are left alone; an AdGuard that refuses (HTTP 401) fails the run
+# instead of passing in silence; DRY_RUN=1 changes and sends nothing. Also that the package and the installer ship it.
+set -eu
+cd "$(dirname "$0")/.."
+pkg=pmaports/device/testing/device-motorola-hanoip
+script=$pkg/hanoip-dns-guard
+dir=$(mktemp -d)
+pid=
+trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$dir"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+[ -f "$script" ] || fail "$script is missing"
+
+# The fake API: dns_info and test_upstream_dns answer from state.json; dns_config stores the new list and logs the body.
+cat > "$dir/fake.py" <<'EOF'
+import http.server, json, os, sys
+d = sys.argv[1]
+def state():
+    with open(os.path.join(d, "state.json")) as f:
+        return json.load(f)
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def reply(self, obj):
+        body = b"" if obj is None else json.dumps(obj).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        s = state()
+        if s.get("status"):
+            self.send_error(s["status"]); return
+        self.reply({"upstream_dns": s["upstream"], "bootstrap_dns": ["9.9.9.10"]})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        s = state()
+        if self.path == "/control/test_upstream_dns":
+            self.reply({u: "OK" if u in s["ok"] else "couldn't communicate with upstream" for u in body["upstream_dns"]})
+        elif self.path == "/control/dns_config":
+            s["upstream"] = body["upstream_dns"]
+            with open(os.path.join(d, "state.json"), "w") as f:
+                json.dump(s, f)
+            with open(os.path.join(d, "posts"), "a") as f:
+                f.write(json.dumps(body) + "\n")
+            self.reply(None)
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+with open(os.path.join(d, "port"), "w") as f:
+    f.write(str(srv.server_port))
+srv.serve_forever()
+EOF
+echo '{"upstream": [], "ok": []}' > "$dir/state.json"
+python3 "$dir/fake.py" "$dir" & pid=$!
+i=0; while [ ! -s "$dir/port" ]; do i=$((i + 1)); [ $i -lt 50 ] || fail "the fake API did not start"; sleep 0.1; done
+printf '#!/bin/sh\necho "$1" >> "%s/alerts"\n' "$dir" > "$dir/alert"; chmod +x "$dir/alert"
+export HANOIP_ADGUARD_API="http://127.0.0.1:$(cat "$dir/port")" HANOIP_DNS_GUARD_RUN=$dir/run HANOIP_ALERT_CMD=$dir/alert
+
+ENC='"tls://security.cloudflare-dns.com", "tls://dns.quad9.net"'
+PLAIN='"1.1.1.2", "9.9.9.9"'
+# set_case <upstream list> <answering upstreams>: a fresh case, with no streak, alerts or posts left from the last one
+set_case() { printf '{"upstream": [%s], "ok": [%s]}\n' "$1" "$2" > "$dir/state.json"; rm -rf "$dir/run" "$dir/alerts" "$dir/posts"; }
+# ok <answering upstreams>: change which upstreams answer, keep the live list and the streak
+ok() { python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["ok"]=json.loads("["+sys.argv[2]+"]"); json.dump(s,open(p,"w"))' "$dir/state.json" "$1"; }
+run() { python3 "$script" > /dev/null || fail "the script exited non-zero"; }
+live() { python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["upstream"]))' "$dir/state.json"; }
+alerts() { [ -f "$dir/alerts" ] && wc -l < "$dir/alerts" || echo 0; }
+
+set_case "$ENC" "$ENC, $PLAIN"
+run; run; run
+[ ! -f "$dir/posts" ] || fail "it changed AdGuard while the encrypted upstreams answer"
+[ "$(alerts)" = 0 ] || fail "it alerted while the encrypted upstreams answer"
+
+set_case "$ENC" "$PLAIN"
+run
+[ "$(live)" = "tls://security.cloudflare-dns.com tls://dns.quad9.net" ] || fail "it switched after one failed run"
+run
+[ "$(live)" = "1.1.1.2 9.9.9.9" ] || fail "it did not drop to plain after two failed runs (live: $(live))"
+[ "$(alerts)" = 1 ] || fail "expected one alert for the drop, got $(alerts)"
+grep -q 'plain' "$dir/alerts" || fail "the alert does not say it went plain"
+run; run
+[ "$(alerts)" = 1 ] || fail "it alerted again while staying on plain"
+
+set_case "$ENC" ""
+run; run; run
+[ ! -f "$dir/posts" ] || fail "it switched during an outage (plain failing too)"
+[ "$(alerts)" = 0 ] || fail "it alerted during an outage"
+
+set_case "$PLAIN" "$ENC, $PLAIN"
+run; run; run
+ok "$PLAIN"
+run
+ok "$ENC, $PLAIN"
+run; run; run; run
+[ "$(live)" = "1.1.1.2 9.9.9.9" ] || fail "it went back without five good runs in a row"
+run
+[ "$(live)" = "tls://security.cloudflare-dns.com tls://dns.quad9.net" ] || fail "it did not go back after five good runs"
+[ "$(alerts)" = 1 ] || fail "expected one alert for the way back, got $(alerts)"
+grep -q 'back' "$dir/alerts" || fail "the alert does not say it is back"
+
+set_case '"8.8.8.8"' ""
+run; run; run
+[ ! -f "$dir/posts" ] || fail "it changed a manual upstream list"
+
+set_case "$ENC" "$PLAIN"
+out=$(DRY_RUN=1 python3 "$script"; DRY_RUN=1 python3 "$script") || fail "DRY_RUN=1 exited non-zero"
+[ ! -f "$dir/posts" ] || fail "DRY_RUN=1 changed AdGuard"
+[ "$(alerts)" = 0 ] || fail "DRY_RUN=1 sent an alert"
+case $out in *"DRY_RUN: would set upstream_dns ['1.1.1.2', '9.9.9.9']"*) ;; *) fail "DRY_RUN=1 did not print the change: $out" ;; esac
+
+set_case "$ENC" "$PLAIN"
+python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s["status"]=401; json.dump(s,open(p,"w"))' "$dir/state.json"
+if python3 "$script" 2>/dev/null; then fail "it passed while AdGuard refused the API (HTTP 401)"; fi
+
+set_case "$ENC" "$PLAIN"
+HANOIP_ADGUARD_API=http://127.0.0.1:1 python3 "$script" || fail "it failed with AdGuard stopped"
+[ "$(alerts)" = 0 ] || fail "it alerted with AdGuard stopped"
+
+# Shipped: the package puts the script where the unit reads it and enables the timer; the installer does the same.
+grep -q '"\$srcdir/hanoip-dns-guard" "\$pkgdir/etc/hanoip/hanoip-dns-guard"' $pkg/APKBUILD || fail "the APKBUILD does not install the script"
+grep -q '"\$srcdir/hanoip-dns-guard.timer" "\$pkgdir/etc/systemd/system/hanoip-dns-guard.timer"' $pkg/APKBUILD || fail "the APKBUILD does not install the timer"
+grep -qx 'enable hanoip-dns-guard.timer' $pkg/hanoip.preset || fail "the preset does not enable the timer"
+grep -q 'ExecStart=/usr/bin/python3 /etc/hanoip/hanoip-dns-guard$' $pkg/hanoip-dns-guard.service || fail "the unit does not run the script through python3"
+grep -q 'hanoip-dns-guard.timer' scripts/adguard-install || fail "scripts/adguard-install does not install the timer"
+echo "test-dns-guard: ok"

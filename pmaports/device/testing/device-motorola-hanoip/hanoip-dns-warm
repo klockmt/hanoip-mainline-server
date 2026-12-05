@@ -1,0 +1,95 @@
+#!/usr/bin/python3
+# After AdGuard Home starts, asks it again for every name its clients looked up in the last DAYS days, so its cache is
+# warm before they ask. AdGuard keeps the cache in memory only (it cannot save it across a restart); its query log is on
+# disk, so the names come from there, through the API (no login on loopback). A house asks ~500 different name/type
+# pairs a day, so this takes seconds. Only A, AAAA and HTTPS: the rest are rare (DS, DNSKEY) or answered locally (PTR).
+# The queries go out from SRC, a persistent client that AdGuard keeps out of its query log and statistics
+# (scripts/adguard-install), so the dashboard does not count them and the next warm-up does not count its own queries.
+# Started by adguardhome.service (WantedBy); it first waits for one answer, because the encrypted upstreams need the
+# network, and stops early if AdGuard keeps timing out.
+# The HANOIP_* variables point it at a fake API and DNS server, for tests (scripts/test-dns-warm).
+import json
+import os
+import random
+import socket
+import struct
+import time
+import urllib.parse
+import urllib.request
+
+API = os.environ.get("HANOIP_ADGUARD_API", "http://127.0.0.1:3000")
+DNS = (os.environ.get("HANOIP_DNS_ADDR", "127.0.0.1"), int(os.environ.get("HANOIP_DNS_PORT", "53")))
+SRC = os.environ.get("HANOIP_DNS_WARM_SRC", "127.0.0.2")
+DAYS = float(os.environ.get("HANOIP_DNS_WARM_DAYS", "7"))
+WAIT = float(os.environ.get("HANOIP_DNS_WARM_WAIT", "600"))  # seconds to wait for AdGuard's first answer
+MAX = 5000  # name/type pairs at most, the most asked first
+TYPES = {"A": 1, "AAAA": 28, "HTTPS": 65}
+
+
+def logged():
+    """(name, type) pairs from the query log since DAYS ago, the most asked first."""
+    cut = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - DAYS * 86400))
+    count, older = {}, ""
+    while True:
+        q = "limit=1000" + ("&older_than=" + urllib.parse.quote(older) if older else "")
+        with urllib.request.urlopen(f"{API}/control/querylog?{q}", timeout=60) as r:
+            page = json.load(r)
+        rows = page.get("data") or []
+        for e in rows:
+            if e.get("time", "")[:19] < cut:  # ISO times in UTC sort as text; the log is newest first
+                return sorted(count, key=lambda k: -count[k])[:MAX]
+            qn = e.get("question") or {}
+            key = (qn.get("name", ""), qn.get("type", ""))
+            if key[0] and key[1] in TYPES and e.get("client") != SRC:
+                count[key] = count.get(key, 0) + 1
+        older = page.get("oldest") or ""
+        if not rows or not older:
+            return sorted(count, key=lambda k: -count[k])[:MAX]
+
+
+def ask(sock, name, qtype):
+    """One query; True when AdGuard answered (any answer) within the socket's timeout."""
+    try:
+        labels = name.rstrip(".").encode("ascii").split(b".")
+    except UnicodeEncodeError:
+        return True  # not a name this can send; not AdGuard's fault
+    if any(not 0 < len(p) < 64 for p in labels):
+        return True
+    qid = random.randrange(65536)
+    sock.sendto(struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + b"".join(bytes([len(p)]) + p for p in labels)
+                + b"\0" + struct.pack(">HH", TYPES[qtype], 1), DNS)
+    try:
+        while True:
+            reply = sock.recv(4096)
+            if reply[:2] == struct.pack(">H", qid):
+                return True
+    except socket.timeout:
+        return False
+
+
+def main():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind((SRC, 0))
+    sock.settimeout(2)
+    deadline = time.time() + WAIT
+    while not ask(sock, "example.com", "A"):
+        if time.time() > deadline:
+            print("AdGuard gave no answer, nothing warmed")
+            return 1
+        time.sleep(5)
+    pairs = logged()
+    start, done, misses = time.time(), 0, 0
+    for name, qtype in pairs:
+        if ask(sock, name, qtype):
+            done, misses = done + 1, 0
+        else:
+            misses += 1
+            if misses >= 20:
+                print(f"20 timeouts in a row, stopped after {done} of {len(pairs)}")
+                return 1
+    print(f"warmed {done} of {len(pairs)} name/type pairs from the last {DAYS:g} days in {time.time() - start:.1f} s")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

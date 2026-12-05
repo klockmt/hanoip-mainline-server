@@ -85,6 +85,8 @@ a boot without them is still a clean boot.
 | `adguardhome` | DNS for the LAN at `$HANOIP_DNS_IP` and on loopback; it runs only while the cable carries that address, see "AdGuard Home" | `nslookup example.com $HANOIP_DNS_IP` from a LAN client, with the cable in |
 | `hanoip-adguard-cable` | Runs `adguardhome` only while `eth0` carries `$HANOIP_DNS_IP`; checked every 5 s | `systemctl status hanoip-adguard-cable` |
 | `hanoip-adguard-admin.socket` | The AdGuard admin page on `$HANOIP_TAILNET_IP:3000`, tailnet only | `curl` to the tailnet address, port 3000, from a tailnet client |
+| `hanoip-dns-guard.timer` | Every minute: AdGuard on DNS-over-TLS while it answers, plain 1.1.1.2 and 9.9.9.9 while port 853 is blocked; each switch is told on Telegram | `journalctl -u hanoip-dns-guard` |
+| `hanoip-dns-warm` | After each start of `adguardhome`, asks it again for the names of the last 7 days, from 127.0.0.2 (kept out of the log and statistics) | `journalctl -u hanoip-dns-warm` ("warmed N of M") |
 | `smb` and `syncthing` | The NAS shares; they wait for the disk (see "The NAS disk") | `systemctl status smb syncthing` |
 | `mnt-hd\x2da.mount`, `mnt-hd\x2db.mount` | The two NAS partitions, `nofail` | `findmnt /mnt/hd-a /mnt/hd-b` |
 
@@ -169,9 +171,13 @@ only with the cable in.
   which the live phone has by hand (the installer that would create it is not committed yet). `hanoip-adguard-cable.service` checks every 5 s and runs AdGuard only while
   `eth0` carries that address. Wi-Fi gets its address by DHCP and does not carry `$HANOIP_DNS_IP`. So on Wi-Fi AdGuard is
   off and clients use the public resolvers.
-- **Router.** DHCP option 6 (the DNS servers a client gets) is `$HANOIP_DNS_IP, 1.1.1.1, 8.8.8.8`, in that order. The
-  router's own dnsmasq asks the same three, with `noresolv` on and no `strictorder`. A client takes a new list only at its
-  next lease renewal (every 12 h) or after a reconnect. The router is set by hand; this repo does not change it.
+- **Router.** Since 2026-12-05 a Cudy WR3000E v2 on stock firmware, with a WR3000 v1 as wired mesh satellite (the
+  OpenWrt router and its `noresolv`/`strictorder`/`ra_dns` settings are gone; the checks below from 2026-11-29/30 are
+  from it). DHCP hands out `$HANOIP_DNS_IP` (Preferred) and `1.1.1.1` (Alternate): the Cudy page has only these two
+  fields. The router's own upstream is `1.1.1.1` and `8.8.8.8`, never AdGuard, because the phone's cable profile uses
+  the router as DNS. IPv6 is off on the Cudy. "Override All Clients' DNS" stays off: it would send AdGuard's plain-DNS
+  upstream back through the router (a loop). A client takes the new list at its next lease renewal (every 2 h) or after
+  a reconnect. The router is set by hand in its web UI; this repo does not change it.
 - **Admin page on the tailnet only.** `hanoip-adguard-admin.socket` listens on `$HANOIP_TAILNET_IP:3000` (the address is
   in a drop-in written by the installer). It starts `hanoip-adguard-admin.service`, which passes each connection to
   AdGuard's own admin page on `127.0.0.1:3000`. The dashboard reads that page on loopback. The LAN address
@@ -226,16 +232,28 @@ already set, and a reboot with the cable brought AdGuard back by itself.
 
 **Known limits**
 
-- **IPv6 leak.** The router no longer names itself as IPv6 DNS in router advertisements (`ra_dns` 0). A client keeps the
-  old IPv6 DNS until its lifetime ends. DHCPv6 still hands out the router's IPv6 address as DNS. So IPv6 lookups can skip
-  AdGuard. Open: needs a decision.
-- **Wi-Fi has no AdGuard.** Clients on Wi-Fi get no blocking.
+- **IPv6 leak (OpenWrt router only).** On OpenWrt, DHCPv6 handed out the router's IPv6 address as DNS, so IPv6 lookups
+  could skip AdGuard. The Cudy has IPv6 off (2026-12-05), so it hands out no IPv6 DNS; not re-measured on a client.
+- **Phone on Wi-Fi, no AdGuard.** Without the cable AdGuard is off, and clients fall back to `1.1.1.1` after a timeout
+  on the first server. Clients on the home Wi-Fi do get AdGuard while the cable is in (checked 2026-12-05).
 - **Cable out, AdGuard off.** The admin page and the dashboard's AdGuard figures go down with it. This follows from the
   design; it was not checked.
-- **Cold lookups are slower than 1.1.1.1** (median 36.5 ms against 24 ms, from the PC). AdGuard's upstream is 9.9.9.9
-  (`upstream_dns`), which is the likely reason. Repeated names are much faster.
+- **Cold lookups cost more than cached ones.** Since 2026-12-05 the upstreams are `tls://security.cloudflare-dns.com`
+  and `tls://dns.quad9.net` with `upstream_mode: parallel`: both block malware, and DNS-over-TLS keeps the names away
+  from the ISP. Before, it was plain 9.9.9.9 in `load_balance`. 24 names from the laptop right after a cache clear, two
+  runs each: 9.9.9.9 median 23 / 17, p90 49 / 84, max 219 / 229 ms; the new pair 16 / 10, 27 / 16, 48 / 18 ms. Cached:
+  2-3 ms in both. In parallel mode the first answer wins, so a name only one of the two blocks can come back unblocked
+  from the other. `hanoip-dns-guard` moves AdGuard to plain 1.1.1.2 and 9.9.9.9 after two minutes with the encrypted
+  pair failing and plain answering, and back after five good minutes; AdGuard's `fallback_dns` (the same plain pair)
+  covers single queries until then, but only after `upstream_timeout` (10 s). A list other than those two pairs is
+  treated as a manual choice and left alone; `scripts/adguard-install` (step g) sets the encrypted pair. Both units need
+  AdGuard's API to answer on loopback without a login: with a login set, the guard's unit fails (it shows among the
+  failed units). Not tested on the phone with port 853 really blocked yet.
+- **The cache is in memory.** AdGuard cannot keep it across a restart. `hanoip-dns-warm` refills it from the query
+  log (on disk) after each start: ~500 different name/type pairs a day here (2026-12-05), so it takes seconds. The
+  32 MB cache is far from full; a bigger one would change nothing.
 - **Restore resets it.** `scripts/restore-server` puts back the 4.14's YAML: loopback only, the old cache and rate limit.
-  Re-apply the settings by hand after every restore until the installer is committed.
+  Re-apply the settings (and the upstreams above) by hand after every restore until the installer is committed.
 - **The tailnet subnet route reaches port 53 too.** A tailnet client that uses the route can query AdGuard.
 
 **Not verified yet**

@@ -1,0 +1,10 @@
+[Unit]
+Description=Drop AdGuard Home to plain DNS while its encrypted upstreams are blocked, and say so on Telegram
+# Run by hanoip-dns-guard.timer. Root: the bot's token (/etc/hanoip/telegram.env) is root-only.
+# The script is under /etc/hanoip, which is noexec on Duranium, so python3 reads it.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /etc/hanoip/hanoip-dns-guard
+RuntimeDirectory=hanoip-dns-guard
+RuntimeDirectoryPreserve=yes
