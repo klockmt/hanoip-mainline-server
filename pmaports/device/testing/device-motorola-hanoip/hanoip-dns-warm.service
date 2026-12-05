@@ -1,0 +1,19 @@
+[Unit]
+Description=Warm AdGuard Home's DNS cache with the names of the last days
+# Pulled in by every start of adguardhome (WantedBy). RemainAfterExit keeps it active, so the cable unit's
+# `systemctl start adguardhome` every 5 s does not run it again; PartOf stops it with adguardhome and reruns it on a
+# restart, which empties AdGuard's cache.
+After=adguardhome.service
+PartOf=adguardhome.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The script is under /etc/hanoip, which is noexec on Duranium, so python3 reads it. It only needs loopback.
+ExecStart=/usr/bin/python3 /etc/hanoip/hanoip-dns-warm
+DynamicUser=yes
+# a failed warm-up (AdGuard silent) must not mark the system degraded for good: the next start of adguardhome retries
+SuccessExitStatus=1
+
+[Install]
+WantedBy=adguardhome.service

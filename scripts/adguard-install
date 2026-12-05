@@ -1,7 +1,8 @@
 #!/bin/sh
 # Sets AdGuard Home up on the phone (Duranium) through scripts/hanoip-sudo, one root script per step: the env file the
 # cable unit reads, the units from pmaports and the tailnet drop-in of the admin socket, the hanoip-ethernet profile if
-# it is missing, the YAML values (one backup, AdGuardHome.yaml.before-install), adguardhome disabled at boot, the enables.
+# it is missing, the YAML values (one backup, AdGuardHome.yaml.before-install), adguardhome disabled at boot, the enables,
+# then through AdGuard's API the fallback servers and the warm-up client, and the upstream guard and cache warm-up units.
 # Idempotent. DRY_RUN=1 prints each step and calls nothing. The addresses come from .env. E.g.: scripts/adguard-install
 . "$(dirname "$0")/env.sh"
 set -eu
@@ -113,10 +114,48 @@ systemctl try-restart hanoip-adguard-admin.socket
 EOF
 }
 
+# Through AdGuard's API on loopback (no login there), so AdGuard keeps running: the encrypted upstreams in parallel (the
+# pair hanoip-dns-guard watches; any other list is a manual choice it leaves alone), plain fallback servers for a moment
+# when they fail, and the warm-up's source address as a client kept out of the query log and statistics.
+s_api() {
+	cat <<'EOF'
+set -eu
+api=http://127.0.0.1:3000/control
+curl -fsS -o /dev/null "$api/status" || { echo "AdGuard is not running: plug the cable in and run this again" >&2; exit 1; }
+curl -fsS -X POST -H 'Content-Type: application/json' -d '{"upstream_dns":["tls://security.cloudflare-dns.com","tls://dns.quad9.net"],"upstream_mode":"parallel","fallback_dns":["1.1.1.2","9.9.9.9"]}' "$api/dns_config"
+echo "upstreams: Cloudflare (malware filter) and Quad9 over TLS, in parallel; fallback DNS: 1.1.1.2, 9.9.9.9"
+if curl -fsS "$api/clients" | grep -q '"name":"hanoip-dns-warm"'; then
+	echo "warm-up client: already there"
+else
+	curl -fsS -X POST -H 'Content-Type: application/json' -d '{"name":"hanoip-dns-warm","ids":["127.0.0.2"],"use_global_settings":true,"use_global_blocked_services":true,"filtering_enabled":true,"ignore_querylog":true,"ignore_statistics":true}' "$api/clients/add"
+	echo "warm-up client: 127.0.0.2 added, out of the query log and statistics"
+fi
+EOF
+}
+
+# The upstream guard and the cache warm-up: scripts in /etc/hanoip (python3 reads them: /etc is noexec), units, enables.
+s_dns() {
+	pkg=$HANOIP_ROOT/pmaports/device/testing/device-motorola-hanoip
+	printf 'set -eu\ninstall -d -m 0755 /etc/hanoip\n'
+	for f in hanoip-dns-guard hanoip-dns-warm; do put "/etc/hanoip/$f" < "$pkg/$f"; done
+	for u in hanoip-dns-guard.service hanoip-dns-guard.timer hanoip-dns-warm.service; do
+		put "/etc/systemd/system/$u" < "$pkg/$u"
+	done
+	cat <<'EOF'
+systemctl daemon-reload
+systemctl enable hanoip-dns-warm.service
+systemctl enable --now hanoip-dns-guard.timer
+# warm now if AdGuard already runs (later starts of adguardhome pull it in by themselves)
+if systemctl is-active --quiet adguardhome.service; then systemctl start --no-block hanoip-dns-warm.service; fi
+EOF
+}
+
 step "(a) /etc/hanoip/adguard.env: the LAN DNS address and subnet (mode 0644)" s_env
 step "(b) the three units from pmaports and the tailnet drop-in of the admin socket; daemon-reload" s_units
 step "(c) NetworkManager profile hanoip-ethernet, if it is missing (not brought up here)" s_nm
 step "(d) AdGuard YAML: cache_size, cache_optimistic, ratelimit (AdGuard is stopped and restarted)" s_yaml
 step "(e) adguardhome is not enabled at boot (the cable unit starts it)" s_disable
 step "(f) enable the cable unit and the admin socket" s_enable
+step "(g) AdGuard API: encrypted upstreams in parallel, fallback 1.1.1.2 and 9.9.9.9, warm-up client 127.0.0.2 (AdGuard must run)" s_api
+step "(h) hanoip-dns-guard (timer, every minute) and hanoip-dns-warm (each start of adguardhome): scripts, units, enables" s_dns
 if [ -n "${DRY_RUN:-}" ]; then echo "DRY_RUN: nothing was sent to the phone"; fi
