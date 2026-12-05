@@ -1,0 +1,8 @@
+# The NIC on the USB host port (hub or adapter) keeps the name eth0: the NM profile hanoip-ethernet, the AdGuard cable
+# unit, hanoip-ethernet-wifi and hanoip-health all use it. A newer base image let udev rename it to enu1u4.
+[Match]
+Path=platform-xhci-hcd.*
+Type=ether
+
+[Link]
+Name=eth0
