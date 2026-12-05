@@ -1,0 +1,10 @@
+[Unit]
+Description=AdGuard Home admin page on the tailnet (socket)
+
+[Socket]
+# The listen address is not in the package: scripts/adguard-install writes it to the drop-in 10-tailnet.conf.
+# FreeBind: the socket may bind before tailscale0 has its address after a boot.
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target

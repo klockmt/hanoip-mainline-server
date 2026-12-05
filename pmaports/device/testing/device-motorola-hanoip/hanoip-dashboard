@@ -6,12 +6,16 @@
 # (CPU and network rates are deltas between two samples); the slow part is hanoip-status and the commands, refreshed
 # at most every SLOW_TTL in a background thread that only a request starts, so a request never waits for it after the
 # first one. Where the fast part cannot read a figure, the status text's figure stands in (the rates never do).
+# Serve mode also starts the sampler thread: the NIC error ring and the day's energy, above-limit time and cycles, kept
+# in the daily files of HANOIP_DASHBOARD_STATE (--data starts no thread and writes nothing).
 # Tests move the paths and commands with HANOIP_* variables (scripts/test-dashboard); the unit sets none of them.
+import base64
 import fnmatch
 import glob
 import http.server
 import ipaddress
 import json
+import math
 import os
 import re
 import shutil
@@ -19,6 +23,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
+from collections import deque
 
 GIB = 2 ** 30
 PROC = os.environ.get("HANOIP_PROC_DIR", "/proc")
@@ -29,6 +35,12 @@ ML_STATE = os.environ.get("HANOIP_ML_STATE", "/run/hanoip-ml-charge.state")
 SLOW_TTL = float(os.environ.get("HANOIP_DASHBOARD_TTL", "10"))
 FAST_TTL = 0.9
 CLOCK = time.monotonic
+WALL = time.time
+# The sampler: one step every SAMPLE_S (NIC ring, energy, above-limit time); the daily files at most every PERSIST_S;
+# a gap longer than GAP_S between two steps is not integrated; the NIC ring keeps RING_S seconds.
+SAMPLE_S, PERSIST_S, GAP_S, RING_S = 10, 60, 30, 360
+ADGUARD_URL = "http://127.0.0.1:3000/control/stats"  # AdGuard Home's API on this host (loopback, read-only)
+DNS_PROBE = "kernel.org"  # the public name the DNS probe resolves (HANOIP_DNS_PROBE overrides it); one lookup per slow cycle
 
 
 def read(path):
@@ -44,12 +56,12 @@ def text(path):
     return None if raw is None else raw.decode(errors="replace")
 
 
-def run(*cmd, rc_any=False):
+def run(*cmd, rc_any=False, timeout=20):
     """Stdout of a fixed command; None when it is missing, fails or times out (rc_any: the exit code does not count)."""
     if shutil.which(cmd[0]) is None:
         return None
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
     return p.stdout if rc_any or p.returncode == 0 else None
@@ -204,7 +216,23 @@ def wifi():
     for line in (run("nmcli", "-t", "-f", "ACTIVE,SSID", "device", "wifi", "list", "--rescan", "no") or "").splitlines():
         if line.startswith("yes:"):
             ssid = line[4:].replace("\\:", ":") or None
-    return {"up": up, "ssid": ssid}
+    return {"up": up, "ssid": ssid, **wifi_station(dev)}
+
+
+def wifi_station(dev):
+    """The link's figures from `iw dev <dev> station dump` (the first station); each None when its line is not there."""
+    out = run("iw", "dev", dev, "station", "dump") or ""
+    def field(pattern, cast):
+        m = re.search(pattern, out, re.M)
+        return cast(m.group(1)) if m else None
+    return {"signal_dbm": field(r"^\s*signal:\s*(-?\d+)", int),
+            "tx_retries": field(r"^\s*tx retries:\s*(\d+)", int),
+            "tx_failed": field(r"^\s*tx failed:\s*(\d+)", int),
+            "bitrate_mbps": field(r"^\s*tx bitrate:\s*([\d.]+) MBit/s", float)}
+
+
+# The Ethernet device of hanoip-ethernet-wifi. That script reads it from HANOIP_WIFI_DEV; here that name is the Wi-Fi device.
+ETH = "eth0"
 
 
 # The Ethernet device of hanoip-ethernet-wifi. That script reads it from HANOIP_WIFI_DEV; here that name is the Wi-Fi device.
@@ -229,9 +257,41 @@ def ethernet_up():
 
 
 @safe
-def tailscale_up():
+def ethernet_up():
+    """The rule of hanoip-ethernet-wifi's ready(): carrier, a global IPv4 address and a default route, all on eth0.
+    False when a part is missing; None when the answer cannot be read."""
+    if not os.path.isdir(f"{SYS}/class/net"):
+        return None
+    if (text(f"{SYS}/class/net/{ETH}/carrier") or "").strip() != "1":
+        return False
+    addr = run("ip", "-4", "-o", "addr", "show", "dev", ETH, "scope", "global")
+    if addr is None:
+        return None
+    if "inet " not in addr:
+        return False
+    route = run("ip", "-4", "route", "show", "default", "dev", ETH)
+    return None if route is None else bool(route.strip())
+
+
+@safe
+def tailscale_status():
     out = run("tailscale", "status", "--json")
-    return None if out is None else json.loads(out).get("BackendState") == "Running"
+    return None if out is None else json.loads(out)
+
+
+def tailscale_up(st):
+    return None if st is None else st.get("BackendState") == "Running"
+
+
+def tailscale_peers(st):
+    """Peers by path, from the same status (never a name): direct = online with an address, relayed = online through a
+    relay, offline = not online. An online peer with neither is in no count. All None when the status is unknown."""
+    if st is None:
+        return {"direct": None, "relayed": None, "offline": None}
+    peers = list((st.get("Peer") or {}).values())
+    return {"direct": sum(1 for p in peers if p.get("Online") and p.get("CurAddr")),
+            "relayed": sum(1 for p in peers if p.get("Online") and not p.get("CurAddr") and p.get("Relay")),
+            "offline": sum(1 for p in peers if not p.get("Online"))}
 
 
 @safe
@@ -268,7 +328,113 @@ def watchdog():
 
 def version():
     pkgrel = (text(f"{SHARE}/pkgrel") or "").strip()
-    return {"kernel": os.uname().release, "pkgrel": pkgrel or None}
+    return {"kernel": os.uname().release, "pkgrel": pkgrel or None, "image": os_image(), "sysupdate": sysupdate()}
+
+
+def os_image():
+    for line in (text(os.environ.get("HANOIP_OS_RELEASE", "/etc/os-release")) or "").splitlines():
+        key, _, value = line.partition("=")
+        if key == "IMAGE_VERSION":
+            return value.strip().strip('"') or None
+    return None
+
+
+def sysupdate():
+    """The last run of systemd-sysupdate, from its unit's journal lines: no check and no network. The unit logs
+    'Deactivated successfully' after a good run and 'Failed with result' after a bad one."""
+    out = run("journalctl", "-u", "systemd-sysupdate.service", "-o", "short-unix", "--no-pager", "-n", "200")
+    last = None
+    for line in (out or "").splitlines():
+        m = re.match(r"(\d+)\.\d+ \S+ (.*)$", line)
+        if m and "systemd-sysupdate.service: Deactivated successfully" in m.group(2):
+            last = (True, int(m.group(1)))
+        elif m and "systemd-sysupdate.service: Failed with result" in m.group(2):
+            last = (False, int(m.group(1)))
+    return {"last_check_ok": None if last is None else last[0], "last_check_at": None if last is None else last[1]}
+
+
+def time_sync():
+    """systemd-timesyncd's offset, signed as timedatectl prints it, and the clock's sync flag. Nothing is changed."""
+    m = re.search(r"Offset: ([+-]?\d+(?:\.\d+)?)ms", run("timedatectl", "timesync-status") or "")
+    synced = {"yes": True, "no": False}.get((run("timedatectl", "show", "-p", "NTPSynchronized", "--value") or "").strip())
+    return {"offset_ms": float(m.group(1)) if m else None, "ntp_sync": synced}
+
+
+def dns_probe():
+    """The time to resolve a public name with getent (3 s at most); the name goes into the document with the time."""
+    name = os.environ.get("HANOIP_DNS_PROBE", DNS_PROBE)
+    t0 = time.monotonic()
+    out = run("getent", "hosts", name, timeout=3)
+    return {"ms": round((time.monotonic() - t0) * 1000, 1) if out and out.strip() else None, "name": name}
+
+
+def failed_units():
+    out = run("systemctl", "--failed", "--no-legend", "--plain")
+    if out is None:
+        return {"count": None, "names": []}
+    names = [line.split()[0] for line in out.splitlines() if line.strip()]
+    return {"count": len(names), "names": names}
+
+
+def adguard_request():
+    """GET of AdGuard Home's stats. The basic-auth credential (first line of the systemd credential adguard-auth) goes
+    only into the request header, when the file is there."""
+    req = urllib.request.Request(os.environ.get("HANOIP_ADGUARD_URL", ADGUARD_URL))
+    d = os.environ.get("CREDENTIALS_DIRECTORY")
+    raw = text(os.path.join(d, "adguard-auth")) if d else None
+    if raw and raw.strip():
+        req.add_header("Authorization", "Basic " + base64.b64encode(raw.splitlines()[0].strip().encode()).decode())
+    with urllib.request.urlopen(req, timeout=3) as r:
+        return json.loads(r.read())
+
+
+def adguard():
+    null = {"queries": None, "blocked_pct": None, "avg_ms": None}
+    try:
+        st = adguard_request()
+        queries, blocked = whole(st.get("num_dns_queries")), whole(st.get("num_blocked_filtering"))
+        avg = fnum(st.get("avg_processing_time"))  # seconds in AdGuard Home's API
+        return {"queries": queries,
+                "blocked_pct": None if not queries or blocked is None else round(blocked * 100 / queries, 1),
+                "avg_ms": None if avg is None else round(avg * 1000, 1)}
+    except Exception:  # not reachable, refused (no credential, wrong one) or not the stats: all null
+        return null
+
+
+def bot_heartbeat():
+    """Seconds since the bot last wrote its heartbeat (the file's mtime); null without the file."""
+    try:
+        mtime = os.stat(os.environ.get("HANOIP_BOT_HEARTBEAT", "/run/hanoip-bot/heartbeat")).st_mtime
+    except OSError:
+        return {"age_s": None}
+    return {"age_s": int(time.time() - mtime)}
+
+
+def rollback():
+    """The boot entries counted by the root helper; null when its file is missing or broken."""
+    try:
+        d = json.loads(text(os.environ.get("HANOIP_BOOT_ENTRIES", "/run/hanoip-boot-entries.json")) or "null")
+    except ValueError:
+        d = None
+    d = d if isinstance(d, dict) else {}
+    return {"bad_entries": whole(d.get("bad")), "entries": whole(d.get("entries"))}
+
+
+def backup():
+    """The backup job's stamp: its mtime is the last run, its first line the interval in seconds. Both null without it."""
+    path = os.environ.get("HANOIP_BACKUP_STAMP", "/var/lib/hanoip/backup.stamp")
+    try:
+        mtime = os.stat(path).st_mtime
+    except OSError:
+        return {"age_s": None, "interval_s": None}
+    return {"age_s": int(time.time() - mtime), "interval_s": num(((text(path) or "").split() or [""])[0])}
+
+
+def cycles_daily():
+    """The battery's cycle_count at the first sample of each day, the last 90 days; null when no day is recorded."""
+    cutoff = today(WALL() - 89 * 86400)
+    rows = [{"day": d, "cycles": c} for d, c in sorted(sampler_view()["cycles"].items()) if d >= cutoff]
+    return rows or None
 
 
 @safe
@@ -383,6 +549,216 @@ def default_iface():
     return None
 
 
+def whole(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def fnum(s):
+    try:
+        v = float(s)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def pressure():
+    """Percent of time tasks waited (PSI), from /proc/pressure; there is no system-wide cpu full, so none is kept."""
+    def avg(name, kind, key):
+        for line in (text(f"{PROC}/pressure/{name}") or "").splitlines():
+            if line.startswith(kind + " "):
+                return fnum(dict(kv.split("=", 1) for kv in line.split()[1:] if "=" in kv).get(key))
+        return None
+    return {"cpu_some_60": avg("cpu", "some", "avg60"), "memory_some_10": avg("memory", "some", "avg10"),
+            "memory_full_10": avg("memory", "full", "avg10"), "io_some_10": avg("io", "some", "avg10"),
+            "io_full_10": avg("io", "full", "avg10")}
+
+
+def online_cpus():
+    """The CPUs online, from the kernel's cpu list (0-3,5 counts five); None when it cannot be read."""
+    try:
+        return sum(int(b or a) - int(a) + 1 for a, _, b in
+                   (p.partition("-") for p in (text(f"{SYS}/devices/system/cpu/online") or "").strip().split(","))) or None
+    except ValueError:
+        return None
+
+
+def loadavg():
+    fields = (text(f"{PROC}/loadavg") or "").split()
+    one = fnum(fields[0]) if fields else None
+    cores = online_cpus()
+    return {"avg_1": one, "cores": cores, "per_core_1": None if one is None or not cores else round(one / cores, 2)}
+
+
+def tainted():
+    """The kernel's taint flags: bit 9 (warn) and bit 12 (an out-of-tree module, expected with the project's modules)."""
+    v = val(f"{PROC}/sys/kernel/tainted")
+    return {"value": v, "warn": None if v is None else bool(v & 512), "out_of_tree": None if v is None else bool(v & 4096)}
+
+
+@safe
+def inodes_used_pct():
+    st = os.statvfs("/")
+    return None if st.f_files == 0 else round((st.f_files - st.f_ffree) * 100 / st.f_files)
+
+
+def cooling():
+    if not os.path.isdir(f"{SYS}/class/thermal"):
+        return {"devices": None, "active": None}
+    states = [val(f"{d}/cur_state") for d in glob.glob(f"{SYS}/class/thermal/cooling_device*")]
+    return {"devices": len(states), "active": None if None in states else sum(1 for s in states if s > 0)}
+
+
+def flash():
+    """The UFS health descriptor (raw hex values as the kernel prints them, read as numbers)."""
+    d = f"{SYS}/bus/platform/devices/1d84000.ufshc/health_descriptor"
+    if not os.path.isdir(d):
+        return {"type": None, "eol": None, "life_a": None, "life_b": None}
+
+    def hexval(name):
+        s = (text(f"{d}/{name}") or "").strip()
+        return int(s, 16) if re.fullmatch(r"(?:0x)?[0-9a-fA-F]+", s) else None
+    return {"type": "ufs", "eol": hexval("eol_info"), "life_a": hexval("life_time_estimation_a"),
+            "life_b": hexval("life_time_estimation_b")}
+
+
+def soh_pct(bat):
+    full, design = val(f"{bat}/charge_full"), val(f"{bat}/charge_full_design")
+    return None if full is None or not design else round(full * 100 / design, 1)
+
+
+def charge_limit():
+    """The charge limit: the HIGH default of hanoip-ml-charge, read from its script (nothing is guessed)."""
+    script = text(os.environ.get("HANOIP_ML_CHARGE_SCRIPT", "/usr/bin/hanoip-ml-charge")) or ""
+    m = re.search(r"^HIGH=\$\{HANOIP_ML_CHARGE_HIGH:-(\d+)\}", script, re.M)
+    return int(m.group(1)) if m else None
+
+
+def nic_errors(iface):
+    names = ("rx_errors", "rx_dropped", "tx_errors", "tx_dropped")
+    if iface is None:
+        return {k: None for k in names}
+    return {k: val(f"{SYS}/class/net/{iface}/statistics/{k}") for k in names}
+
+
+# The sampler: the figures that need a history. The state is in memory and in three daily files of
+# HANOIP_DASHBOARD_STATE, written at most every PERSIST_S and atomically; a missing or broken file starts from nothing.
+SAMPLER = {"day": None, "wh": None, "above_s": None, "cycles": {}, "last": None, "persisted": None, "ring": deque()}
+SAMPLER_LOCK = threading.Lock()
+
+
+def state_dir():
+    return os.environ.get("HANOIP_DASHBOARD_STATE", "/var/lib/hanoip-dashboard")
+
+
+def load_json(name):
+    try:
+        with open(os.path.join(state_dir(), name)) as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_json(name, obj):
+    """Written beside the file and renamed over it: a reader sees the old file or the new one, never half of one."""
+    path = os.path.join(state_dir(), name)
+    try:
+        os.makedirs(state_dir(), exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            json.dump(obj, f)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+
+
+def today(wall):
+    return time.strftime("%Y-%m-%d", time.localtime(wall))
+
+
+def sync(wall):
+    """Start the day: the files at first use, nothing at a new day. The interval across the day's start is not integrated."""
+    day = today(wall)
+    if SAMPLER["day"] == day:
+        return
+    if SAMPLER["day"] is None:
+        energy, adherence = load_json("energy.json"), load_json("adherence.json")
+        SAMPLER["wh"] = energy.get("wh") if energy.get("day") == day and isinstance(energy.get("wh"), (int, float)) else None
+        SAMPLER["above_s"] = whole(adherence.get("above_s")) if adherence.get("day") == day else None
+        SAMPLER["cycles"] = {k: v for k, v in load_json("cycles.json").items() if whole(v) is not None}
+    else:
+        SAMPLER["wh"] = SAMPLER["above_s"] = None
+    SAMPLER["day"] = day
+    SAMPLER["last"] = None
+
+
+def sampler_view():
+    """The day's energy (Wh) and above-limit time (s) and the cycle counts, as the sampler keeps them (from the files
+    until the sampler runs). Null until a figure is known."""
+    with SAMPLER_LOCK:
+        sync(WALL())
+        return {"energy_wh": SAMPLER["wh"], "above_s": SAMPLER["above_s"], "cycles": dict(SAMPLER["cycles"])}
+
+
+def ring_delta(iface, total, mono):
+    """The rise of the NIC error sum over the last 300 s: against the newest sample of this interface at least 300 s old."""
+    if iface is None or total is None:
+        return None
+    with SAMPLER_LOCK:
+        base = None
+        for t, name, s in SAMPLER["ring"]:
+            if name == iface and mono - t >= 300:
+                base = s
+    return None if base is None or total < base else total - base
+
+
+def persist(wall):
+    """The daily files, and the cycle counts of the last 90 days only. Call under SAMPLER_LOCK."""
+    cutoff = today(wall - 89 * 86400)
+    SAMPLER["cycles"] = {d: c for d, c in SAMPLER["cycles"].items() if d >= cutoff}
+    save_json("energy.json", {"day": SAMPLER["day"], "wh": SAMPLER["wh"]})
+    save_json("adherence.json", {"day": SAMPLER["day"], "above_s": SAMPLER["above_s"]})
+    save_json("cycles.json", SAMPLER["cycles"])
+
+
+def tick():
+    """One sampler step: the NIC counters into the ring; energy and above-limit time over the interval since the last
+    step (not across a gap longer than GAP_S); the day's cycle count, once; the files every PERSIST_S."""
+    doc = fast_part()
+    mono, wall = CLOCK(), WALL()
+    errors = doc["network"]["errors"]
+    counts = [errors[k] for k in ("rx_errors", "rx_dropped", "tx_errors", "tx_dropped")]
+    with SAMPLER_LOCK:
+        sync(wall)
+        if errors["iface"] is not None and None not in counts:
+            SAMPLER["ring"].append((mono, errors["iface"], sum(counts)))
+        while SAMPLER["ring"] and mono - SAMPLER["ring"][0][0] > RING_S:
+            SAMPLER["ring"].popleft()
+        dt = None if SAMPLER["last"] is None else mono - SAMPLER["last"]
+        ok = dt is not None and 0 < dt <= GAP_S
+        watts = doc["metrics"]["power"]["watts"]
+        if ok and watts is not None:
+            SAMPLER["wh"] = (SAMPLER["wh"] or 0.0) + watts * dt / 3600
+        above = doc["metrics"]["battery"]["above_limit"]
+        if above is not None:
+            SAMPLER["above_s"] = (SAMPLER["above_s"] or 0) + (dt if ok and above else 0)
+        cycles = doc["metrics"]["battery"]["cycles"]
+        if cycles is not None:
+            SAMPLER["cycles"].setdefault(today(wall), cycles)
+        SAMPLER["last"] = mono
+        if SAMPLER["persisted"] is None or mono - SAMPLER["persisted"] >= PERSIST_S:
+            SAMPLER["persisted"] = mono
+            persist(wall)
+
+
+def sampler_loop():
+    while True:
+        try:
+            tick()
+        except Exception as e:  # a failed step is not the end of the sampler; the next one tries again
+            print(f"hanoip-dashboard: sampler step failed: {e}", file=sys.stderr, flush=True)
+        time.sleep(SAMPLE_S)
+
+
 def fast_sample(prev, mono):
     """One sample of the fast figures, the deltas against the previous sample `prev` taken `mono` seconds before."""
     cpu = cpu_counters()
@@ -447,6 +823,17 @@ def fast_sample(prev, mono):
              if v is not None]
     volts = None if volt is None else float("%.2f" % (volt / 1e6))
     temp = val(f"{bat}/temp") if os.path.isdir(bat) else None
+    cap = val(f"{bat}/capacity") if os.path.isdir(bat) else None
+    limit = charge_limit()
+    above = False if charging is False else (None if charging is None or cap is None or limit is None else cap > limit)
+    mon = f"{ps}/hanoip-pm6150-monitor-charger"
+    in_a = val(f"{mon}/input_current_now")
+    in_a = val(f"{mon}/current_now") if in_a is None else in_a
+    in_v = val(f"{mon}/voltage_now")
+    usb_type = re.search(r"\[(\w+)\]", text(f"{mon}/usb_type") or "")
+    pd = (text(f"{SYS}/class/typec/port0/power_operation_mode") or "").strip() or None
+    errs = nic_errors(iface)
+    errs_total = None if None in errs.values() else sum(errs.values())
     metrics_fast = {
         "cpu": {"used_pct": used, "mhz_min": min(freqs) // 1000 if freqs else None,
                 "mhz_max": max(freqs) // 1000 if freqs else None,
@@ -458,14 +845,23 @@ def fast_sample(prev, mono):
         "battery": {"pct": val(f"{bat}/capacity") if os.path.isdir(bat) else None, "volts": volts,
                     "cycles": val(f"{bat}/cycle_count") if os.path.isdir(bat) else None,
                     "temp_c": None if temp is None else float("%.1f" % (temp / 10)), "watts": batw,
-                    "charging": charging, "bypass": bypass},
-        "power": {"watts": watts, "source": source},
-        # shortcut: body is quiet_therm when it converts, else the PMIC die (pm6150-thermal): no case sensor converts on PM6150 yet (issue #44).
-        "body_temp_c": next((t for t in (zone_temp("quiet_therm"), zone_temp("pm6150-thermal")) if t is not None), None),
+                    "charging": charging, "bypass": bypass,
+                    "soh_pct": soh_pct(bat) if os.path.isdir(bat) else None, "charge_limit_pct": limit,
+                    "above_limit": above},  # above_limit_s_today: fast_part() adds the sampler's figure
+        "power": {"watts": watts, "source": source,
+                  "input_v": None if in_v is None else in_v / 1e6,
+                  "input_a": None if in_a is None else in_a / 1e6,
+                  "usb_type": usb_type.group(1) if usb_type else None, "pd_mode": pd},  # energy_today_wh: fast_part()
+        # shortcut: body is quiet_therm only; null until the board exposes it (needs the device tree, see PITFALLS).
+        "body_temp_c": zone_temp("quiet_therm"),
         "net": {"iface": iface, "rx_kbit": rx_kbit, "tx_kbit": tx_kbit},
     }
     doc = {"at": int(time.time()), "metrics": metrics_fast,
-           "system": {"uptime_s": uptime_s(), "oom_kills": oom_kills(), "ram": ram(), "zram": zram()},
+           "system": {"uptime_s": uptime_s(), "oom_kills": oom_kills(), "ram": ram(), "zram": zram(),
+                      "pressure": pressure(), "load": loadavg(), "tainted": tainted(),
+                      "inodes_used_pct": inodes_used_pct(), "cooling": cooling()},
+           "storage": {"flash": flash()},
+           "network": {"errors": {"iface": iface, **errs, "delta_5min": ring_delta(iface, errs_total, mono)}},
            "watchdog": watchdog()}
     return {"mono": mono, "cpu": cpu, "net": (iface, rx, tx), "doc": doc}
 
@@ -475,7 +871,11 @@ def fast_part():
         now = CLOCK()
         if not FAST or now - FAST["mono"] >= FAST_TTL:
             FAST.update(fast_sample(FAST or None, now))
-        return FAST["doc"]
+        # The sampler's day figures are read now, not at the sample: they move at every sampler step.
+        view, doc = sampler_view(), FAST["doc"]
+        doc["metrics"]["battery"]["above_limit_s_today"] = view["above_s"]
+        doc["metrics"]["power"]["energy_today_wh"] = view["energy_wh"]
+        return doc
 
 
 def pick(fast_v, slow_v, field):
@@ -485,13 +885,16 @@ def pick(fast_v, slow_v, field):
     return fast_v
 
 
-def merged(slow, fast):
+def merged(slow, fast, path=()):
+    """Every key of either part, so a fast-only key is kept. The status text's figure stands in only for a fast figure
+    that is null, and never for the rates; a key that only one part has keeps its value."""
     out = {}
-    for k, v in slow.items():
-        if isinstance(v, dict):
-            out[k] = {f: pick(fast.get(k, {}).get(f), sv, (k, f)) for f, sv in v.items()}
+    for k in dict.fromkeys([*slow, *fast]):
+        sv, fv = slow.get(k), fast.get(k)
+        if isinstance(sv, dict) or isinstance(fv, dict):
+            out[k] = merged(sv or {}, fv or {}, path + (k,))
         else:
-            out[k] = pick(fast.get(k), v, (k,))
+            out[k] = pick(fv, sv, path + (k,))
     return out
 
 
@@ -500,17 +903,22 @@ def collect_slow():
     nas_doc = nas()
     mounted = bool(nas_doc and nas_doc["mounted"])
     status = status_text()
+    st = tailscale_status()  # one call for the flag and the peers
+    slow_metrics = metrics(status)
+    slow_metrics["battery"]["cycles_daily"] = cycles_daily()
     return {
         "at": int(time.time()),
         "status_text": status,
-        "metrics": metrics(status),
-        "reboots": reboots(),
-        "boot": {"slot": boot_slot(), "slot_successful": slot_successful()},
-        "storage": {"nas": nas_doc, "scrub": scrub() if mounted else None},
-        "network": {"wifi": wifi(), "ethernet": {"up": ethernet_up()}, "tailscale": {"up": tailscale_up()},
-                    "samba_tailnet": {"active": samba_active()}},
+        "metrics": slow_metrics,
+        "system": {"reboots": reboots(), "time": time_sync()},
+        "boot": {"slot": boot_slot(), "slot_successful": slot_successful(), "rollback": rollback()},
+        "storage": {"nas": nas_doc, "scrub": scrub() if mounted else None, "backup": backup()},
+        "network": {"wifi": wifi(), "ethernet": {"up": ethernet_up()},
+                    "tailscale": {"up": tailscale_up(st), "peers": tailscale_peers(st)},
+                    "samba_tailnet": {"active": samba_active()}, "dns": dns_probe()},
         "services": {"sshd": unit_state("sshd"), "samba": unit_state("smb"), "bot": unit_state("hanoip-bot"),
-                     "containers": containers()},
+                     "containers": containers(), "failed": failed_units(), "adguard": adguard(),
+                     "bot_heartbeat": bot_heartbeat()},
         "version": version(),
     }
 
@@ -521,12 +929,10 @@ def build(slow, fast):
         "slow_at": slow["at"],
         "status_text": slow["status_text"],
         "metrics": merged(slow["metrics"], fast["metrics"]),
-        "system": {"uptime_s": fast["system"]["uptime_s"], "reboots": slow["reboots"],
-                   "oom_kills": fast["system"]["oom_kills"], "ram": fast["system"]["ram"],
-                   "zram": fast["system"]["zram"]},
+        "system": merged(slow["system"], fast["system"]),
         "boot": slow["boot"],
-        "storage": slow["storage"],
-        "network": slow["network"],
+        "storage": merged(slow["storage"], fast["storage"]),
+        "network": merged(slow["network"], fast["network"]),
         "services": slow["services"],
         "watchdog": fast["watchdog"],
         "version": slow["version"],
@@ -627,6 +1033,7 @@ def main(argv):
         return 1
     port = int(os.environ.get("HANOIP_DASHBOARD_PORT", "8080"))
     server = http.server.ThreadingHTTPServer((bind, port), Handler)
+    threading.Thread(target=sampler_loop, name="sampler", daemon=True).start()  # serve mode only; --data starts none
     print(f"hanoip-dashboard: listening on {bind}:{port}", file=sys.stderr, flush=True)
     server.serve_forever()
     return 0

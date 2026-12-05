@@ -1,0 +1,21 @@
+#!/bin/sh
+# Counts the boot entries for the dashboard's boot.rollback: every UKI in /boot/EFI/Linux is an entry, and an entry is bad
+# when its tries left (L in name+L-D.efi, the systemd-boot counter; sysupdate writes +2-0, a blessed entry has none) is 0.
+# Reads the names only and never writes the ESP. Writes {"at", "entries", "bad"} to /run/hanoip-boot-entries.json, atomically,
+# mode 0644. With no ESP directory it fails and keeps the last file, so a broken boot is not reported as 0 entries.
+# HANOIP_BOOT_DIR and HANOIP_BOOT_ENTRIES are for scripts/test-boot-entries.
+set -eu
+dir=${HANOIP_BOOT_DIR:-/boot/EFI/Linux}
+out=${HANOIP_BOOT_ENTRIES:-/run/hanoip-boot-entries.json}
+[ -d "$dir" ] || { echo "hanoip-boot-entries: no $dir" >&2; exit 1; }
+entries=0 bad=0
+for f in "$dir"/*.efi; do
+	[ -e "$f" ] || continue
+	entries=$((entries + 1))
+	case ${f##*/} in
+	*+0.efi | *+0-*.efi) bad=$((bad + 1)) ;;
+	esac
+done
+printf '{"at": %s, "entries": %s, "bad": %s}\n' "$(date +%s)" "$entries" "$bad" > "$out.tmp"
+chmod 0644 "$out.tmp"
+mv -f "$out.tmp" "$out"

@@ -52,7 +52,7 @@ printf 'TOKEN=123:SECRETTOKEN\nOWNER_ID=1234\n' > "$tmp/telegram.env"
 # curl through a wrapper that records the arguments it gets
 printf '#!/bin/sh\necho "$*" >> "%s/curl-args.log"\nexec curl "$@"\n' "$tmp" > "$tmp/curlwrap"
 chmod +x "$tmp/curlwrap"
-export HANOIP_BOT_ENV=$tmp/telegram.env HANOIP_API=http://127.0.0.1:$port HANOIP_CURL=$tmp/curlwrap
+export HANOIP_BOT_ENV=$tmp/telegram.env HANOIP_API=http://127.0.0.1:$port HANOIP_CURL=$tmp/curlwrap HANOIP_BOT_HEARTBEAT=$tmp/heartbeat
 
 # 1. --alert: the text arrives intact
 text=$(printf 'linha "1" com \\ barra\nlinha 2 ação ✓')
@@ -68,6 +68,7 @@ assert sent[0]["form"] == {"chat_id": "1234", "text": text}, sent[0]["form"]
 PY
 [ "$(cat "$tmp/curl-args.log")" = "-K -" ] || fail "curl got arguments other than -K -: $(cat "$tmp/curl-args.log")"
 ! grep -q SECRET "$tmp/curl-args.log" || fail "the token showed in curl's arguments"
+[ ! -e "$tmp/heartbeat" ] || fail "--alert wrote a heartbeat (only the polling bot beats)"
 
 # 2. the polling loop: a stranger's /up is ignored, the owner's is answered, an update without message is skipped
 : > "$tmp/requests.log"
@@ -89,6 +90,13 @@ polls = [r["form"] for r in reqs if r["method"] == "getUpdates"]
 assert polls[0]["offset"] == "0" and polls[1]["offset"] == "14", polls[:2]   # past update 13; 12 had no message
 PY
 ! grep -q SECRET "$tmp/bot.err" || fail "the token showed in the bot's error output"
+# the heartbeat: the epoch seconds, mode 0644, written at start (the thread then repeats it every 30 s)
+python3 -I - "$tmp/heartbeat" <<'PY' || fail "the heartbeat is missing, not mode 0644, or not the current epoch"
+import os, sys, time
+p = sys.argv[1]
+assert os.stat(p).st_mode & 0o777 == 0o644, oct(os.stat(p).st_mode)
+assert abs(time.time() - int(open(p).read())) < 60
+PY
 
 # 3. a network error is reported without the token, and the bot keeps going
 kill "$srv"; wait "$srv" 2>/dev/null || true; srv=
@@ -104,5 +112,6 @@ pre "$tmp/telegram.env" || fail "the service refuses to start with telegram.env"
 # The systemd unit (Duranium and the mainline root) needs the same guard: Restart=always would panic every 5 s with no env file.
 unit=pmaports/device/testing/device-motorola-hanoip/hanoip-bot.service
 grep -qx 'ConditionPathExists=/etc/hanoip/telegram.env' "$unit" || fail "$unit starts without telegram.env"
+grep -qx 'RuntimeDirectory=hanoip-bot' "$unit" || fail "$unit does not make /run/hanoip-bot for the heartbeat"
 cmp -s "$unit" kernel/mainline/root-overlay/etc/systemd/system/hanoip-bot.service || fail "the unit differs from the root overlay's copy"
 echo "bot: all checks pass"

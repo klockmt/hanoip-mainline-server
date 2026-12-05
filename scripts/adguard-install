@@ -1,0 +1,122 @@
+#!/bin/sh
+# Sets AdGuard Home up on the phone (Duranium) through scripts/hanoip-sudo, one root script per step: the env file the
+# cable unit reads, the units from pmaports and the tailnet drop-in of the admin socket, the hanoip-ethernet profile if
+# it is missing, the YAML values (one backup, AdGuardHome.yaml.before-install), adguardhome disabled at boot, the enables.
+# Idempotent. DRY_RUN=1 prints each step and calls nothing. The addresses come from .env. E.g.: scripts/adguard-install
+. "$(dirname "$0")/env.sh"
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+
+# The values end up in root shell scripts on the phone: only digits, dots and the slash of a CIDR may pass.
+check() { case $2 in ''|*[!0-9./]*) echo "$1 in .env is not an address or CIDR" >&2; exit 1 ;; esac; }
+check HANOIP_DNS_IP "${HANOIP_DNS_IP:-}"
+check HANOIP_LAN_SUBNET "${HANOIP_LAN_SUBNET:-}"
+check HANOIP_ROUTER_IP "${HANOIP_ROUTER_IP:-}"
+check HANOIP_TAILNET_IP "${HANOIP_TAILNET_IP:-}"
+
+# put DEST: reads a file on stdin and prints the root command that writes it to DEST as 0644 (the content goes as base64)
+put() {
+	printf "printf '%%s' '%s' | base64 -d > %s && chmod 0644 %s\n" "$(base64 -w0)" "$1" "$1"
+}
+
+# step DESC FUNC: prints the step; unless DRY_RUN is set, sends what FUNC prints to the phone as root
+step() {
+	printf '== %s\n' "$1"
+	if [ -n "${DRY_RUN:-}" ]; then return 0; fi
+	script=$($2)
+	"$here/hanoip-sudo" "$script"
+}
+
+s_env() {
+	printf 'set -eu\ninstall -d -m 0755 /etc/hanoip\n'
+	printf 'HANOIP_DNS_IP=%s\nHANOIP_LAN_SUBNET=%s\n' "$HANOIP_DNS_IP" "$HANOIP_LAN_SUBNET" | put /etc/hanoip/adguard.env
+}
+
+s_units() {
+	pkg=$HANOIP_ROOT/pmaports/device/testing/device-motorola-hanoip
+	printf 'set -eu\ninstall -d -m 0755 /etc/systemd/system/hanoip-adguard-admin.socket.d\n'
+	for u in hanoip-adguard-cable.service hanoip-adguard-admin.socket hanoip-adguard-admin.service; do
+		put "/etc/systemd/system/$u" < "$pkg/$u"
+	done
+	# A socket's listen address only changes on its drop-in: the package cannot carry the tailnet address.
+	printf '[Socket]\nListenStream=\nListenStream=%s:3000\n' "$HANOIP_TAILNET_IP" |
+		put /etc/systemd/system/hanoip-adguard-admin.socket.d/10-tailnet.conf
+	printf 'systemctl daemon-reload\n'
+}
+
+s_nm() {
+	printf "dns='%s'\nrouter='%s'\n" "$HANOIP_DNS_IP" "$HANOIP_ROUTER_IP"
+	cat <<'EOF'
+set -eu
+if nmcli -t -f NAME connection show | grep -qx hanoip-ethernet; then
+	echo "hanoip-ethernet: already there"
+else
+	nmcli connection add type ethernet ifname eth0 con-name hanoip-ethernet ipv4.method manual \
+		ipv4.addresses "$dns/24" ipv4.gateway "$router" ipv4.dns "$router" ipv4.ignore-auto-dns yes </dev/null
+	echo "hanoip-ethernet: created (not brought up here)"
+fi
+EOF
+}
+
+s_yaml() {
+	cat <<'EOF'
+set -eu
+y=/var/lib/adguardhome/AdGuardHome.yaml
+new=$y.new
+[ -f "$y" ] || { echo "no $y: restore the server config first" >&2; exit 1; }
+umask 077
+# Only three keys change. Each changed line is printed to stderr (old -> new); a layout it does not know stops the step.
+# ratelimit 0, not a whitelist: every client asks AdGuard directly, so a per-/24 limit would be shared by the whole house.
+awk '
+/^[[:space:]]*cache_size:/ { seen_cs = 1; before = $0; sub(/:.*/, ": 33554432"); if ($0 != before) print "  " before " -> " $0 > "/dev/stderr" }
+/^[[:space:]]*cache_optimistic:/ { seen_co = 1; before = $0; sub(/:.*/, ": true"); if ($0 != before) print "  " before " -> " $0 > "/dev/stderr" }
+/^[[:space:]]*ratelimit:/ { seen_rl = 1; before = $0; sub(/:.*/, ": 0"); if ($0 != before) print "  " before " -> " $0 > "/dev/stderr" }
+{ print }
+END { if (!seen_cs || !seen_co || !seen_rl) exit 3 }
+' "$y" > "$new" ||{ rm -f "$new"; echo "AdGuard YAML: unexpected layout, nothing changed" >&2; exit 1; }
+if cmp -s "$y" "$new"; then rm -f "$new"; echo "AdGuard YAML: already set"; exit 0; fi
+# The cable unit goes first: it restarts adguardhome every 5 s while eth0 has the DNS address.
+systemctl stop hanoip-adguard-cable.service 2>/dev/null || true
+if systemctl is-active --quiet hanoip-adguard-cable.service; then
+	rm -f "$new"; echo "AdGuard YAML: the cable unit did not stop, nothing changed" >&2; exit 1
+fi
+systemctl stop adguardhome.service
+[ -f "$y.before-install" ] || cp -p "$y" "$y.before-install"
+cat "$new" > "$y"
+rm -f "$new"
+systemctl start adguardhome.service
+sleep 3
+if ! systemctl is-active --quiet adguardhome.service; then
+	echo "AdGuard did not start with the new config: restoring $y.before-install" >&2
+	cat "$y.before-install" > "$y"
+	systemctl start adguardhome.service || true
+	systemctl start hanoip-adguard-cable.service
+	exit 1
+fi
+systemctl start hanoip-adguard-cable.service
+echo "AdGuard YAML: updated; the old file is $y.before-install"
+EOF
+}
+
+s_disable() {
+	cat <<'EOF'
+set -eu
+systemctl disable adguardhome.service
+EOF
+}
+
+s_enable() {
+	cat <<'EOF'
+set -eu
+systemctl enable --now hanoip-adguard-cable.service hanoip-adguard-admin.socket
+systemctl try-restart hanoip-adguard-admin.socket
+EOF
+}
+
+step "(a) /etc/hanoip/adguard.env: the LAN DNS address and subnet (mode 0644)" s_env
+step "(b) the three units from pmaports and the tailnet drop-in of the admin socket; daemon-reload" s_units
+step "(c) NetworkManager profile hanoip-ethernet, if it is missing (not brought up here)" s_nm
+step "(d) AdGuard YAML: cache_size, cache_optimistic, ratelimit (AdGuard is stopped and restarted)" s_yaml
+step "(e) adguardhome is not enabled at boot (the cable unit starts it)" s_disable
+step "(f) enable the cable unit and the admin socket" s_enable
+if [ -n "${DRY_RUN:-}" ]; then echo "DRY_RUN: nothing was sent to the phone"; fi

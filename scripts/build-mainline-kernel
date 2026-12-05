@@ -9,7 +9,7 @@ set -eu
 . "$(dirname "$0")/env.sh"
 k=${HANOIP_MAINLINE_DIR:-$HANOIP_SRC_DIR/hanoip-mainline-7.3}
 BASE_TREE=30fd2ef82912c26cf3a58ad0ba6afc375fa851ac # git tree of tag v7.3
-TREE=81dacd709383ea48976ad41ed718496769939880      # v7.3 + the 200 patches: built, not booted yet (the 195-patch tree, 398868f, is the one that booted)
+TREE=81dacd709383ea48976ad41ed718496769939880      # v7.3 + kernel/mainline/patches (200): 0196-0200 not booted together yet; 195 booted (images 26111302 and 26111303)
 KORG=https://cdn.kernel.org/pub/linux/kernel/v7.x
 GIT="git -c user.name=hanoip -c user.email=hanoip@localhost -c core.autocrlf=false"
 ml=$HANOIP_ROOT/kernel/mainline

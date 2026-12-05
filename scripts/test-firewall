@@ -90,5 +90,19 @@ if unshare -rn true 2>/dev/null; then
 else
 	echo "skip: no user namespaces here, syntax not checked" >&2
 fi
+# AdGuard Home's DNS on the LAN: port 53 only on the two LAN interfaces, nothing else accepted by this file, installed
+# under a name that loads after 50_sshd.nft like the others, and the checksum in the APKBUILD matches the file.
+ag=$pkg/hanoip-adguard.nft
+if [ ! -f "$ag" ]; then fail "$ag is missing"; else
+	grep -q '"\$pkgdir/etc/nftables.d/54_hanoip-adguard.nft"' $pkg/APKBUILD || fail "the APKBUILD does not install hanoip-adguard.nft as 54_hanoip-adguard.nft"
+	[ "$(sha512sum "$ag" | cut -d' ' -f1)" = "$(grep '  hanoip-adguard.nft$' $pkg/APKBUILD | cut -d' ' -f1)" ] ||
+		fail "the sha512sums entry of hanoip-adguard.nft does not match the file"
+	for i in 'eth\*' 'wlan\*'; do for p in udp tcp; do
+		grep -v '^[[:space:]]*#' "$ag" | grep -q "iifname \"$i\" $p dport 53 accept" || fail "port 53 $p is not accepted on $i"
+	done; done
+	grep -v '^[[:space:]]*#' "$ag" | grep 'dport 53' | grep -qv 'iifname' && fail "port 53 is accepted on every interface"
+	grep -v '^[[:space:]]*#' "$ag" | grep accept | grep -qv 'dport 53' && fail "the file accepts something other than port 53"
+	if unshare -rn true 2>/dev/null; then unshare -rn nft -c -f "$ag" || fail "nft rejects $ag"; fi
+fi
 [ $bad -eq 0 ] && echo "firewall: ok"
 exit $bad

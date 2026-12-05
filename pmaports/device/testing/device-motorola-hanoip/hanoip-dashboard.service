@@ -10,6 +10,8 @@ ExecStart=/usr/bin/hanoip-dashboard
 # The tailscale socket is open to every local user, so `tailscale` works without root.
 DynamicUser=yes
 SupplementaryGroups=systemd-journal adm
+# /var/lib/hanoip-dashboard: the sampler's daily files (HANOIP_DASHBOARD_STATE); the only writable place under ProtectSystem=strict.
+StateDirectory=hanoip-dashboard
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

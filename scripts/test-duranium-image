@@ -51,4 +51,13 @@ for l in \
 	grep -qxF "$l" "$tf" || fail "the login user line is missing or changed: $l"
 done
 [ -f "$tmp/dur/hanoip-extra/usr/share/hanoip/authorized_keys" ] || fail "the shared authorized_keys file is missing"
+
+# The bin-merge (https://nura.eco/edge/2026/09/11/bin-merge/): postmarketos-base-core 80 ships /usr/sbin as a symlink to bin,
+# and the other packages of the base image still ship it as a directory. The link must be in the base image's skeleton
+# tree: mkosi copies a skeleton before it installs any package, while its prepare scripts run after the packages.
+sk=$tmp/dur/mkosi.images/base/mkosi.skeleton
+[ "$(readlink "$sk/usr/sbin")" = bin ] || fail "the base image skeleton has no usr/sbin -> bin link"
+[ -d "$sk/usr/bin" ] || fail "the skeleton has no usr/bin for that link to point into"
+out=$(sh "$root/scripts/duranium-image" 2>&1) || fail "a second duranium-image run failed: $out"
+[ "$(readlink "$sk/usr/sbin")" = bin ] || fail "a second run changed usr/sbin"
 echo "ok    test-duranium-image"

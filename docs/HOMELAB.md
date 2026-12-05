@@ -82,12 +82,14 @@ a boot without them is still a clean boot.
 | `hanoip-screen-off` | Keeps the screen off (see "The screen") | the screen stays dark |
 | `systemd-timesyncd` | The clock (chrony is not used on Duranium) | `timedatectl` |
 | zram | A zstd swap, the mainline `postmarketos-zram-swap` | `swapon --show` |
-| `adguardhome` | Secondary DNS, on loopback only, see "AdGuard Home" | `nslookup example.com 127.0.0.1` |
+| `adguardhome` | DNS for the LAN at `$HANOIP_DNS_IP` and on loopback; it runs only while the cable carries that address, see "AdGuard Home" | `nslookup example.com $HANOIP_DNS_IP` from a LAN client, with the cable in |
+| `hanoip-adguard-cable` | Runs `adguardhome` only while `eth0` carries `$HANOIP_DNS_IP`; checked every 5 s | `systemctl status hanoip-adguard-cable` |
+| `hanoip-adguard-admin.socket` | The AdGuard admin page on `$HANOIP_TAILNET_IP:3000`, tailnet only | `curl` to the tailnet address, port 3000, from a tailnet client |
 | `smb` and `syncthing` | The NAS shares; they wait for the disk (see "The NAS disk") | `systemctl status smb syncthing` |
 | `mnt-hd\x2da.mount`, `mnt-hd\x2db.mount` | The two NAS partitions, `nofail` | `findmnt /mnt/hd-a /mnt/hd-b` |
 
 Switched off by the preset, because a headless server does not need them: avahi (mDNS, port 5353), rtkit, systemd-oomd,
-the login prompt on the tty (`getty@`). LLMNR and mDNS are off in resolved (its stub stays; AdGuard binds loopback only),
+the login prompt on the tty (`getty@`). LLMNR and mDNS are off in resolved (its stub stays; AdGuard binds `127.0.0.1` and `$HANOIP_DNS_IP`, never `0.0.0.0`),
 and core files are not written.
 
 **Wi-Fi off while Ethernet carries the server.** `hanoip-ethernet-wifi.service` (script `/usr/bin/hanoip-ethernet-wifi`)
@@ -155,28 +157,93 @@ drop-in), but a reload of `nftables` after boot wipes Tailscale's `ts-forward` c
 tailscaled` after any `systemctl restart nftables`. A PC already on the LAN reaches the router by the local route, so
 `tailscale ping` does not test the subnet route from there: test from outside.
 
-## AdGuard Home (secondary DNS, issue #25)
+## AdGuard Home (DNS for the home LAN, issue #25)
 
-Its unit is enabled and waits for its restored config (`scripts/restore-server` puts the 4.14's `AdGuardHome.yaml` back).
-The config is owned by `adguardhome` and mode 600. The part that was written by hand on the 4.14:
+AdGuard Home (`adguardhome`) answers DNS for the home LAN on port 53, at `$HANOIP_DNS_IP` (in `.env`). It sends ad
+domains to `0.0.0.0`. It runs only while the USB Ethernet adapter (`eth0`) carries that address, so it serves clients
+only with the cable in.
 
-```yaml
-http:
-  address: 127.0.0.1:3000
-dns:
-  bind_hosts:
-    - 127.0.0.1
-  port: 53
-  upstream_dns:
-    - 9.9.9.9
-```
+**Design**
 
-Do not add `bootstrap_dns` as a list in a minimal file: AdGuard rewrote it as a nested list (`- - 9.9.9.9`) and then refused
-to start (`yaml: construct errors: cannot construct !!seq into string`). Remove the line and let AdGuard fill its defaults.
+- **Cable only.** The static address `$HANOIP_DNS_IP` on `eth0` comes from the NetworkManager profile `hanoip-ethernet`,
+  which the live phone has by hand (the installer that would create it is not committed yet). `hanoip-adguard-cable.service` checks every 5 s and runs AdGuard only while
+  `eth0` carries that address. Wi-Fi gets its address by DHCP and does not carry `$HANOIP_DNS_IP`. So on Wi-Fi AdGuard is
+  off and clients use the public resolvers.
+- **Router.** DHCP option 6 (the DNS servers a client gets) is `$HANOIP_DNS_IP, 1.1.1.1, 8.8.8.8`, in that order. The
+  router's own dnsmasq asks the same three, with `noresolv` on and no `strictorder`. A client takes a new list only at its
+  next lease renewal (every 12 h) or after a reconnect. The router is set by hand; this repo does not change it.
+- **Admin page on the tailnet only.** `hanoip-adguard-admin.socket` listens on `$HANOIP_TAILNET_IP:3000` (the address is
+  in a drop-in written by the installer). It starts `hanoip-adguard-admin.service`, which passes each connection to
+  AdGuard's own admin page on `127.0.0.1:3000`. The dashboard reads that page on loopback. The LAN address
+  and the router get no answer there. An SSH tunnel to it does not work (see PITFALLS).
+- **Firewall.** `54_hanoip-adguard.nft` opens port 53 (TCP and UDP) on `eth*` and `wlan*`, and nothing else.
 
-It listens on loopback only, so the LAN and Wi-Fi cannot reach it yet. Still to do, in issue #25: bind to the LAN address,
-open port 53 on the LAN in its own `.nft` file (the existing `51_hotspot.nft` already accepts 53 on `wlan*`, check that
-first), test a client, and check a reboot. The admin page is `127.0.0.1:3000` (reach it with an SSH tunnel).
+**Settings and why** (`/var/lib/adguardhome/AdGuardHome.yaml`)
+
+- `cache_size` 33554432 (32 MiB, was 4 MiB): more answers come from memory.
+- `cache_optimistic` true: a stale answer is served while it refreshes, for at most 12 h.
+- `ratelimit` 0 (was 20 per /24) on the live phone. Every client now asks AdGuard directly, so a limit of 20 queries per
+  second per /24 would be shared by the whole house. AdGuard refused a CIDR in `ratelimit_whitelist` (see PITFALLS), so the
+  limit is off. `scripts/adguard-install` does not set it yet (see Install). Port 53 answers only on the LAN and the tailnet.
+
+**Install (not committed yet)**
+
+`scripts/adguard-install` and the three unit files are in the working tree but not committed, and the units are not in
+the package yet. Their test is kept out of `scripts/` until the installer is fixed, because `scripts/check-repo` runs every
+`scripts/test-*` in the working tree. The live phone runs the same units and settings, written by hand. Do not run
+the installer until step (d) is fixed and tested. The steps it will take, once fixed:
+
+- (a) `/etc/hanoip/adguard.env`: the LAN address and subnet, read by the cable unit.
+- (b) The three units from the package, the tailnet drop-in `10-tailnet.conf` for the admin socket, then `daemon-reload`.
+- (c) The NetworkManager profile `hanoip-ethernet` on `eth0`: static address, the router as gateway and DNS. It is
+  created, not brought up.
+- (d) Three keys of `AdGuardHome.yaml`: `cache_size`, `cache_optimistic` and `ratelimit` (set to 0). It stops the cable unit
+  and AdGuard first, keeps the old file as `AdGuardHome.yaml.before-install`, and puts that back if AdGuard does not start.
+- (e) `adguardhome.service` is disabled at boot; the cable unit starts it.
+- (f) Enables the cable unit and the admin socket.
+
+The cable unit does nothing without `/etc/hanoip/adguard.env`, and `adguardhome.service` does nothing without its YAML.
+
+`scripts/test-adguard` runs the installer without the phone: the root scripts it would send are recorded, and step (d) is
+run on a fixture YAML. The installer ran on the phone on 2026-12-05: the env file and the units were replaced, the YAML was
+already set, and a reboot with the cable brought AdGuard back by itself.
+
+**Checks** (2026-11-29/30; PC on Wi-Fi, 30 cold names unless said)
+
+- Router to the phone over the cable, 30 pings: average 2.5 ms (min 1.8, max 3.8), no loss.
+- PC to AdGuard over the cable, cold names: median 36.5 ms, p90 131 ms, max 383 ms; 30 of 30 answered.
+- PC to AdGuard, one name repeated (cache): median 4 ms, p90 5 ms, max 26 ms; one timeout in ten, on the Wi-Fi path,
+  not investigated.
+- PC to 1.1.1.1, cold names: median 24 ms, p90 69 ms, max 207 ms.
+- An ad domain returns `0.0.0.0` through AdGuard.
+- Admin page: HTTP 200 from the PC over the tailnet. No answer from the LAN address or from the router.
+- Router dnsmasq with its default order, 31 cold queries: AdGuard got one, 1.1.1.1 got almost all. Default order does
+  not make AdGuard the first server.
+- Router with `strictorder` and AdGuard off the cable: no answer for 90 s. With the default order and the same absence,
+  answers come in about 22 ms.
+- The PC after a DHCP renewal: resolvers are AdGuard, 1.1.1.1 and 8.8.8.8 (systemd-networkd). An ad domain was not
+  blocked on it yet, because its resolver still held the router's IPv6 DNS (see the first limit below).
+
+**Known limits**
+
+- **IPv6 leak.** The router no longer names itself as IPv6 DNS in router advertisements (`ra_dns` 0). A client keeps the
+  old IPv6 DNS until its lifetime ends. DHCPv6 still hands out the router's IPv6 address as DNS. So IPv6 lookups can skip
+  AdGuard. Open: needs a decision.
+- **Wi-Fi has no AdGuard.** Clients on Wi-Fi get no blocking.
+- **Cable out, AdGuard off.** The admin page and the dashboard's AdGuard figures go down with it. This follows from the
+  design; it was not checked.
+- **Cold lookups are slower than 1.1.1.1** (median 36.5 ms against 24 ms, from the PC). AdGuard's upstream is 9.9.9.9
+  (`upstream_dns`), which is the likely reason. Repeated names are much faster.
+- **Restore resets it.** `scripts/restore-server` puts back the 4.14's YAML: loopback only, the old cache and rate limit.
+  Re-apply the settings by hand after every restore until the installer is committed.
+- **The tailnet subnet route reaches port 53 too.** A tailnet client that uses the route can query AdGuard.
+
+**Not verified yet**
+
+- A reboot with the cable in, to see AdGuard start by itself. A reboot needs the owner's word.
+- A client on the cable side blocking ads for a full day.
+- The time a client loses when AdGuard is absent (expected: one timeout per client).
+- DHCPv6 DNS.
 
 ## Firewall
 
@@ -194,6 +261,7 @@ Samba (139, 445) accepted only on `tailscale0`. `50_sshd.nft` is a symlink to pm
 | `50_ausweisapp2.nft`, `50_localsend.nft` | pmOS | Ports of those apps |
 | `50_sshd.nft` | pmOS | Accepts port 22 from everywhere; the file above wins first |
 | `51_hotspot.nft` | pmOS | Hotspot rules (accepts 53 on `wlan*`, used by AdGuard) |
+| `54_hanoip-adguard.nft` | this repo | DNS (port 53) on `eth*` and `wlan*` for AdGuard Home |
 | `51_usb_inet.nft` | pmOS | Accepts **everything** coming in over `usb*` |
 | `52_hanoip-tailscale.nft` | this repo | Everything on `tailscale0`, forwarding from `tailscale0` to the LAN and its replies (the subnet route), UDP 41641 only on `eth*` and `wlan*` |
 

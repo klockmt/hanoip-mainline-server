@@ -1,7 +1,8 @@
 #!/bin/sh
 # Checks the status dashboard page without a browser or the phone: one self-contained file, no CDN or web font,
 # every field of the /api/status contract that it reads, the 1 s poll, the visibility handling, the reduced-motion
-# rule, the one fixed fetch, and the pure format and buffer functions (run under node when it is installed).
+# rule, the one fixed fetch, the pure format, buffer and threshold functions, and the new cards rendered from
+# fixture documents (run under node when it is installed).
 set -eu
 cd "$(dirname "$0")/.."
 page=pmaports/device/testing/device-motorola-hanoip/dashboard/index.html
@@ -29,7 +30,28 @@ for f in system.uptime_s system.reboots system.oom_kills system.ram system.zram 
 	metrics.battery.pct metrics.battery.volts metrics.battery.cycles metrics.battery.temp_c \
 	metrics.battery.charging metrics.battery.bypass metrics.power.watts metrics.power.source \
 	metrics.body_temp_c metrics.net.iface metrics.net.rx_kbit metrics.net.tx_kbit \
-	metrics.ping.gateway_ms metrics.ping.internet_host metrics.ping.internet_ms; do
+	metrics.ping.gateway_ms metrics.ping.internet_host metrics.ping.internet_ms \
+	metrics.battery.soh_pct metrics.battery.charge_limit_pct metrics.battery.above_limit \
+	metrics.battery.above_limit_s_today metrics.battery.cycles_daily \
+	metrics.power.input_v metrics.power.input_a metrics.power.usb_type metrics.power.pd_mode \
+	metrics.power.energy_today_wh \
+	system.pressure.cpu_some_60 system.pressure.memory_some_10 system.pressure.memory_full_10 \
+	system.pressure.io_some_10 system.pressure.io_full_10 \
+	system.load.avg_1 system.load.cores system.load.per_core_1 \
+	system.tainted.value system.tainted.warn system.tainted.out_of_tree \
+	system.inodes_used_pct system.cooling.devices system.cooling.active \
+	system.time.offset_ms system.time.ntp_sync \
+	network.wifi.signal_dbm network.wifi.tx_retries network.wifi.tx_failed network.wifi.bitrate_mbps \
+	network.errors.iface network.errors.rx_errors network.errors.rx_dropped \
+	network.errors.tx_errors network.errors.tx_dropped network.errors.delta_5min \
+	network.tailscale.peers.direct network.tailscale.peers.relayed network.tailscale.peers.offline \
+	network.dns.ms network.dns.name \
+	services.failed.count services.failed.names services.adguard.queries \
+	services.adguard.blocked_pct services.adguard.avg_ms services.bot_heartbeat.age_s \
+	boot.rollback.bad_entries boot.rollback.entries \
+	storage.flash.type storage.flash.eol storage.flash.life_a storage.flash.life_b \
+	storage.backup.age_s storage.backup.interval_s \
+	version.image version.sysupdate.last_check_ok version.sysupdate.last_check_at; do
 	grep -qF "$f" "$page" || fail "contract field not read: $f"
 done
 
@@ -50,6 +72,16 @@ fixed=$(grep -c "fetch('/api/status'," "$page" || true)
 
 # values go in with textContent only
 grep -q 'innerHTML' "$page" && fail "innerHTML is used; values must go in with textContent" || true
+
+# the three new cards: their titles, and the note that says the thresholds are local choices
+for t in 'Saúde do host' 'Rede e serviços' 'Bateria, energia e atualização'; do
+	grep -qF "$t" "$page" || fail "card title missing: $t"
+done
+[ "$(grep -cF 'escolhidos neste painel' "$page")" -ge 3 ] || fail "the thresholds are not labelled as local choices on each new card"
+
+# colours come from the theme tokens (the lines that declare --name); no literal colour anywhere else
+lit=$(grep -E '#[0-9A-Fa-f]{3,6}([^0-9A-Fa-f]|$)' "$page" | grep -vc -- '--' || true)
+[ "$lit" = 0 ] || fail "$lit line(s) with a literal colour outside the theme tokens"
 
 if command -v node >/dev/null 2>&1; then
 	dir=$(mktemp -d)
@@ -96,10 +128,354 @@ eq(wp(false, true), JSON.stringify({ state: 'off', text: 'Wi-Fi desligado (Ether
 eq(wp(false, false), JSON.stringify({ state: 'bad', text: 'Wi-Fi caiu' }), 'Wi-Fi off with Ethernet not up is a fault');
 eq(wp(null, true), JSON.stringify({ state: 'na', text: 'Wi-Fi n/a' }), 'unknown Wi-Fi stays unknown');
 eq(wp(false, null), JSON.stringify({ state: 'na', text: 'Wi-Fi n/a' }), 'unknown Ethernet is not read as down');
-console.log('node: format and buffer functions ok');
+eq(grade(null, gt(5)), 'na', 'a null value is n/a, never ok');
+eq(grade(5, gt(5)), 'ok', 'the warn limit is strict: 5 is not above 5');
+eq(grade(5.5, gt(5)), 'warn', 'above the warn limit is warn');
+eq(grade(2, gt(1), gt(2)), 'warn', 'at the crit limit it is still only warn');
+eq(grade(2.5, gt(1), gt(2)), 'bad', 'above the crit limit is bad');
+eq(grade(false, null, isTrue), 'ok', 'a false flag is ok');
+eq(grade(true, null, isTrue), 'bad', 'a true flag is bad');
+eq(grade(-75, lt(-75), lt(-85)), 'ok', 'a signal of -75 dBm is ok (strict)');
+eq(grade(-86, lt(-75), lt(-85)), 'bad', 'a signal below -85 dBm is bad');
+eq(grade(0, gt(0)), 'ok', 'a zero count is ok');
+eq(grade(-60, absGt(50)), 'warn', 'a clock offset of -60 ms is warn (absolute value)');
+eq(grade(-50, absGt(50)), 'ok', 'a clock offset of -50 ms is ok (strict)');
+eq(grade(60, absGt(50)), 'warn', 'a clock offset of +60 ms is warn');
+eq(fJoin([null, 2, 0]), 'n/a / 2 / 0', 'a joined list keeps 0 and shows n/a per value');
+eq(fA(0.298765), '0,299 A', 'current in amps with 3 decimals');
+eq(fPct1(null), 'n/a', 'null pressure is n/a');
+console.log('node: format, buffer and threshold functions ok');
 JS
 	} > "$pure"
-	node "$pure" || fail "the pure format/buffer functions do not match their rules"
+	node "$pure" || fail "the pure format/buffer/threshold functions do not match their rules"
+
+	# the new cards: the real markup and script run against fixture documents, in a small DOM (no browser)
+	cat > "$dir/dom.js" <<'JS'
+'use strict';
+// Runs the page's markup and script against fixture documents. The DOM is a small stand-in: tags, attributes,
+// text, and the simple selectors the page uses. Each fixture is one /api/status document, values generic.
+var fs = require('fs'), vm = require('vm');
+var page = fs.readFileSync(process.argv[2], 'utf8'), script = fs.readFileSync(process.argv[3], 'utf8');
+var MARKUP = page.slice(page.indexOf('<body>'), page.indexOf('<script>'));
+var VOID = { meta: 1, link: 1, img: 1, input: 1, br: 1, hr: 1, use: 1, circle: 1, path: 1, line: 1, rect: 1, wbr: 1 };
+function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+function fail(m) { console.error('FAIL: ' + m); process.exit(1); }
+
+function El(tag, attrs) {
+	this.tag = tag; this.attrs = attrs; this.kids = []; this.parent = null; this.hidden = false;
+	this.style = { setProperty: function (k, v) { this[k] = v; } };
+}
+El.prototype.hasAttribute = function (n) { return own(this.attrs, n); };
+El.prototype.getAttribute = function (n) { return this.hasAttribute(n) ? this.attrs[n] : null; };
+El.prototype.setAttribute = function (n, v) { this.attrs[n] = String(v); };
+El.prototype.removeAttribute = function (n) { delete this.attrs[n]; };
+El.prototype.toggleAttribute = function (n, on) {
+	var want = on === undefined ? !this.hasAttribute(n) : !!on;
+	if (want) this.attrs[n] = ''; else delete this.attrs[n];
+	return want;
+};
+El.prototype.appendChild = function (c) { c.parent = this; this.kids.push(c); return c; };
+El.prototype.querySelector = function (s) { return select(this, s)[0] || null; };
+El.prototype.querySelectorAll = function (s) { return select(this, s); };
+Object.defineProperty(El.prototype, 'textContent', {
+	get: function () { return this.kids.map(function (k) { return typeof k === 'string' ? k : k.textContent; }).join(''); },
+	set: function (v) { this.kids = [String(v)]; }
+});
+Object.defineProperty(El.prototype, 'className', {
+	get: function () { return this.attrs['class'] || ''; },
+	set: function (v) { this.attrs['class'] = String(v); }
+});
+Object.defineProperty(El.prototype, 'classList', {
+	get: function () {
+		var el = this;
+		function list() { return (el.attrs['class'] || '').split(/\s+/).filter(Boolean); }
+		return {
+			contains: function (c) { return list().indexOf(c) >= 0; },
+			add: function (c) { var l = list(); if (l.indexOf(c) < 0) l.push(c); el.attrs['class'] = l.join(' '); },
+			remove: function (c) { el.attrs['class'] = list().filter(function (x) { return x !== c; }).join(' '); },
+			toggle: function (c, on) {
+				var want = on === undefined ? !this.contains(c) : !!on;
+				if (want) this.add(c); else this.remove(c);
+				return want;
+			}
+		};
+	}
+});
+
+function compound(s) {
+	var c = { tag: null, id: null, cls: [], attr: [] }, re = /^(?:([a-zA-Z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\])/, m;
+	while (s && (m = re.exec(s))) {
+		if (m[1]) c.tag = m[1]; else if (m[2]) c.id = m[2]; else if (m[3]) c.cls.push(m[3]); else c.attr.push([m[4], m[5]]);
+		s = s.slice(m[0].length);
+	}
+	if (s) throw new Error('selector not supported: ' + s);
+	return c;
+}
+function matches(el, c) {
+	if (!el.tag || el.tag === '#root') return false;
+	if (c.tag && c.tag !== el.tag) return false;
+	if (c.id && el.getAttribute('id') !== c.id) return false;
+	var cls = (el.getAttribute('class') || '').split(/\s+/);
+	for (var i = 0; i < c.cls.length; i++) if (cls.indexOf(c.cls[i]) < 0) return false;
+	for (var j = 0; j < c.attr.length; j++) {
+		if (!el.hasAttribute(c.attr[j][0])) return false;
+		if (c.attr[j][1] !== undefined && el.getAttribute(c.attr[j][0]) !== c.attr[j][1]) return false;
+	}
+	return true;
+}
+function chainMatches(el, chain) {
+	if (!matches(el, chain[chain.length - 1])) return false;
+	var i = chain.length - 2;
+	for (var p = el.parent; p && i >= 0; p = p.parent) if (matches(p, chain[i])) i--;
+	return i < 0;
+}
+function select(root, sel) {
+	var chain = sel.trim().split(/\s+/).map(compound), out = [];
+	(function walk(n) {
+		n.kids.forEach(function (k) {
+			if (typeof k === 'string') return;
+			if (chainMatches(k, chain)) out.push(k);
+			walk(k);
+		});
+	})(root);
+	return out;
+}
+function parse(html) {
+	var root = new El('#root', {}), stack = [root], re = /<(\/?)([a-zA-Z][\w-]*)([^>]*)>|([^<]+)/g, m;
+	while ((m = re.exec(html))) {
+		var top = stack[stack.length - 1];
+		if (m[4] !== undefined) { top.kids.push(m[4]); continue; }
+		if (m[1]) {
+			for (var i = stack.length - 1; i > 0; i--) if (stack[i].tag === m[2]) { stack.length = i; break; }
+			continue;
+		}
+		var attrs = {}, ar = /([^\s=\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g, am;
+		while ((am = ar.exec(m[3]))) {
+			attrs[am[1]] = am[2] !== undefined ? am[2] : am[3] !== undefined ? am[3] : am[4] !== undefined ? am[4] : '';
+		}
+		var el = new El(m[2], attrs);
+		el.hidden = own(attrs, 'hidden');
+		top.appendChild(el);
+		if (!VOID[m[2]] && !/\/\s*$/.test(m[3])) stack.push(el);
+	}
+	return root;
+}
+function documentOf(root) {
+	return {
+		hidden: false,
+		body: root.kids[0],
+		addEventListener: function () {},
+		createElement: function (t) { return new El(t, {}); },
+		querySelector: function (s) { return select(root, s)[0] || null; },
+		querySelectorAll: function (s) { return select(root, s); }
+	};
+}
+function run(doc, check) {
+	var wire = JSON.stringify(doc);
+	var sandbox = {
+		document: documentOf(parse(MARKUP)),
+		window: { matchMedia: function () { return { matches: true }; } },
+		fetch: function () { return Promise.resolve({ ok: true, json: function () { return Promise.resolve(JSON.parse(wire)); } }); },
+		AbortController: AbortController, setTimeout: setTimeout, clearTimeout: clearTimeout,
+		setInterval: setInterval, clearInterval: clearInterval
+	};
+	vm.createContext(sandbox);
+	vm.runInContext(script, sandbox);
+	setTimeout(function () { check(sandbox.document); }, 30);
+}
+
+function want(D, sel, text) {
+	var e = D.querySelector(sel);
+	if (!e) fail('no element ' + sel);
+	if (e.textContent !== text) fail(sel + ': got ' + JSON.stringify(e.textContent) + ', want ' + JSON.stringify(text));
+}
+function key(k) { return '[data-k="' + k + '"]'; }
+function pill(D, name, state, text) {
+	var e = D.querySelector('[data-pill="' + name + '"]');
+	if (!e) fail('no pill ' + name);
+	var got = e.getAttribute('data-s') + '|' + e.querySelector('.ptxt').textContent;
+	if (got !== state + '|' + text) fail('pill ' + name + ': got ' + got + ', want ' + state + '|' + text);
+}
+// the whole document with the given dotted paths set; the base is every new key at its ok value
+function set(doc, path, v) {
+	var k = path.split('.'), o = doc;
+	for (var i = 0; i < k.length - 1; i++) o = o[k[i]];
+	o[k[k.length - 1]] = v;
+	return doc;
+}
+function withSet(pairs) {
+	var d = base();
+	for (var i = 0; i < pairs.length; i += 2) set(d, pairs[i], pairs[i + 1]);
+	return d;
+}
+function base() {
+	return {
+		system: {
+			uptime_s: 90000,
+			pressure: { cpu_some_60: 0.5, memory_some_10: 0, memory_full_10: 5, io_some_10: 1.2, io_full_10: 0 },
+			load: { avg_1: 0.75, cores: 4, per_core_1: 1 },
+			tainted: { value: 4096, warn: false, out_of_tree: true },
+			inodes_used_pct: 59,
+			cooling: { devices: 4, active: 0 },
+			time: { offset_ms: 50, ntp_sync: true }
+		},
+		network: {
+			wifi: { up: true, signal_dbm: -75, tx_retries: 12, tx_failed: 0, bitrate_mbps: 144.4 },
+			errors: { iface: 'wlan0', rx_errors: 0, rx_dropped: 2, tx_errors: 0, tx_dropped: 0, delta_5min: 0 },
+			tailscale: { up: true, peers: { direct: 2, relayed: 0, offline: 1 } },
+			dns: { ms: 12, name: 'example.org' }
+		},
+		services: {
+			failed: { count: 0, names: [] },
+			adguard: { queries: 234, blocked_pct: 18.5, avg_ms: 3 },
+			bot: 'active',
+			bot_heartbeat: { age_s: 120 }
+		},
+		boot: { rollback: { bad_entries: 0, entries: 3 } },
+		storage: {
+			flash: { type: 'ufs', eol: 1, life_a: 4, life_b: 4 },
+			backup: { age_s: 3600, interval_s: 86400 }
+		},
+		version: { image: '26112803', sysupdate: { last_check_ok: true, last_check_at: 1800000000 } },
+		metrics: {
+			battery: {
+				soh_pct: 80, charge_limit_pct: 75, above_limit: false, above_limit_s_today: 600,
+				cycles_daily: [{ day: '2026-11-27', cycles: 410 }, { day: '2026-11-28', cycles: 411 }, { day: '2026-11-29', cycles: 412 }]
+			},
+			power: { input_v: 5.108304, input_a: 0.298765, usb_type: 'DCP', pd_mode: 'usb_power_delivery', energy_today_wh: 12.345 }
+		}
+	};
+}
+
+var cases = [
+	{ name: 'values inside the limits, at the boundary', doc: base(), check: function (D) {
+		want(D, key('ps.cpu'), '0,5 %');
+		want(D, key('ps.mem_some'), '0 %');
+		want(D, key('ps.mem_full'), '5 %'); pill(D, 'g.mem_full', 'ok', 'ok');
+		want(D, key('ps.io_some'), '1,2 %');
+		want(D, key('ps.io_full'), '0 %'); pill(D, 'g.io_full', 'ok', 'ok');
+		want(D, key('load.avg'), '0,75');
+		want(D, key('load.core'), '1'); pill(D, 'g.load', 'ok', 'ok');
+		want(D, key('load.cores'), '4');
+		want(D, key('taint.val'), '4.096');
+		want(D, key('taint.warn'), 'não'); pill(D, 'g.taint', 'ok', 'ok');
+		want(D, key('taint.ext'), 'sim');
+		want(D, key('ino.pct'), '59 %'); pill(D, 'g.ino', 'ok', 'ok');
+		want(D, key('cool.dev'), '4');
+		want(D, key('cool.act'), '0'); pill(D, 'g.cool', 'off', 'parado');
+		want(D, key('flash.type'), 'UFS');
+		want(D, key('flash.life'), '4 / 4');
+		want(D, key('flash.eol'), '1');
+		want(D, key('time.off'), '50 ms'); pill(D, 'g.time', 'ok', 'ok');
+		want(D, key('time.ntp'), 'sim'); pill(D, 'g.ntp', 'ok', 'ok');
+		want(D, key('wifi.sig'), '-75 dBm'); pill(D, 'g.sig', 'ok', 'ok');
+		want(D, key('wifi.retry'), '12');
+		want(D, key('wifi.fail'), '0');
+		want(D, key('wifi.rate'), '144,4 Mb/s');
+		want(D, key('err.iface'), 'wlan0');
+		want(D, key('err.errs'), '0 / 0');
+		want(D, key('err.drop'), '2 / 0');
+		want(D, key('err.d5'), '0'); pill(D, 'g.err', 'ok', 'ok');
+		want(D, key('ts.peers'), '2 / 0 / 1'); pill(D, 'g.relay', 'ok', 'ok');
+		want(D, key('dns.ms'), '12 ms');
+		want(D, key('dns.name'), 'example.org');
+		want(D, key('svc.failn'), '0'); pill(D, 'g.failed', 'ok', 'ok');
+		want(D, key('svc.failnames'), 'nenhum');
+		want(D, key('ag.q'), '234');
+		want(D, key('ag.blk'), '18,5 %');
+		want(D, key('ag.ms'), '3 ms');
+		want(D, key('bot.hb'), 'há 120 s'); pill(D, 'g.bot', 'ok', 'ok');
+		want(D, key('bkp.val'), 'há 1 h 0 min · a cada 1 d 0 h'); pill(D, 'g.bkp', 'ok', 'ok');
+		want(D, key('rb.n'), '3');
+		want(D, key('rb.bad'), '0'); pill(D, 'g.rb', 'ok', 'ok');
+		want(D, key('ver.img'), '26112803');
+		pill(D, 'bot', 'ok', 'no ar');
+		if (D.querySelector(key('hero.reason')).textContent.indexOf('bot do Telegram') >= 0) fail('the bot is read as failing: services.bot must stay the state string');
+		want(D, key('upd.ok'), 'sim'); pill(D, 'g.upd', 'ok', 'ok');
+		if (D.querySelector(key('upd.at')).textContent === 'n/a') fail('upd.at is n/a with a time in the document');
+		want(D, key('bat.soh'), '80 %'); pill(D, 'g.soh', 'ok', 'ok');
+		want(D, key('bat.lim'), '75 %');
+		want(D, key('bat.above'), 'não');
+		want(D, key('bat.above_s'), '10 min'); pill(D, 'g.above', 'ok', 'ok');
+		want(D, key('pow.energy'), '12,3 Wh');
+		want(D, key('pow.inv'), '5,11 V');
+		want(D, key('pow.ina'), '0,299 A');
+		want(D, key('pow.usb'), 'DCP');
+		want(D, key('pow.pd'), 'usb_power_delivery');
+		want(D, key('bat.cyc'), '412');
+		want(D, '[data-cap="cyc"]', 'de 2026-11-27 a 2026-11-29');
+	} },
+	{ name: 'one step over each warn limit', doc: withSet([
+		'system.pressure.memory_full_10', 5.5, 'system.pressure.io_full_10', 5.5,
+		'system.load.per_core_1', 2, 'system.inodes_used_pct', 60,
+		'system.time.offset_ms', -50.5, 'system.time.ntp_sync', false,
+		'network.wifi.signal_dbm', -76, 'network.errors.delta_5min', 1,
+		'network.tailscale.peers.relayed', 1, 'services.bot_heartbeat.age_s', 121,
+		'metrics.battery.soh_pct', 79.9, 'metrics.battery.above_limit_s_today', 601,
+		'boot.rollback.bad_entries', 1, 'version.sysupdate.last_check_ok', false,
+		'storage.backup.age_s', 172801
+	]), check: function (D) {
+		want(D, key('ps.mem_full'), '5,5 %'); pill(D, 'g.mem_full', 'warn', 'atenção');
+		pill(D, 'g.io_full', 'warn', 'atenção');
+		want(D, key('load.core'), '2'); pill(D, 'g.load', 'warn', 'atenção');
+		want(D, key('ino.pct'), '60 %'); pill(D, 'g.ino', 'warn', 'atenção');
+		want(D, key('time.off'), '-50,5 ms'); pill(D, 'g.time', 'warn', 'atenção');
+		want(D, key('time.ntp'), 'não'); pill(D, 'g.ntp', 'warn', 'atenção');
+		want(D, key('wifi.sig'), '-76 dBm'); pill(D, 'g.sig', 'warn', 'atenção');
+		want(D, key('err.d5'), '1'); pill(D, 'g.err', 'warn', 'atenção');
+		want(D, key('ts.peers'), '2 / 1 / 1'); pill(D, 'g.relay', 'warn', 'atenção');
+		want(D, key('bot.hb'), 'há 121 s'); pill(D, 'g.bot', 'warn', 'atenção');
+		want(D, key('bat.soh'), '79,9 %'); pill(D, 'g.soh', 'warn', 'atenção');
+		want(D, key('bat.above_s'), '10 min'); pill(D, 'g.above', 'warn', 'atenção');
+		want(D, key('rb.bad'), '1'); pill(D, 'g.rb', 'warn', 'atenção');
+		pill(D, 'g.upd', 'warn', 'atenção');
+		want(D, key('bkp.val'), 'há 2 d 0 h · a cada 1 d 0 h'); pill(D, 'g.bkp', 'warn', 'atenção');
+	} },
+	{ name: 'over the crit limits', doc: withSet([
+		'system.load.per_core_1', 2.5, 'system.tainted.warn', true,
+		'system.inodes_used_pct', 80, 'network.wifi.signal_dbm', -86,
+		'services.failed', { count: 1, names: ['demo-svc'] }, 'system.cooling.active', 2
+	]), check: function (D) {
+		want(D, key('load.core'), '2,5'); pill(D, 'g.load', 'bad', 'crítico');
+		want(D, key('taint.warn'), 'sim'); pill(D, 'g.taint', 'bad', 'crítico');
+		want(D, key('ino.pct'), '80 %'); pill(D, 'g.ino', 'bad', 'crítico');
+		want(D, key('wifi.sig'), '-86 dBm'); pill(D, 'g.sig', 'bad', 'crítico');
+		want(D, key('svc.failn'), '1'); pill(D, 'g.failed', 'bad', 'crítico');
+		want(D, key('svc.failnames'), 'demo-svc');
+		want(D, key('cool.act'), '2'); pill(D, 'g.cool', 'off', 'em uso');
+	} },
+	{ name: 'nothing reported (every key null, no backup, no daily cycles)', doc: { services: { bot: 'active', bot_heartbeat: { age_s: null } } }, check: function (D) {
+		want(D, key('ps.cpu'), 'n/a'); pill(D, 'g.mem_full', 'na', 'n/a');
+		want(D, key('bot.hb'), 'n/a'); pill(D, 'g.bot', 'na', 'n/a');
+		want(D, key('load.core'), 'n/a'); pill(D, 'g.load', 'na', 'n/a');
+		want(D, key('taint.val'), 'n/a');
+		want(D, key('ino.pct'), 'n/a');
+		want(D, key('cool.act'), 'n/a'); pill(D, 'g.cool', 'na', 'n/a');
+		want(D, key('flash.type'), 'n/a');
+		want(D, key('flash.life'), 'n/a / n/a');
+		want(D, key('time.off'), 'n/a');
+		want(D, key('ts.peers'), 'n/a / n/a / n/a');
+		want(D, key('err.d5'), 'n/a · aguarda 5 min de amostras'); pill(D, 'g.err', 'na', 'n/a');
+		want(D, key('svc.failnames'), 'n/a');
+		want(D, key('bkp.val'), 'Nenhum backup configurado'); pill(D, 'g.bkp', 'off', 'não é falha');
+		want(D, key('bat.cyc'), 'n/a');
+		want(D, '[data-cap="cyc"]', 'sem registro diário');
+		want(D, key('bat.above_s'), 'n/a');
+		want(D, key('upd.at'), 'n/a');
+		want(D, key('pow.usb'), 'n/a');
+	} },
+	{ name: 'no stamp: both backup fields null', doc: withSet([
+		'storage.backup.age_s', null, 'storage.backup.interval_s', null
+	]), check: function (D) {
+		want(D, key('bkp.val'), 'Nenhum backup configurado'); pill(D, 'g.bkp', 'off', 'não é falha');
+	} }
+];
+(function next(i) {
+	if (i === cases.length) { console.log('node: the new cards render the fixture documents as the thresholds say'); process.exit(0); }
+	run(cases[i].doc, function (D) { cases[i].check(D); next(i + 1); });
+})(0);
+JS
+	node "$dir/dom.js" "$page" "$js" || fail "the new cards do not render the fixture documents as the rules say"
 else
 	echo "node not installed: the inline script and the pure functions were not run"
 fi

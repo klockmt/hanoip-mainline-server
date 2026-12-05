@@ -32,6 +32,12 @@ for p in device-motorola-hanoip linux-motorola-hanoip-mainline; do
 	run cp -r "$HANOIP_ROOT/pmaports/device/testing/$p" "$dir/pmaports/device/testing/$p"
 done
 
+# The bin-merge link (https://nura.eco/edge/2026/09/11/bin-merge/) is in the base image's skeleton tree: mkosi copies a
+# skeleton before it installs any package, but its prepare scripts run after them, too late for "Is a directory".
+sk=$dir/mkosi.images/base/mkosi.skeleton
+run mkdir -p "$sk/usr/bin"
+run ln -sfn bin "$sk/usr/sbin"
+
 # Headless first boot (the phone's screen is off, so Duranium's on-screen wizard cannot run) and the way in: the login
 # user with the server's key, root by key only (no password hash may sit in the world-readable /usr), /etc/default_user so
 # the wizard is skipped (both under /etc: mkosi.finalize moves /etc into the base confext, and an /etc path under

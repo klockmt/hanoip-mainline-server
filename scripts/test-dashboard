@@ -3,7 +3,9 @@
 # journal, nmcli, ip, tailscale, systemctl, ss, btrfs and hanoip-status), the metrics parsed from the status text (4.14,
 # mainline with n/a, nulls, garbage), the null of every unreadable field, the two routes
 # and the refused methods, the 4 s slow TTL (one run for two tabs, none before a request) and the address it binds to.
-# Section 6 checks the live figures (the fast part, deltas, the 0.9 s cache, the background slow refresh).
+# Section 6 checks the live figures (the fast part, deltas, the 0.9 s cache, the background slow refresh). Section 7
+# checks the sampler (NIC ring, energy, above-limit time, daily files, day reset), the figures that need it, and the
+# final document with the fast-only keys.
 set -eu
 cd "$(dirname "$0")/.."
 script=$PWD/pmaports/device/testing/device-motorola-hanoip/hanoip-dashboard
@@ -26,6 +28,11 @@ sys.stdout.buffer.write(r.read())'
 req() { "$py" -c "$REQ" "$@"; }
 
 export TEST_DIR=$dir
+# Every path of the new figures has a variable. The defaults are unset paths in the temp dir, so no run reads or writes the
+# real /run, /var, /etc or /usr; a section that needs a figure points its own variable at a fixture.
+export HANOIP_DASHBOARD_STATE=$dir/unset-state HANOIP_BOOT_ENTRIES=$dir/unset-boot HANOIP_BOT_HEARTBEAT=$dir/unset-heartbeat \
+	HANOIP_BACKUP_STAMP=$dir/unset-stamp HANOIP_OS_RELEASE=$dir/unset-os-release HANOIP_ML_CHARGE_SCRIPT=$dir/unset-ml-charge \
+	HANOIP_ADGUARD_URL=file://$dir/unset-adguard HANOIP_WATCHDOG_STATE=$dir/unset-count
 bin=$dir/bin proc=$dir/proc sys=$dir/sys share=$dir/share nas=$dir/nas
 mkdir -p "$bin" "$proc" "$sys/block/zram0" "$sys/class/watchdog/watchdog0" "$sys/class/net/eth0" "$share" "$nas"
 
@@ -35,6 +42,7 @@ cat > "$bin/journalctl" <<'EOF'
 case "$*" in
 *--list-boots*) printf '%s\n' '-2 0000 Mon' '-1 0001 Tue' ' 0 0002 Wed' ;;
 *hanoip-health*) cat "$TEST_DIR/health" 2>/dev/null ;;
+*systemd-sysupdate*) cat "$TEST_DIR/sysupdate" 2>/dev/null ;;
 esac
 EOF
 cat > "$bin/nmcli" <<'EOF'
@@ -58,11 +66,12 @@ cat > "$bin/tailscale" <<'EOF'
 #!/bin/sh
 case "$1 $2" in
 "ip -4") echo "${TEST_TS_IP-192.0.2.10}" ;;
-"status --json") echo '{"BackendState": "Running"}' ;;
+"status --json") cat "$TEST_DIR/ts.json" ;;
 esac
 EOF
 cat > "$bin/systemctl" <<'EOF'
 #!/bin/sh
+[ "$1" != --failed ] || { cat "$TEST_DIR/failed"; exit 0; }
 case "$2" in
 sshd|hanoip-bot) echo active ;;
 *) echo inactive; exit 3 ;;
@@ -85,6 +94,24 @@ cat > "$bin/crun" <<'EOF'
 #!/bin/sh
 echo '[{"id": "web", "status": "running"}, {"id": "old", "status": "stopped"}]'
 EOF
+cat > "$bin/iw" <<'EOF'
+#!/bin/sh
+[ "${TEST_WLAN_STATE-connected}" = connected ] || exit 1
+cat "$TEST_DIR/iw"
+EOF
+cat > "$bin/timedatectl" <<'EOF'
+#!/bin/sh
+case "$*" in
+*timesync-status*) printf '%s\n' '       Server: 192.0.2.5 (fixture)' "       Offset: ${TEST_OFFSET-+1.699}ms" ;;
+*NTPSynchronized*) echo yes ;;
+esac
+EOF
+cat > "$bin/getent" <<'EOF'
+#!/bin/sh
+[ -z "${TEST_DNS_FAIL-}" ] || exit 2
+[ -z "${TEST_DNS_SLOW-}" ] || exec sleep 10
+echo "192.0.2.1 $2"
+EOF
 chmod +x "$bin"/*
 
 # Fake /proc, /sys and the U-Boot's command line.
@@ -101,6 +128,28 @@ printf '15\n' > "$sys/class/watchdog/watchdog0/timeleft"
 printf '53\n' > "$share/pkgrel"
 echo "slot marked successful" > "$dir/health"
 printf 'page\n' > "$dir/index.html"
+# The figures of the contract: pressure, load, taint, cooling, flash, the rollback file, the image, the peers, the failed
+# units, AdGuard's stats, the Wi-Fi station and the sysupdate journal. Generic values only.
+mkdir -p "$proc/pressure" "$proc/sys/kernel" "$sys/devices/system/cpu" "$sys/bus/platform/devices/1d84000.ufshc/health_descriptor"
+printf 'some avg10=1.00 avg60=2.50 avg300=0.00 total=1\n' > "$proc/pressure/cpu"
+printf 'some avg10=0.50 avg60=0.00 avg300=0.00 total=1\nfull avg10=2.00 avg60=0.00 avg300=0.00 total=1\n' > "$proc/pressure/memory"
+printf 'some avg10=3.00 avg60=0.00 avg300=0.00 total=1\nfull avg10=1.25 avg60=0.00 avg300=0.00 total=1\n' > "$proc/pressure/io"
+printf '0.60 0.40 0.30 1/200 999\n' > "$proc/loadavg"
+printf '0-3\n' > "$sys/devices/system/cpu/online"
+printf '4096\n' > "$proc/sys/kernel/tainted"
+for n in 0 1 2 3; do mkdir -p "$sys/class/thermal/cooling_device$n"; done
+printf '0\n' > "$sys/class/thermal/cooling_device0/cur_state"; printf '2\n' > "$sys/class/thermal/cooling_device1/cur_state"
+printf '0\n' > "$sys/class/thermal/cooling_device2/cur_state"; printf '1\n' > "$sys/class/thermal/cooling_device3/cur_state"
+ufs=$sys/bus/platform/devices/1d84000.ufshc/health_descriptor
+printf '0x01\n' > "$ufs/eol_info"; printf '0x04\n' > "$ufs/life_time_estimation_a"; printf '0x04\n' > "$ufs/life_time_estimation_b"
+printf '{"at": 1764345600, "entries": 3, "bad": 0}\n' > "$dir/boot-entries.json"
+printf 'NAME=fixture\nIMAGE_VERSION=26112803\n' > "$dir/os-release"
+printf '{"num_dns_queries": 1000, "num_blocked_filtering": 250, "avg_processing_time": 0.0123}\n' > "$dir/adguard.json"
+printf 'bad-unit.service loaded failed failed Fixture unit\n' > "$dir/failed"
+printf 'Station (fixture)\n\tsignal:  \t-67 dBm\n\tsignal avg:\t-66 dBm\n\ttx bitrate:\t866.7 MBit/s\n\ttx retries:\t5\n\ttx failed:\t1\n' > "$dir/iw"
+printf '%s\n' '{"BackendState": "Running", "Peer": {"p1": {"Online": true, "CurAddr": "198.51.100.1:41641", "Relay": ""}, "p2": {"Online": true, "CurAddr": "", "Relay": "fixture"}, "p3": {"Online": false, "CurAddr": "", "Relay": ""}}}' > "$dir/ts.json"
+printf '%s\n' "1764300000.000001 host systemd[1]: systemd-sysupdate.service: Failed with result 'exit-code'." \
+	"1764345600.250000 host systemd[1]: systemd-sysupdate.service: Deactivated successfully." > "$dir/sysupdate"
 
 # Every data run gets the fakes above, and nothing else from this machine.
 printf '#!/bin/sh\ncat "$TEST_DIR/status-fixture"\n' > "$bin/hanoip-status-fixture"
@@ -109,28 +158,43 @@ chmod +x "$bin/hanoip-status-fixture"
 collect() {
 	env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
 		HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_NAS_DIR="$nas" HANOIP_STATUS_CMD="${status_cmd:-$bin/hanoip-status}" \
-		HANOIP_WATCHDOG_STATE="$dir/no-count" "$py" "$script" --data
+		HANOIP_WATCHDOG_STATE="$dir/no-count" HANOIP_DASHBOARD_STATE="$dir/state-collect" HANOIP_BOOT_ENTRIES="$dir/boot-entries.json" \
+		HANOIP_OS_RELEASE="$dir/os-release" HANOIP_ADGUARD_URL="file://$dir/adguard.json" "$py" "$script" --data
 }
 
 # 1. Full document: names, types and the values the fakes give.
 collect > "$dir/full.json"
 check "$dir/full.json" "list(d) == ['at', 'slow_at', 'status_text', 'metrics', 'system', 'boot', 'storage', 'network', 'services', 'watchdog', 'version']" "top-level fields"
 check "$dir/full.json" "d['status_text'] == 'Server - 0.9 ms\nCPU - 3 %'" "status_text is the hanoip-status output"
-check "$dir/full.json" "d['system'] == {'uptime_s': 12345, 'reboots': 2, 'oom_kills': 2, 'ram': {'used_pct': 25, 'used_gb': 1.91, 'total_gb': 7.63}, 'zram': {'size_gb': 5.2, 'used_gb': 0.0}}" "system"
-check "$dir/full.json" "d['boot'] == {'slot': 'b', 'slot_successful': True}" "boot"
-check "$dir/full.json" "d['storage'] == {'nas': {'mounted': False, 'used_pct': None, 'used_gb': None, 'total_gb': None}, 'scrub': None}" "storage with the NAS disk away"
-check "$dir/full.json" "d['network'] == {'wifi': {'up': True, 'ssid': 'example:net'}, 'ethernet': {'up': False}, 'tailscale': {'up': True}, 'samba_tailnet': {'active': False}}" "network"
-check "$dir/full.json" "d['services'] == {'sshd': 'active', 'samba': 'inactive', 'bot': 'active', 'containers': {'running': 1, 'names': ['web', 'old']}}" "services"
+check "$dir/full.json" "{k: v for k, v in d['system'].items() if k != 'inodes_used_pct'} == {'uptime_s': 12345, 'reboots': 2, 'oom_kills': 2, 'ram': {'used_pct': 25, 'used_gb': 1.91, 'total_gb': 7.63}, 'zram': {'size_gb': 5.2, 'used_gb': 0.0}, 'pressure': {'cpu_some_60': 2.5, 'memory_some_10': 0.5, 'memory_full_10': 2.0, 'io_some_10': 3.0, 'io_full_10': 1.25}, 'load': {'avg_1': 0.6, 'cores': 4, 'per_core_1': 0.15}, 'tainted': {'value': 4096, 'warn': False, 'out_of_tree': True}, 'cooling': {'devices': 4, 'active': 2}, 'time': {'offset_ms': 1.699, 'ntp_sync': True}}" "system"
+check "$dir/full.json" "d['boot'] == {'slot': 'b', 'slot_successful': True, 'rollback': {'bad_entries': 0, 'entries': 3}}" "boot"
+check "$dir/full.json" "d['storage'] == {'nas': {'mounted': False, 'used_pct': None, 'used_gb': None, 'total_gb': None}, 'scrub': None, 'flash': {'type': 'ufs', 'eol': 1, 'life_a': 4, 'life_b': 4}, 'backup': {'age_s': None, 'interval_s': None}}" "storage with the NAS disk away, the flash and no backup"
+check "$dir/full.json" "{k: v for k, v in d['network'].items() if k != 'dns'} == {'wifi': {'up': True, 'ssid': 'example:net', 'signal_dbm': -67, 'tx_retries': 5, 'tx_failed': 1, 'bitrate_mbps': 866.7}, 'ethernet': {'up': False}, 'tailscale': {'up': True, 'peers': {'direct': 1, 'relayed': 1, 'offline': 1}}, 'samba_tailnet': {'active': False}, 'errors': {'iface': None, 'rx_errors': None, 'rx_dropped': None, 'tx_errors': None, 'tx_dropped': None, 'delta_5min': None}}" "network"
+check "$dir/full.json" "d['services'] == {'sshd': 'active', 'samba': 'inactive', 'bot': 'active', 'containers': {'running': 1, 'names': ['web', 'old']}, 'failed': {'count': 1, 'names': ['bad-unit.service']}, 'adguard': {'queries': 1000, 'blocked_pct': 25.0, 'avg_ms': 12.3}, 'bot_heartbeat': {'age_s': None}}" "services"
 check "$dir/full.json" "d['watchdog'] == {'last_feed_s_ago': 5, 'resets': None}" "watchdog"
-check "$dir/full.json" "d['version'] == {'kernel': __import__('os').uname().release, 'pkgrel': '53'}" "version"
+check "$dir/full.json" "d['version'] == {'kernel': __import__('os').uname().release, 'pkgrel': '53', 'image': '26112803', 'sysupdate': {'last_check_ok': True, 'last_check_at': 1764345600}}" "version"
 echo "contract: ok"
+
+# 1c. The figures that depend on the host or on a probe: the inode share is the real root, the DNS probe is timed out at 3 s,
+# and a --data run starts no sampler (it writes no daily file).
+# btrfs reports no inode count (f_files 0): then the figure is null, not a guess.
+check "$dir/full.json" "(d['system']['inodes_used_pct'] is None and __import__('os').statvfs('/').f_files == 0) or (isinstance(d['system']['inodes_used_pct'], int) and 0 <= d['system']['inodes_used_pct'] <= 100)" "inodes_used_pct from statvfs, null when the filesystem has no inode count"
+check "$dir/full.json" "isinstance(d['network']['dns']['ms'], float) and d['network']['dns']['ms'] >= 0 and d['network']['dns']['name'] == 'kernel.org'" "dns probe: a time and the default name"
+[ ! -e "$dir/state-collect" ] || fail "a --data run wrote the daily files"
+export TEST_DNS_SLOW=1; s=$(date +%s); collect > "$dir/dns-slow.json"; unset TEST_DNS_SLOW; e=$(date +%s)
+check "$dir/dns-slow.json" "d['network']['dns'] == {'ms': None, 'name': 'kernel.org'}" "a DNS probe past its 3 s timeout is null"
+[ $((e - s)) -lt 9 ] || fail "the DNS probe waited $((e - s)) s, past its 3 s timeout"
+# The clock's offset keeps its sign (the page takes the absolute value for its threshold).
+export TEST_OFFSET=-60.5; collect > "$dir/offset.json"; unset TEST_OFFSET
+check "$dir/offset.json" "d['system']['time'] == {'offset_ms': -60.5, 'ntp_sync': True}" "a clock 60 ms behind keeps its sign"
+echo "figures: ok"
 
 # 1b. Wi-Fi off on purpose and Ethernet up: the rule of hanoip-ethernet-wifi (carrier, a global IPv4 address and a
 # default route on eth0) decides it. A part missing is not up; an ip that fails is unknown, not down.
 printf '1\n' > "$sys/class/net/eth0/carrier"
 export TEST_WLAN_STATE=unavailable TEST_ETH_ADDR=1 TEST_ETH_ROUTE=1
 collect > "$dir/eth-up.json"
-check "$dir/eth-up.json" "d['network'] == {'wifi': {'up': False, 'ssid': None}, 'ethernet': {'up': True}, 'tailscale': {'up': True}, 'samba_tailnet': {'active': False}}" "Wi-Fi off with Ethernet up"
+check "$dir/eth-up.json" "{k: v for k, v in d['network'].items() if k != 'dns'} == {'wifi': {'up': False, 'ssid': None, 'signal_dbm': None, 'tx_retries': None, 'tx_failed': None, 'bitrate_mbps': None}, 'ethernet': {'up': True}, 'tailscale': {'up': True, 'peers': {'direct': 1, 'relayed': 1, 'offline': 1}}, 'samba_tailnet': {'active': False}, 'errors': {'iface': None, 'rx_errors': None, 'rx_dropped': None, 'tx_errors': None, 'tx_dropped': None, 'delta_5min': None}}" "Wi-Fi off with Ethernet up"
 unset TEST_ETH_ADDR
 collect > "$dir/eth-noaddr.json"
 check "$dir/eth-noaddr.json" "d['network']['ethernet'] == {'up': False}" "no IPv4 address on eth0 is not up"
@@ -190,7 +254,7 @@ ROM - 1 % | 0.9/94.1 GB | n/a °C
 Battery - 77 % | 4.16 V | n/a cycles | 31.2 °C
 0.00 W | not charging • bypass
 Energy drain - 1.69 W • cable
-Body - 34.4 °C
+Body - n/a °C
 EOF
 cat > "$dir/fx-null" <<'EOF'
 Server - no reply | down  - no reply
@@ -212,13 +276,13 @@ metrics_of() {
 	status_cmd=
 }
 metrics_of "$dir/fx-414" "$dir/m414.json"
-check "$dir/m414.json" "d['metrics'] == {'cpu': {'used_pct': None, 'mhz_min': 300, 'mhz_max': 2304, 'temp_c': 41.2}, 'gpu': {'used_pct': 12, 'mhz': 140, 'temp_c': 36.5, 'on': True}, 'ram_temp_c': 38.2, 'rom': {'used_pct': 1, 'used_gb': 0.9, 'total_gb': 94.1, 'temp_c': 34.7}, 'battery': {'pct': 81, 'volts': 4.33, 'cycles': 120, 'temp_c': 31.6, 'watts': 4.33, 'charging': True, 'bypass': False}, 'power': {'watts': 5.2, 'source': 'cable'}, 'body_temp_c': 34.4, 'net': {'iface': 'eth0', 'rx_kbit': None, 'tx_kbit': None}, 'ping': {'gateway_ms': 0.9, 'internet_host': '1.1.1.1', 'internet_ms': 4.5}}" "4.14 status fixture parsed"
+check "$dir/m414.json" "d['metrics'] == {'cpu': {'used_pct': None, 'mhz_min': 300, 'mhz_max': 2304, 'temp_c': 41.2}, 'gpu': {'used_pct': 12, 'mhz': 140, 'temp_c': 36.5, 'on': True}, 'ram_temp_c': 38.2, 'rom': {'used_pct': 1, 'used_gb': 0.9, 'total_gb': 94.1, 'temp_c': 34.7}, 'battery': {'pct': 81, 'volts': 4.33, 'cycles': 120, 'temp_c': 31.6, 'watts': 4.33, 'charging': True, 'bypass': False, 'soh_pct': None, 'charge_limit_pct': None, 'above_limit': None, 'above_limit_s_today': None, 'cycles_daily': None}, 'power': {'watts': 5.2, 'source': 'cable', 'input_v': None, 'input_a': None, 'usb_type': None, 'pd_mode': None, 'energy_today_wh': None}, 'body_temp_c': 34.4, 'net': {'iface': 'eth0', 'rx_kbit': None, 'tx_kbit': None}, 'ping': {'gateway_ms': 0.9, 'internet_host': '1.1.1.1', 'internet_ms': 4.5}}" "4.14 status fixture parsed"
 metrics_of "$dir/fx-ml" "$dir/mml.json"
-check "$dir/mml.json" "d['metrics'] == {'cpu': {'used_pct': None, 'mhz_min': 1248, 'mhz_max': 1555, 'temp_c': 38.2}, 'gpu': {'used_pct': None, 'mhz': 0, 'temp_c': 37.5, 'on': False}, 'ram_temp_c': 37.5, 'rom': {'used_pct': 1, 'used_gb': 0.9, 'total_gb': 94.1, 'temp_c': None}, 'battery': {'pct': 77, 'volts': 4.16, 'cycles': None, 'temp_c': 31.2, 'watts': 0.0, 'charging': False, 'bypass': True}, 'power': {'watts': 1.69, 'source': 'cable'}, 'body_temp_c': 34.4, 'net': {'iface': 'wlan0', 'rx_kbit': None, 'tx_kbit': None}, 'ping': {'gateway_ms': 64.3, 'internet_host': '1.1.1.1', 'internet_ms': 38.8}}" "mainline status fixture parsed (n/a fields null)"
+check "$dir/mml.json" "d['metrics'] == {'cpu': {'used_pct': None, 'mhz_min': 1248, 'mhz_max': 1555, 'temp_c': 38.2}, 'gpu': {'used_pct': None, 'mhz': 0, 'temp_c': 37.5, 'on': False}, 'ram_temp_c': 37.5, 'rom': {'used_pct': 1, 'used_gb': 0.9, 'total_gb': 94.1, 'temp_c': None}, 'battery': {'pct': 77, 'volts': 4.16, 'cycles': None, 'temp_c': 31.2, 'watts': 0.0, 'charging': False, 'bypass': True, 'soh_pct': None, 'charge_limit_pct': None, 'above_limit': None, 'above_limit_s_today': None, 'cycles_daily': None}, 'power': {'watts': 1.69, 'source': 'cable', 'input_v': None, 'input_a': None, 'usb_type': None, 'pd_mode': None, 'energy_today_wh': None}, 'body_temp_c': None, 'net': {'iface': 'wlan0', 'rx_kbit': None, 'tx_kbit': None}, 'ping': {'gateway_ms': 64.3, 'internet_host': '1.1.1.1', 'internet_ms': 38.8}}" "mainline status fixture parsed (n/a fields null)"
 metrics_of "$dir/fx-null" "$dir/mnull.json"
-check "$dir/mnull.json" "d['metrics'] == {'cpu': {'used_pct': None, 'mhz_min': 300, 'mhz_max': 300, 'temp_c': None}, 'gpu': {'used_pct': None, 'mhz': 0, 'temp_c': 36.2, 'on': None}, 'ram_temp_c': 37.5, 'rom': {'used_pct': 1, 'used_gb': 0.9, 'total_gb': 94.1, 'temp_c': None}, 'battery': {'pct': 77, 'volts': 4.16, 'cycles': None, 'temp_c': 31.2, 'watts': 0.0, 'charging': None, 'bypass': None}, 'power': {'watts': 1.69, 'source': None}, 'body_temp_c': None, 'net': {'iface': 'wlan0', 'rx_kbit': None, 'tx_kbit': None}, 'ping': {'gateway_ms': None, 'internet_host': 'down', 'internet_ms': None}}" "null fields stay null and the rest of each line is kept"
+check "$dir/mnull.json" "d['metrics'] == {'cpu': {'used_pct': None, 'mhz_min': 300, 'mhz_max': 300, 'temp_c': None}, 'gpu': {'used_pct': None, 'mhz': 0, 'temp_c': 36.2, 'on': None}, 'ram_temp_c': 37.5, 'rom': {'used_pct': 1, 'used_gb': 0.9, 'total_gb': 94.1, 'temp_c': None}, 'battery': {'pct': 77, 'volts': 4.16, 'cycles': None, 'temp_c': 31.2, 'watts': 0.0, 'charging': None, 'bypass': None, 'soh_pct': None, 'charge_limit_pct': None, 'above_limit': None, 'above_limit_s_today': None, 'cycles_daily': None}, 'power': {'watts': 1.69, 'source': None, 'input_v': None, 'input_a': None, 'usb_type': None, 'pd_mode': None, 'energy_today_wh': None}, 'body_temp_c': None, 'net': {'iface': 'wlan0', 'rx_kbit': None, 'tx_kbit': None}, 'ping': {'gateway_ms': None, 'internet_host': 'down', 'internet_ms': None}}" "null fields stay null and the rest of each line is kept"
 metrics_of "$dir/fx-garbage" "$dir/mgarbage.json"
-check "$dir/mgarbage.json" "d['metrics'] == {'cpu': {'used_pct': None, 'mhz_min': None, 'mhz_max': None, 'temp_c': None}, 'gpu': {'used_pct': None, 'mhz': None, 'temp_c': None, 'on': None}, 'ram_temp_c': None, 'rom': {'used_pct': None, 'used_gb': None, 'total_gb': None, 'temp_c': None}, 'battery': {'pct': None, 'volts': None, 'cycles': None, 'temp_c': None, 'watts': None, 'charging': None, 'bypass': None}, 'power': {'watts': None, 'source': None}, 'body_temp_c': None, 'net': {'iface': None, 'rx_kbit': None, 'tx_kbit': None}, 'ping': {'gateway_ms': None, 'internet_host': None, 'internet_ms': None}}" "garbage text gives all nulls"
+check "$dir/mgarbage.json" "d['metrics'] == {'cpu': {'used_pct': None, 'mhz_min': None, 'mhz_max': None, 'temp_c': None}, 'gpu': {'used_pct': None, 'mhz': None, 'temp_c': None, 'on': None}, 'ram_temp_c': None, 'rom': {'used_pct': None, 'used_gb': None, 'total_gb': None, 'temp_c': None}, 'battery': {'pct': None, 'volts': None, 'cycles': None, 'temp_c': None, 'watts': None, 'charging': None, 'bypass': None, 'soh_pct': None, 'charge_limit_pct': None, 'above_limit': None, 'above_limit_s_today': None, 'cycles_daily': None}, 'power': {'watts': None, 'source': None, 'input_v': None, 'input_a': None, 'usb_type': None, 'pd_mode': None, 'energy_today_wh': None}, 'body_temp_c': None, 'net': {'iface': None, 'rx_kbit': None, 'tx_kbit': None}, 'ping': {'gateway_ms': None, 'internet_host': None, 'internet_ms': None}}" "garbage text gives all nulls"
 echo "metrics: ok"
 
 # 3. Nothing readable: every field the contract allows to be null is null; only the time and the kernel are not.
@@ -226,11 +290,11 @@ env PATH="$dir/empty" HANOIP_PROC_DIR="$dir/none" HANOIP_SYS_DIR="$dir/none" HAN
 	HANOIP_DT_ABL_ARGS="$dir/none" HANOIP_NAS_DIR="$dir/none" HANOIP_STATUS_CMD="$dir/none" \
 	HANOIP_WATCHDOG_STATE="$dir/none" "$py" "$script" --data > "$dir/empty.json"
 check "$dir/empty.json" "d['status_text'] is None and all(v is None for g in d['metrics'].values() for v in (g.values() if isinstance(g, dict) else [g])) and d['at'] > 0 and d['slow_at'] > 0 and d['version']['kernel'] == __import__('os').uname().release" "time and kernel only; no status text, every metric null"
-check "$dir/empty.json" "d['system'] == {'uptime_s': None, 'reboots': None, 'oom_kills': None, 'ram': {'used_pct': None, 'used_gb': None, 'total_gb': None}, 'zram': {'size_gb': None, 'used_gb': None}}" "unreadable system fields are null"
-check "$dir/empty.json" "d['boot'] == {'slot': None, 'slot_successful': None} and d['storage'] == {'nas': None, 'scrub': None}" "unreadable boot and storage are null"
-check "$dir/empty.json" "d['network'] == {'wifi': {'up': None, 'ssid': None}, 'ethernet': {'up': None}, 'tailscale': {'up': None}, 'samba_tailnet': {'active': None}}" "unreadable network is null"
-check "$dir/empty.json" "d['services'] == {'sshd': None, 'samba': None, 'bot': None, 'containers': None} and d['watchdog'] == {'last_feed_s_ago': None, 'resets': None}" "unreadable services and watchdog are null"
-check "$dir/empty.json" "d['version']['pkgrel'] is None" "pkgrel without its file is null"
+check "$dir/empty.json" "{k: v for k, v in d['system'].items() if k != 'inodes_used_pct'} == {'uptime_s': None, 'reboots': None, 'oom_kills': None, 'ram': {'used_pct': None, 'used_gb': None, 'total_gb': None}, 'zram': {'size_gb': None, 'used_gb': None}, 'pressure': {'cpu_some_60': None, 'memory_some_10': None, 'memory_full_10': None, 'io_some_10': None, 'io_full_10': None}, 'load': {'avg_1': None, 'cores': None, 'per_core_1': None}, 'tainted': {'value': None, 'warn': None, 'out_of_tree': None}, 'cooling': {'devices': None, 'active': None}, 'time': {'offset_ms': None, 'ntp_sync': None}}" "unreadable system fields are null"
+check "$dir/empty.json" "d['boot'] == {'slot': None, 'slot_successful': None, 'rollback': {'bad_entries': None, 'entries': None}} and d['storage'] == {'nas': None, 'scrub': None, 'flash': {'type': None, 'eol': None, 'life_a': None, 'life_b': None}, 'backup': {'age_s': None, 'interval_s': None}}" "unreadable boot and storage are null"
+check "$dir/empty.json" "{k: v for k, v in d['network'].items() if k != 'dns'} == {'wifi': {'up': None, 'ssid': None, 'signal_dbm': None, 'tx_retries': None, 'tx_failed': None, 'bitrate_mbps': None}, 'ethernet': {'up': None}, 'tailscale': {'up': None, 'peers': {'direct': None, 'relayed': None, 'offline': None}}, 'samba_tailnet': {'active': None}, 'errors': {'iface': None, 'rx_errors': None, 'rx_dropped': None, 'tx_errors': None, 'tx_dropped': None, 'delta_5min': None}} and d['network']['dns'] == {'ms': None, 'name': 'kernel.org'}" "unreadable network is null"
+check "$dir/empty.json" "d['services'] == {'sshd': None, 'samba': None, 'bot': None, 'containers': None, 'failed': {'count': None, 'names': []}, 'adguard': {'queries': None, 'blocked_pct': None, 'avg_ms': None}, 'bot_heartbeat': {'age_s': None}} and d['watchdog'] == {'last_feed_s_ago': None, 'resets': None}" "unreadable services and watchdog are null"
+check "$dir/empty.json" "d['version']['pkgrel'] is None and d['version']['image'] is None and d['version']['sysupdate'] == {'last_check_ok': None, 'last_check_at': None}" "pkgrel, image and sysupdate without their files are null"
 echo "nulls: ok"
 
 # 4. The server. Nothing runs before the first request (no timer).
@@ -239,6 +303,7 @@ port=18080
 env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
 	HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_NAS_DIR="$nas" HANOIP_STATUS_CMD="$bin/hanoip-status" \
 	HANOIP_WATCHDOG_STATE="$dir/no-count" HANOIP_DASHBOARD_BIND=127.0.0.1 HANOIP_DASHBOARD_PORT=$port HANOIP_DASHBOARD_TTL=4 \
+	HANOIP_DASHBOARD_STATE="$dir/state-srv" \
 	HANOIP_DASHBOARD_PAGE="$dir/index.html" "$py" "$script" 2> "$dir/serve.log" &
 pid=$!
 i=0
@@ -247,6 +312,9 @@ until req GET / $port > /dev/null 2>&1; do
 	sleep 0.1
 done
 grep -q "listening on 127.0.0.1:$port" "$dir/serve.log" || fail "the server did not say where it listens"
+# The sampler thread starts with the server and writes its daily files at its first step (serve mode only).
+i=0; until [ -e "$dir/state-srv/energy.json" ]; do i=$((i + 1)); [ $i -lt 50 ] || fail "the sampler thread wrote no daily file"; sleep 0.1; done
+echo "sampler thread: ok"
 [ ! -e "$dir/runs" ] || fail "a run happened before any request"
 
 # Two tabs at the same moment: one run.
@@ -484,13 +552,13 @@ for name, layout, iface in (("4.14", layout_414, "eth0"), ("mainline", layout_ma
     ref = pairs(mod.metrics(status))
     got = pairs(fast["metrics"])
     for key, value in got.items():
-        if key.startswith(("rom.used", "rom.total", "ping.")):
+        if key not in ref or key.startswith(("rom.used", "rom.total", "ping.")):  # the new figures are not in the status text
             continue
         if value != ref[key]:
             fail("%s: %s is %r, hanoip-status says %r" % (name, key, value, ref[key]))
-    # The body is quiet_therm when it converts, else the PMIC die (pm6150-thermal, 34.4 on the mainline layout).
+    # The body is quiet_therm only: the 4.14 has it, the mainline has none and must read null, not the PMIC's pm6150.
     want = {"cpu.used_pct": 42, "net.rx_kbit": 1000, "net.tx_kbit": 200, "net.iface": iface,
-            "body_temp_c": 34.4}
+            "body_temp_c": 34.4 if name == "4.14" else None}
     for key, value in want.items():
         if got[key] != value:
             fail("%s: %s is %r, want %r" % (name, key, got[key], value))
@@ -578,8 +646,297 @@ body = json.loads(mod.document())
 if not isinstance(body["slow_at"], int) or not isinstance(body["at"], int):
     fail("slow_at or at is not a time: %r %r" % (body["slow_at"], body["at"]))
 print("document: at and slow_at: ok")
+
+# 7. The sampler and the figures that need it. Time is injected: CLOCK (seconds) and WALL (epoch); tick() is one step of
+# the sampler thread (serve mode, checked in section 4). use() points every path of the new figures into one fixture.
+import base64, http.server, threading
+ML_LINE = "HIGH=${HANOIP_ML_CHARGE_HIGH:-80}\n"
+NOON = time.mktime((2026, 11, 29, 12, 0, 0, 0, 0, -1))
+DAY = time.strftime("%Y-%m-%d", time.localtime(NOON))
+put(base, {"status-fast": "#!/bin/sh\necho 'Server - 0.9 ms'\n"})
+os.chmod(os.path.join(base, "status-fast"), 0o755)
+os.environ["HANOIP_STATUS_CMD"] = os.path.join(base, "status-fast")
+
+def layout_g(capacity=85, status="Charging"):
+    files = layout_mainline("eth0")
+    files.update({
+        "sys/class/power_supply/qcom_qg/capacity": "%d\n" % capacity,
+        "sys/class/power_supply/qcom_qg/status": status + "\n",
+        "sys/class/power_supply/qcom_qg/charge_full": "5556600\n",
+        "sys/class/power_supply/qcom_qg/charge_full_design": "6174000\n",
+        "sys/class/power_supply/qcom_qg/cycle_count": "120\n",
+        "sys/class/power_supply/hanoip-pm6150-monitor-charger/input_current_now": "1000000\n",
+        "sys/class/power_supply/hanoip-pm6150-monitor-charger/voltage_now": "5000000\n",
+        "sys/class/power_supply/hanoip-pm6150-monitor-charger/usb_type": "Unknown [SDP] DCP CDP\n",
+        "sys/class/typec/port0/power_operation_mode": "usb_power_delivery\n",
+        "sys/class/net/eth0/statistics/rx_errors": "0\n", "sys/class/net/eth0/statistics/rx_dropped": "0\n",
+        "sys/class/net/eth0/statistics/tx_errors": "0\n", "sys/class/net/eth0/statistics/tx_dropped": "0\n",
+        "sys/bus/platform/devices/1d84000.ufshc/health_descriptor/eol_info": "0x01\n",
+        "sys/bus/platform/devices/1d84000.ufshc/health_descriptor/life_time_estimation_a": "0x04\n",
+        "sys/bus/platform/devices/1d84000.ufshc/health_descriptor/life_time_estimation_b": "0x04\n",
+        "proc/pressure/cpu": "some avg10=1.00 avg60=2.50 avg300=0.00 total=1\n",
+        "proc/pressure/memory": "some avg10=0.50 avg60=0.00 avg300=0.00 total=1\nfull avg10=2.00 avg60=0.00 avg300=0.00 total=1\n",
+        "proc/pressure/io": "some avg10=3.00 avg60=0.00 avg300=0.00 total=1\nfull avg10=1.25 avg60=0.00 avg300=0.00 total=1\n",
+        "proc/loadavg": "0.60 0.40 0.30 1/200 999\n",
+        "sys/devices/system/cpu/online": "0-3\n",
+        "proc/sys/kernel/tainted": "512\n",
+        "ml-charge": ML_LINE,
+    })
+    return files
+
+def use(root):
+    os.environ.update(HANOIP_PROC_DIR=root + "/proc", HANOIP_SYS_DIR=root + "/sys", HANOIP_SHARE_DIR=root + "/share",
+                      HANOIP_ML_STATE=root + "/ml.state", HANOIP_ML_CHARGE_SCRIPT=root + "/ml-charge",
+                      HANOIP_DASHBOARD_STATE=root + "/state", HANOIP_BOT_HEARTBEAT=root + "/heartbeat",
+                      HANOIP_BOOT_ENTRIES=root + "/boot.json", HANOIP_BACKUP_STAMP=root + "/backup.stamp",
+                      HANOIP_OS_RELEASE=root + "/os-release", HANOIP_ADGUARD_URL="file://" + root + "/no-adguard")
+    os.environ.pop("CREDENTIALS_DIRECTORY", None)
+
+def root_g(name, **kw):
+    root = os.path.join(base, name)
+    put(root, layout_g(**kw))
+    use(root)
+    return root
+
+def clocks(m, start):
+    now = [0.0, start]
+    m.CLOCK = lambda: now[0]
+    m.WALL = lambda: now[1]
+    def at(t):
+        now[0], now[1] = float(t), start + t
+    return at
+
+def ticks(m, at, t0, t1, step=10):
+    for t in range(t0, t1 + 1, step):
+        at(t)
+        m.tick()
+
+def write_state(root, name, text):
+    os.makedirs(os.path.join(root, "state"), exist_ok=True)
+    with open(os.path.join(root, "state", name), "w") as f:
+        f.write(text)
+
+# 7a. The NIC errors: the sum of the four counters, and its rise over the last 300 s from the ring. Null until the ring holds
+# a sample 300 s old. One error per 10 s tick: the rise over 300 s is 30.
+root = root_g("ring")
+m = load()
+at = clocks(m, NOON)
+deltas = {}
+for t in range(0, 701, 10):
+    at(t)
+    put(root, {"sys/class/net/eth0/statistics/rx_errors": "%d\n" % (t // 10)})
+    m.tick()
+    deltas[t] = m.fast_part()["network"]["errors"]["delta_5min"]
+if any(deltas[t] is not None for t in range(0, 300, 10)):
+    fail("a delta before any sample 300 s old: %r" % [deltas[t] for t in range(0, 300, 10)])
+if [deltas[t] for t in (300, 450, 700)] != [30, 30, 30]:
+    fail("the rise over 300 s is not 30: %r" % [deltas[t] for t in (300, 450, 700)])
+print("sampler: NIC error rise over 300 s from the ring: ok")
+
+# 7b. Energy and above-limit time: 5 W while charging at 85 % (above the 80 % limit), then 70 %; a 1400 s gap is not integrated.
+root = root_g("energy")
+m = load()
+at = clocks(m, NOON)
+ticks(m, at, 0, 1800)
+if m.fast_part()["metrics"]["battery"]["above_limit"] is not True:
+    fail("85 % while charging is not above the 80 % limit")
+v = m.sampler_view()
+if abs(v["energy_wh"] - 2.5) > 1e-6 or v["above_s"] != 1800:
+    fail("30 min at 5 W above the limit gave %r, want 2.5 Wh and 1800 s" % v)
+put(root, {"sys/class/power_supply/qcom_qg/capacity": "70\n"})
+ticks(m, at, 1810, 3600)
+v = m.sampler_view()
+if abs(v["energy_wh"] - 5.0) > 1e-6 or v["above_s"] != 1800:
+    fail("below the limit gave %r, want 5 Wh and still 1800 s" % v)
+at(5000)
+m.tick()
+if abs(m.sampler_view()["energy_wh"] - 5.0) > 1e-6:
+    fail("a 1400 s gap was integrated")
+print("sampler: energy and above-limit time, a gap not integrated: ok")
+
+# 7c. The daily files: written at 0, 60 and 120 s (three files each), never more often; no temporary file is left behind.
+root = root_g("persist")
+m = load()
+at = clocks(m, NOON)
+saved = []
+real_save = m.save_json
+def counting(name, obj):
+    saved.append(name)
+    real_save(name, obj)
+m.save_json = counting
+ticks(m, at, 0, 120)
+if len(saved) != 9:
+    fail("%d file writes in 2 min, want 9" % len(saved))
+state = os.path.join(root, "state")
+if sorted(os.listdir(state)) != ["adherence.json", "cycles.json", "energy.json"]:
+    fail("state directory: %r" % sorted(os.listdir(state)))
+with open(os.path.join(state, "energy.json")) as f:
+    e = json.load(f)
+if e.get("day") != DAY or not isinstance(e.get("wh"), float):
+    fail("energy.json: %r" % e)
+print("sampler: daily files once a minute, atomic: ok")
+
+# 7d. A new day resets energy and above-limit time; the interval across midnight is not integrated.
+root = root_g("day")
+m = load()
+at = clocks(m, time.mktime((2026, 11, 29, 23, 59, 50, 0, 0, -1)))
+ticks(m, at, 0, 10)
+v = m.sampler_view()
+if v["energy_wh"] is not None or v["above_s"] != 0:
+    fail("the new day did not start from nothing: %r" % v)
+ticks(m, at, 20, 20)
+v = m.sampler_view()
+if abs(v["energy_wh"] - 5 * 10 / 3600) > 1e-9 or v["above_s"] != 10:
+    fail("the first interval of the new day: %r" % v)
+print("sampler: a new day resets the figures: ok")
+
+# 7e. Files from yesterday or broken files start from nothing; today's file is read back.
+root = root_g("load")
+write_state(root, "energy.json", json.dumps({"day": "2026-11-29", "wh": 3.0}))
+write_state(root, "adherence.json", json.dumps({"day": "2026-11-29", "above_s": 99}))
+m = load()
+clocks(m, NOON + 86400)
+v = m.sampler_view()
+if v["energy_wh"] is not None or v["above_s"] is not None:
+    fail("yesterday's files were read as today's: %r" % v)
+write_state(root, "energy.json", json.dumps({"day": "2026-11-30", "wh": 3.0}))
+m = load()
+clocks(m, NOON + 86400)
+if m.sampler_view()["energy_wh"] != 3.0:
+    fail("today's energy file was not read back")
+write_state(root, "energy.json", "{not json")
+m = load()
+clocks(m, NOON + 86400)
+if m.sampler_view()["energy_wh"] is not None:
+    fail("a broken energy file did not start from nothing")
+print("sampler: files read back, yesterday's and broken ones start from nothing: ok")
+
+# 7f. The cycle count once a day (the first reading stays); cycles_daily keeps the last 90 days only.
+root = root_g("cycles")
+m = load()
+at = clocks(m, NOON)
+ticks(m, at, 0, 0)
+put(root, {"sys/class/power_supply/qcom_qg/cycle_count": "121\n"})
+ticks(m, at, 60, 60)
+cd = m.collect_slow()["metrics"]["battery"]["cycles_daily"]
+if cd != [{"day": DAY, "cycles": 120}]:
+    fail("cycles_daily %r, want the first reading of the day" % cd)
+root = root_g("cycles-old")
+old = time.strftime("%Y-%m-%d", time.localtime(NOON - 100 * 86400))
+write_state(root, "cycles.json", json.dumps({old: 99, DAY: 120}))
+m = load()
+clocks(m, NOON)
+cd = m.collect_slow()["metrics"]["battery"]["cycles_daily"]
+if cd != [{"day": DAY, "cycles": 120}]:
+    fail("cycles_daily %r, want only the last 90 days" % cd)
+print("sampler: cycles once a day, 90-day window: ok")
+
+# 7g. The final document carries the fast-only figures too (build() must not drop them).
+root = root_g("final")
+m = load()
+at = clocks(m, NOON)
+ticks(m, at, 0, 60)
+doc = m.build(m.collect_slow(), m.fast_part())
+b, p, s = doc["metrics"]["battery"], doc["metrics"]["power"], doc["system"]
+want = [
+    ("battery.soh_pct", b.get("soh_pct"), 90.0),
+    ("battery.charge_limit_pct", b.get("charge_limit_pct"), 80),
+    ("battery.above_limit", b.get("above_limit"), True),
+    ("battery.above_limit_s_today", b.get("above_limit_s_today"), 60),
+    ("battery.cycles_daily", b.get("cycles_daily"), [{"day": DAY, "cycles": 120}]),
+    ("power.input_v", p.get("input_v"), 5.0),
+    ("power.input_a", p.get("input_a"), 1.0),
+    ("power.usb_type", p.get("usb_type"), "SDP"),
+    ("power.pd_mode", p.get("pd_mode"), "usb_power_delivery"),
+    ("system.pressure", s.get("pressure"), {"cpu_some_60": 2.5, "memory_some_10": 0.5, "memory_full_10": 2.0, "io_some_10": 3.0, "io_full_10": 1.25}),
+    ("system.load", s.get("load"), {"avg_1": 0.6, "cores": 4, "per_core_1": 0.15}),
+    ("system.tainted", s.get("tainted"), {"value": 512, "warn": True, "out_of_tree": False}),
+    ("storage.flash", doc["storage"].get("flash"), {"type": "ufs", "eol": 1, "life_a": 4, "life_b": 4}),
+    ("network.errors.iface", doc["network"]["errors"].get("iface"), "eth0"),
+    ("network.errors.rx_errors", doc["network"]["errors"].get("rx_errors"), 0),
+]
+for name, got, exp in want:
+    if got != exp:
+        fail("final document %s is %r, want %r" % (name, got, exp))
+if abs(p.get("energy_today_wh") - 5 * 60 / 3600) > 1e-6:
+    fail("energy_today_wh %r, want 5 W for 60 s" % p.get("energy_today_wh"))
+print("document: the fast-only figures reach build(): ok")
+
+# 7h. The charge limit is the limiter script's HIGH default; null without the script or the line.
+root = root_g("limit")
+m = load()
+clocks(m, NOON)
+os.remove(os.path.join(root, "ml-charge"))
+if m.charge_limit() is not None:
+    fail("no limiter script, yet a limit %r" % m.charge_limit())
+put(root, {"ml-charge": "HIGH=${HANOIP_ML_CHARGE_HIGH:-77}\n"})
+if m.charge_limit() != 77:
+    fail("the script's HIGH default 77 read as %r" % m.charge_limit())
+put(root, {"ml-charge": "LOW=${HANOIP_ML_CHARGE_LOW:-75}\n"})
+if m.charge_limit() is not None:
+    fail("a script without HIGH gave a limit")
+print("charge limit: read from the limiter script, null without it: ok")
+
+# 7i. The bot heartbeat: its age from the file's mtime; null without the file.
+root = root_g("heart")
+m = load()
+clocks(m, NOON)
+if m.collect_slow()["services"]["bot_heartbeat"] != {"age_s": None}:
+    fail("no heartbeat file, not null")
+put(root, {"heartbeat": "x\n"})
+t = time.time() - 45
+os.utime(os.path.join(root, "heartbeat"), (t, t))
+age = m.collect_slow()["services"]["bot_heartbeat"]["age_s"]
+if age not in (44, 45, 46):
+    fail("heartbeat 45 s old read as %r" % age)
+if m.collect_slow()["services"]["bot"] != "active":
+    fail("services.bot is not the unit state string any more")
+print("services: bot heartbeat age from the file: ok")
+
+# 7i-2. The backup stamp: its mtime is the last run's age, its first line the interval; null both without a stamp.
+root = root_g("backup")
+m = load()
+clocks(m, NOON)
+if m.collect_slow()["storage"]["backup"] != {"age_s": None, "interval_s": None}:
+    fail("no backup stamp, not both null")
+put(root, {"backup.stamp": "86400\n"})
+t = time.time() - 100
+os.utime(os.path.join(root, "backup.stamp"), (t, t))
+got = m.collect_slow()["storage"]["backup"]
+if got["interval_s"] != 86400 or got["age_s"] not in (99, 100, 101):
+    fail("backup stamp 100 s old, interval 86400: read as %r" % got)
+print("storage: backup age and interval from the stamp, both null without it: ok")
+
+# 7j. AdGuard's stats over HTTP: the basic-auth credential is sent when it is there; without it the answer is 401 and null.
+class Stats(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        ok = self.headers.get("Authorization") == "Basic " + base64.b64encode(b"user:pass").decode()
+        body = b'{"num_dns_queries": 1000, "num_blocked_filtering": 250, "avg_processing_time": 0.0123}'
+        self.send_response(200 if ok else 401)
+        self.send_header("Content-Length", str(len(body) if ok else 0))
+        self.end_headers()
+        if ok:
+            self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), Stats)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+root = root_g("adguard")
+m = load()
+clocks(m, NOON)
+os.environ["HANOIP_ADGUARD_URL"] = "http://127.0.0.1:%d/control/stats" % srv.server_address[1]
+put(os.path.join(root, "creds"), {"adguard-auth": "user:pass\n"})
+os.environ["CREDENTIALS_DIRECTORY"] = os.path.join(root, "creds")
+got = m.collect_slow()["services"]["adguard"]
+if got != {"queries": 1000, "blocked_pct": 25.0, "avg_ms": 12.3}:
+    fail("AdGuard with its credential: %r" % got)
+os.environ.pop("CREDENTIALS_DIRECTORY")
+if m.collect_slow()["services"]["adguard"] != {"queries": None, "blocked_pct": None, "avg_ms": None}:
+    fail("AdGuard asking for a login, with no credential, is not null")
+srv.shutdown()
+print("services: AdGuard stats with the credential, null without: ok")
 EOF
-"$py" "$live" "$script" "$PWD/pmaports/device/testing/device-motorola-hanoip/hanoip-status" "$dir/live"
+env PATH="$bin:$PATH" "$py" "$live" "$script" "$PWD/pmaports/device/testing/device-motorola-hanoip/hanoip-status" "$dir/live"
 echo "live: all checks pass"
 
 echo "dashboard: all checks pass"

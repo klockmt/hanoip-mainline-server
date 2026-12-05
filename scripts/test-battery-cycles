@@ -9,7 +9,7 @@ set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
 ml=$root/kernel/mainline/patches
-new=$ml/0196-power-supply-qcom_qg-report-the-charge-cycle-count.patch
+new=$ml/0200-power-supply-qcom_qg-report-the-charge-cycle-count.patch
 drv=drivers/power/supply/qcom_qg.c
 bad=0
 [ -f "$new" ] || { echo "FAIL: no $new" >&2; exit 1; }
