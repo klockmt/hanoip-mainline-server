@@ -205,7 +205,8 @@ the installer until step (d) is fixed and tested. The steps it will take, once f
 The cable unit does nothing without `/etc/hanoip/adguard.env`, and `adguardhome.service` does nothing without its YAML.
 
 `scripts/test-adguard` runs the installer without the phone: the root scripts it would send are recorded, and step (d) is
-run on a fixture YAML. The installer has not been run on the phone yet.
+run on a fixture YAML. The installer ran on the phone on 2026-12-05: the env file and the units were replaced, the YAML was
+already set, and a reboot with the cable brought AdGuard back by itself.
 
 **Checks** (2026-11-29/30; PC on Wi-Fi, 30 cold names unless said)
 
