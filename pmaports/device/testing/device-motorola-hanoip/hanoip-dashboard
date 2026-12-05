@@ -852,8 +852,8 @@ def fast_sample(prev, mono):
                   "input_v": None if in_v is None else in_v / 1e6,
                   "input_a": None if in_a is None else in_a / 1e6,
                   "usb_type": usb_type.group(1) if usb_type else None, "pd_mode": pd},  # energy_today_wh: fast_part()
-        # shortcut: body is quiet_therm only; null until the board exposes it (needs the device tree, see PITFALLS).
-        "body_temp_c": zone_temp("quiet_therm"),
+        # shortcut: body is quiet_therm when it converts, else the PMIC die (pm6150-thermal): no case sensor converts on PM6150 yet (issue #44).
+        "body_temp_c": next((t for t in (zone_temp("quiet_therm"), zone_temp("pm6150-thermal")) if t is not None), None),
         "net": {"iface": iface, "rx_kbit": rx_kbit, "tx_kbit": tx_kbit},
     }
     doc = {"at": int(time.time()), "metrics": metrics_fast,
