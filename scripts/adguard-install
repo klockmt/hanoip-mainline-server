@@ -122,8 +122,8 @@ s_api() {
 set -eu
 api=http://127.0.0.1:3000/control
 curl -fsS -o /dev/null "$api/status" || { echo "AdGuard is not running: plug the cable in and run this again" >&2; exit 1; }
-curl -fsS -X POST -H 'Content-Type: application/json' -d '{"upstream_dns":["tls://security.cloudflare-dns.com","tls://dns.quad9.net"],"upstream_mode":"parallel","fallback_dns":["1.1.1.2","9.9.9.9"]}' "$api/dns_config"
-echo "upstreams: Cloudflare (malware filter) and Quad9 over TLS, in parallel; fallback DNS: 1.1.1.2, 9.9.9.9"
+curl -fsS -X POST -H 'Content-Type: application/json' -d '{"upstream_dns":["tls://security.cloudflare-dns.com","tls://dns.quad9.net"],"upstream_mode":"parallel","fallback_dns":["1.1.1.2","9.9.9.9"],"upstream_timeout":3}' "$api/dns_config"
+echo "upstreams: Cloudflare (malware filter) and Quad9 over TLS, in parallel, 3 s timeout; fallback DNS: 1.1.1.2, 9.9.9.9"
 if curl -fsS "$api/clients" | grep -q '"name":"hanoip-dns-warm"'; then
 	echo "warm-up client: already there"
 else
