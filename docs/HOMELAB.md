@@ -323,7 +323,10 @@ screen. The kernel log is still written; follow it over SSH.
   `systemd-notify` (both in memory), kept reporting fine for 1.5 h. `hanoip-sentinel.service` (pkgrel 67) covers it:
   every 10 s it writes and fsyncs `/var/lib/hanoip/sentinel-alive` in a thread, and when a write has not finished in
   90 s it writes the reason to the kernel log, lists the blocked tasks (sysrq `w`) and crashes the kernel (sysrq `c`);
-  `90-hanoip-sentinel.conf` sets `kernel.panic=10`, so the phone reboots, and a panic keeps the RAM log. Its memory is
+  `90-hanoip-sentinel.conf` sets `kernel.panic=10`, so the phone reboots, and a panic keeps the RAM log. From pkgrel 68, after
+  30 s stuck and again before the crash it sends the storage's state (in flight on `sdb`, `loop0` and the root, CX
+  level, UFS clock and runtime PM, UFS error counters, I/O pressure, blocked tasks) to the kernel log and to Telegram,
+  over a connection loaded beforehand (no disk, no DNS). Its memory is
   locked and that path runs no program from the disk. The same daemon asks AdGuard for a name on `127.0.0.1`, reads
   sshd's banner (every 30 s: each probe logs a `[preauth]` line) and asks tailscaled's local API for its state; three
   bad checks restart that service and tell Telegram, and if AdGuard or sshd are still down 3 minutes after the first
