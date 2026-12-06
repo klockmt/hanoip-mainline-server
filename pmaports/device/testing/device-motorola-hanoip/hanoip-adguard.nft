@@ -1,0 +1,12 @@
+#!/usr/sbin/nft -f
+# AdGuard Home answers the home LAN on port 53. Its config binds it to the LAN address only (not 0.0.0.0: that
+# collides with resolved's stub on 127.0.0.53:53), so these accepts reach nothing else. The input chain's policy is
+# drop; these lines only open DNS on the two LAN interfaces. The LAN address itself lives in the phone's config.
+table inet filter {
+	chain input {
+		iifname "eth*" udp dport 53 accept comment "Accept DNS over UDP on eth* (AdGuard Home)"
+		iifname "eth*" tcp dport 53 accept comment "Accept DNS over TCP on eth* (AdGuard Home)"
+		iifname "wlan*" udp dport 53 accept comment "Accept DNS over UDP on wlan* (AdGuard Home)"
+		iifname "wlan*" tcp dport 53 accept comment "Accept DNS over TCP on wlan* (AdGuard Home)"
+	}
+}

@@ -41,8 +41,8 @@ its data on the Tailscale address only, port 8080:
   `hanoip-status` and the commands, at most every 10 s (`slow_at` in the JSON is when they were read). A request never
   waits for them after the first one; it gets the last result, and a refresh runs in the background only while a page asks.
 - `/api/status` is the JSON: the `/status` text, system (uptime, reboots, OOM kills, RAM, zram), boot (slot from the ABL,
-  and whether it is marked successful), storage (the NAS disk and its last scrub), network (Wi-Fi, Tailscale, Samba on
-  the tailnet), services, watchdog and versions (kernel and the package's pkgrel).
+  and whether it is marked successful), storage (the NAS disk and its last scrub), network (Wi-Fi, Ethernet (`network.ethernet.up`,
+  the rule of `hanoip-ethernet-wifi`), Tailscale, Samba on the tailnet), services, watchdog and versions (kernel and the package's pkgrel).
 - A field that cannot be read is `null` and the page shows `n/a`; nothing is approximated.
 - The address is read at start (`tailscale ip -4`), so nothing about it is written in the repo.
 - `hanoip-dashboard --data` prints the same JSON once, on the phone, for a check.
@@ -82,12 +82,16 @@ a boot without them is still a clean boot.
 | `hanoip-screen-off` | Keeps the screen off (see "The screen") | the screen stays dark |
 | `systemd-timesyncd` | The clock (chrony is not used on Duranium) | `timedatectl` |
 | zram | A zstd swap, the mainline `postmarketos-zram-swap` | `swapon --show` |
-| `adguardhome` | Secondary DNS, on loopback only, see "AdGuard Home" | `nslookup example.com 127.0.0.1` |
+| `adguardhome` | DNS for the LAN at `$HANOIP_DNS_IP` and on loopback; it runs only while the cable carries that address, see "AdGuard Home" | `nslookup example.com $HANOIP_DNS_IP` from a LAN client, with the cable in |
+| `hanoip-adguard-cable` | Runs `adguardhome` only while `eth0` carries `$HANOIP_DNS_IP`; checked every 5 s | `systemctl status hanoip-adguard-cable` |
+| `hanoip-adguard-admin.socket` | The AdGuard admin page on `$HANOIP_TAILNET_IP:3000`, tailnet only | `curl` to the tailnet address, port 3000, from a tailnet client |
+| `hanoip-dns-guard.timer` | Every minute: AdGuard on DNS-over-TLS while it answers, plain 1.1.1.2 and 9.9.9.9 while port 853 is blocked; each switch is told on Telegram | `journalctl -u hanoip-dns-guard` |
+| `hanoip-dns-warm` | After each start of `adguardhome`, asks it again for the names of the last 7 days, from 127.0.0.2 (kept out of the log and statistics) | `journalctl -u hanoip-dns-warm` ("warmed N of M") |
 | `smb` and `syncthing` | The NAS shares; they wait for the disk (see "The NAS disk") | `systemctl status smb syncthing` |
 | `mnt-hd\x2da.mount`, `mnt-hd\x2db.mount` | The two NAS partitions, `nofail` | `findmnt /mnt/hd-a /mnt/hd-b` |
 
 Switched off by the preset, because a headless server does not need them: avahi (mDNS, port 5353), rtkit, systemd-oomd,
-the login prompt on the tty (`getty@`). LLMNR and mDNS are off in resolved (its stub stays; AdGuard binds loopback only),
+the login prompt on the tty (`getty@`). LLMNR and mDNS are off in resolved (its stub stays; AdGuard binds `127.0.0.1` and `$HANOIP_DNS_IP`, never `0.0.0.0`),
 and core files are not written.
 
 **Wi-Fi off while Ethernet carries the server.** `hanoip-ethernet-wifi.service` (script `/usr/bin/hanoip-ethernet-wifi`)
@@ -133,28 +137,131 @@ search `lan`). The script that reapplies this after a boot (`/etc/local.d/40-han
 (see "`/etc/local.d` does not run on Duranium" above), so a Tailscale that turns DNS back on is not undone at boot.
 `hanoip-status` still warns if `resolv.conf` shows the Tailscale DNS.
 
-## AdGuard Home (secondary DNS, issue #25)
+### Reaching the home LAN from the tailnet (subnet route)
 
-Its unit is enabled and waits for its restored config (`scripts/restore-server` puts the 4.14's `AdGuardHome.yaml` back).
-The config is owned by `adguardhome` and mode 600. The part that was written by hand on the 4.14:
+The phone advertises the home LAN as a Tailscale subnet route, so the router's admin page and the other LAN devices answer
+over the tailnet, for example from a phone on the cellular network. The router itself does not run Tailscale: the package
+does not fit its 16 MiB flash. The phone is the gateway, so the route is up only while the phone is.
 
-```yaml
-http:
-  address: 127.0.0.1:3000
-dns:
-  bind_hosts:
-    - 127.0.0.1
-  port: 53
-  upstream_dns:
-    - 9.9.9.9
+Set it once. `tailscale up` refuses to change settings unless every non-default flag is repeated, so list them first:
+
+```sh
+tailscale debug prefs | grep -E '"(RouteAll|RunSSH|ShieldsUp|CorpDNS|ExitNodeID|AdvertiseRoutes)"'
+sudo tailscale up --accept-dns=false --advertise-routes=$HANOIP_LAN_SUBNET <the other non-default flags, if any>
 ```
 
-Do not add `bootstrap_dns` as a list in a minimal file: AdGuard rewrote it as a nested list (`- - 9.9.9.9`) and then refused
-to start (`yaml: construct errors: cannot construct !!seq into string`). Remove the line and let AdGuard fill its defaults.
+Then approve the route in the admin console (Machines, the phone, Edit route settings), and on each client that should use
+it turn on "Use subnet routes" in the Tailscale app. Check from the cellular network with `http://$HANOIP_ROUTER_IP`.
 
-It listens on loopback only, so the LAN and Wi-Fi cannot reach it yet. Still to do, in issue #25: bind to the LAN address,
-open port 53 on the LAN in its own `.nft` file (the existing `51_hotspot.nft` already accepts 53 on `wlan*`, check that
-first), test a client, and check a reboot. The admin page is `127.0.0.1:3000` (reach it with an SSH tunnel).
+On the phone, the packaged fragment `52_hanoip-tailscale.nft` forwards from `tailscale0` and the replies from `eth*`; the
+forward chain has policy drop, so nothing else is forwarded. `tailscaled` starts after `nftables.service` (a systemd
+drop-in), but a reload of `nftables` after boot wipes Tailscale's `ts-forward` chains: run `sudo systemctl restart
+tailscaled` after any `systemctl restart nftables`. A PC already on the LAN reaches the router by the local route, so
+`tailscale ping` does not test the subnet route from there: test from outside.
+
+## AdGuard Home (DNS for the home LAN, issue #25)
+
+AdGuard Home (`adguardhome`) answers DNS for the home LAN on port 53, at `$HANOIP_DNS_IP` (in `.env`). It sends ad
+domains to `0.0.0.0`. It runs only while the USB Ethernet adapter (`eth0`) carries that address, so it serves clients
+only with the cable in.
+
+**Design**
+
+- **Cable only.** The static address `$HANOIP_DNS_IP` on `eth0` comes from the NetworkManager profile `hanoip-ethernet`,
+  which the live phone has by hand (the installer that would create it is not committed yet). `hanoip-adguard-cable.service` checks every 5 s and runs AdGuard only while
+  `eth0` carries that address. Wi-Fi gets its address by DHCP and does not carry `$HANOIP_DNS_IP`. So on Wi-Fi AdGuard is
+  off and clients use the public resolvers.
+- **Router.** Since 2026-12-05 a Cudy WR3000E v2 on stock firmware, with a WR3000 v1 as wired mesh satellite (the
+  OpenWrt router and its `noresolv`/`strictorder`/`ra_dns` settings are gone; the checks below from 2026-11-29/30 are
+  from it). DHCP hands out `$HANOIP_DNS_IP` (Preferred) and `1.1.1.1` (Alternate): the Cudy page has only these two
+  fields. The router's own upstream is `1.1.1.1` and `8.8.8.8`, never AdGuard, because the phone's cable profile uses
+  the router as DNS. IPv6 is off on the Cudy. "Override All Clients' DNS" stays off: it would send AdGuard's plain-DNS
+  upstream back through the router (a loop). A client takes the new list at its next lease renewal (every 2 h) or after
+  a reconnect. The router is set by hand in its web UI; this repo does not change it.
+- **Admin page on the tailnet only.** `hanoip-adguard-admin.socket` listens on `$HANOIP_TAILNET_IP:3000` (the address is
+  in a drop-in written by the installer). It starts `hanoip-adguard-admin.service`, which passes each connection to
+  AdGuard's own admin page on `127.0.0.1:3000`. The dashboard reads that page on loopback. The LAN address
+  and the router get no answer there. An SSH tunnel to it does not work (see PITFALLS).
+- **Firewall.** `54_hanoip-adguard.nft` opens port 53 (TCP and UDP) on `eth*` and `wlan*`, and nothing else.
+
+**Settings and why** (`/var/lib/adguardhome/AdGuardHome.yaml`)
+
+- `cache_size` 33554432 (32 MiB, was 4 MiB): more answers come from memory.
+- `cache_optimistic` true: a stale answer is served while it refreshes, for at most 12 h.
+- `ratelimit` 0 (was 20 per /24) on the live phone. Every client now asks AdGuard directly, so a limit of 20 queries per
+  second per /24 would be shared by the whole house. AdGuard refused a CIDR in `ratelimit_whitelist` (see PITFALLS), so the
+  limit is off. `scripts/adguard-install` does not set it yet (see Install). Port 53 answers only on the LAN and the tailnet.
+
+**Install (not committed yet)**
+
+`scripts/adguard-install` and the three unit files are in the working tree but not committed, and the units are not in
+the package yet. Their test is kept out of `scripts/` until the installer is fixed, because `scripts/check-repo` runs every
+`scripts/test-*` in the working tree. The live phone runs the same units and settings, written by hand. Do not run
+the installer until step (d) is fixed and tested. The steps it will take, once fixed:
+
+- (a) `/etc/hanoip/adguard.env`: the LAN address and subnet, read by the cable unit.
+- (b) The three units from the package, the tailnet drop-in `10-tailnet.conf` for the admin socket, then `daemon-reload`.
+- (c) The NetworkManager profile `hanoip-ethernet` on `eth0`: static address, the router as gateway and DNS. It is
+  created, not brought up.
+- (d) Three keys of `AdGuardHome.yaml`: `cache_size`, `cache_optimistic` and `ratelimit` (set to 0). It stops the cable unit
+  and AdGuard first, keeps the old file as `AdGuardHome.yaml.before-install`, and puts that back if AdGuard does not start.
+- (e) `adguardhome.service` is disabled at boot; the cable unit starts it.
+- (f) Enables the cable unit and the admin socket.
+
+The cable unit does nothing without `/etc/hanoip/adguard.env`, and `adguardhome.service` does nothing without its YAML.
+
+`scripts/test-adguard` runs the installer without the phone: the root scripts it would send are recorded, and step (d) is
+run on a fixture YAML. The installer ran on the phone on 2026-12-05: the env file and the units were replaced, the YAML was
+already set, and a reboot with the cable brought AdGuard back by itself.
+
+**Checks** (2026-11-29/30; PC on Wi-Fi, 30 cold names unless said)
+
+- Router to the phone over the cable, 30 pings: average 2.5 ms (min 1.8, max 3.8), no loss.
+- PC to AdGuard over the cable, cold names: median 36.5 ms, p90 131 ms, max 383 ms; 30 of 30 answered.
+- PC to AdGuard, one name repeated (cache): median 4 ms, p90 5 ms, max 26 ms; one timeout in ten, on the Wi-Fi path,
+  not investigated.
+- PC to 1.1.1.1, cold names: median 24 ms, p90 69 ms, max 207 ms.
+- An ad domain returns `0.0.0.0` through AdGuard.
+- Admin page: HTTP 200 from the PC over the tailnet. No answer from the LAN address or from the router.
+- Router dnsmasq with its default order, 31 cold queries: AdGuard got one, 1.1.1.1 got almost all. Default order does
+  not make AdGuard the first server.
+- Router with `strictorder` and AdGuard off the cable: no answer for 90 s. With the default order and the same absence,
+  answers come in about 22 ms.
+- The PC after a DHCP renewal: resolvers are AdGuard, 1.1.1.1 and 8.8.8.8 (systemd-networkd). An ad domain was not
+  blocked on it yet, because its resolver still held the router's IPv6 DNS (see the first limit below).
+
+**Known limits**
+
+- **IPv6 leak (OpenWrt router only).** On OpenWrt, DHCPv6 handed out the router's IPv6 address as DNS, so IPv6 lookups
+  could skip AdGuard. The Cudy has IPv6 off (2026-12-05), so it hands out no IPv6 DNS; not re-measured on a client.
+- **Phone on Wi-Fi, no AdGuard.** Without the cable AdGuard is off, and clients fall back to `1.1.1.1` after a timeout
+  on the first server. Clients on the home Wi-Fi do get AdGuard while the cable is in (checked 2026-12-05).
+- **Cable out, AdGuard off.** The admin page and the dashboard's AdGuard figures go down with it. This follows from the
+  design; it was not checked.
+- **Cold lookups cost more than cached ones.** Since 2026-12-05 the upstreams are `tls://security.cloudflare-dns.com`
+  and `tls://dns.quad9.net` with `upstream_mode: parallel`: both block malware, and DNS-over-TLS keeps the names away
+  from the ISP. Before, it was plain 9.9.9.9 in `load_balance`. 24 names from the laptop right after a cache clear, two
+  runs each: 9.9.9.9 median 23 / 17, p90 49 / 84, max 219 / 229 ms; the new pair 16 / 10, 27 / 16, 48 / 18 ms. Cached:
+  2-3 ms in both. In parallel mode the first answer wins, so a name only one of the two blocks can come back unblocked
+  from the other. `hanoip-dns-guard` moves AdGuard to plain 1.1.1.2 and 9.9.9.9 after two minutes with the encrypted
+  pair failing and plain answering, and back after five good minutes; AdGuard's `fallback_dns` (the same plain pair)
+  covers single queries until then, but only after `upstream_timeout` (3 s since the installer sets it; it was 10 s). A list other than those two pairs is
+  treated as a manual choice and left alone; `scripts/adguard-install` (step g) sets the encrypted pair. Both units need
+  AdGuard's API to answer on loopback without a login: with a login set, the guard's unit fails (it shows among the
+  failed units). Not tested on the phone with port 853 really blocked yet.
+- **The cache is in memory.** AdGuard cannot keep it across a restart. `hanoip-dns-warm` refills it from the query
+  log (on disk) after each start: ~500 different name/type pairs a day here (2026-12-05), so it takes seconds. The
+  32 MB cache is far from full; a bigger one would change nothing.
+- **Restore resets it.** `scripts/restore-server` puts back the 4.14's YAML: loopback only, the old cache and rate limit.
+  Re-apply the settings (and the upstreams above) by hand after every restore until the installer is committed.
+- **The tailnet subnet route reaches port 53 too.** A tailnet client that uses the route can query AdGuard.
+
+**Not verified yet**
+
+- A reboot with the cable in, to see AdGuard start by itself. A reboot needs the owner's word.
+- A client on the cable side blocking ads for a full day.
+- The time a client loses when AdGuard is absent (expected: one timeout per client).
+- DHCPv6 DNS.
 
 ## Firewall
 
@@ -172,12 +279,14 @@ Samba (139, 445) accepted only on `tailscale0`. `50_sshd.nft` is a symlink to pm
 | `50_ausweisapp2.nft`, `50_localsend.nft` | pmOS | Ports of those apps |
 | `50_sshd.nft` | pmOS | Accepts port 22 from everywhere; the file above wins first |
 | `51_hotspot.nft` | pmOS | Hotspot rules (accepts 53 on `wlan*`, used by AdGuard) |
+| `54_hanoip-adguard.nft` | this repo | DNS (port 53) on `eth*` and `wlan*` for AdGuard Home |
 | `51_usb_inet.nft` | pmOS | Accepts **everything** coming in over `usb*` |
-| `52_hanoip-tailscale.nft` | this repo | Everything on `tailscale0`, UDP 41641 only on `eth*` and `wlan*` |
+| `52_hanoip-tailscale.nft` | this repo | Everything on `tailscale0`, forwarding from `tailscale0` to the LAN and its replies (the subnet route), UDP 41641 only on `eth*` and `wlan*` |
 
 Do not open a port, weaken a rule, enable password login or add a public-facing service without a decision. To change a
 rule on the running phone without wiping Tailscale's own tables, use `nft insert rule` and `nft replace rule`; a reload of
-`/etc/nftables.nft` starts with `flush ruleset`.
+`/etc/nftables.nft` starts with `flush ruleset` and also wipes Tailscale's `ts-forward` chains, so run `sudo systemctl
+restart tailscaled` after it.
 
 ## The screen
 
@@ -201,8 +310,29 @@ screen. The kernel log is still written; follow it over SSH.
   Not available on the 4.14: WireGuard (use Tailscale), `CFS_BANDWIDTH`, swarm/overlay networks.
 - **Watchdog**: `/dev/watchdog0` is `qcom_wdt` with a 20 s timeout, active (checked 2026-11-12). systemd feeds it: the
   device package sets `RuntimeWatchdogSec=20` (`90-hanoip-watchdog.conf`), and `systemctl show` reports
-  `RuntimeWatchdogUSec=20s` and `WatchdogDevice=/dev/watchdog0`. `hanoip-watchdog`, the 4.14 feeder that also reset the
-  phone when the network was lost, is not in the preset and does not run. The dashboard's watchdog ring reads the sysfs
+  `RuntimeWatchdogUSec=20s` and `WatchdogDevice=/dev/watchdog0`. That only covers a hang of PID 1: on 2026-12-05 the
+  services stalled while PID 1 kept feeding, and the phone stayed hung until someone pressed the button. Since pkgrel 66
+  `hanoip-watchdog.service` runs the 4.14 script under systemd: it sends `WATCHDOG=1` every 10 s (`WatchdogSec=2min`); a
+  stall gets it restarted, a second stall within 30 minutes reboots (`StartLimitAction=reboot-immediate` since pkgrel
+  67: `reboot-force` still unmounts and syncs), and a gateway
+  silent for 5 minutes reboots as on the 4.14 (at most 3 in a row, none in the first 15 minutes). A crash is not
+  restarted, so a broken script shows as a failed unit instead of a reboot loop. That `WATCHDOG=1` reaches systemd from
+  the script, and that a silent script is killed, was checked on the phone with transient units (2026-12-06). What a
+  hang leaves behind is in **Debugging a hang** below. On 2026-12-06 that was not enough: the disk stopped completing
+  writes, AdGuard, tailscaled and sshd froze with it, and the script, which only pings the gateway and runs
+  `systemd-notify` (both in memory), kept reporting fine for 1.5 h. `hanoip-sentinel.service` (pkgrel 67) covers it:
+  every 10 s it writes and fsyncs `/var/lib/hanoip/sentinel-alive` in a thread, and when a write has not finished in
+  90 s it writes the reason to the kernel log, lists the blocked tasks (sysrq `w`) and crashes the kernel (sysrq `c`);
+  `90-hanoip-sentinel.conf` sets `kernel.panic=10`, so the phone reboots, and a panic keeps the RAM log. From pkgrel 68, after
+  30 s stuck and again before the crash it sends the storage's state (in flight on `sdb`, `loop0` and the root, CX
+  level, UFS clock and runtime PM, UFS error counters, I/O pressure, blocked tasks) to the kernel log and to Telegram,
+  over a connection loaded beforehand (no disk, no DNS). Its memory is
+  locked and that path runs no program from the disk. The same daemon asks AdGuard for a name on `127.0.0.1`, reads
+  sshd's banner (every 30 s: each probe logs a `[preauth]` line) and asks tailscaled's local API for its state; three
+  bad checks restart that service and tell Telegram, and if AdGuard or sshd are still down 3 minutes after the first
+  failure it reboots (crashing the kernel if that reboot hangs). tailscaled only gets restarts: it is also down when
+  the internet is. A restart needs the disk, so for a stalled disk the crash is what brings the services back. Under
+  it, `kernel.hung_task_panic=1` with a 240 s timeout panics on any task blocked that long. The dashboard's watchdog ring reads the sysfs
   timeout, so it shows the time since the last feed; its resets count reads `n/a`, because that count is kept by the
   4.14 feeder. A stopped watchdog on Duranium is not tested (open item 4 in [`DURANIUM.md`](DURANIUM.md)).
 - **Kernel modules** load (patch 0010). The module tree has to come from the same build as the running kernel;
@@ -264,6 +394,10 @@ scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate update'   # writes the f
 scripts/hanoip-sudo reboot
 ```
 
+After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in the /etc overlay". `/etc` is an overlay
+(the image's confext below, the phone's changes in `/var/lib/extensions.mutable/etc`); a directory first created on the
+phone where the image had none hides that directory in every later image. `--fix` clears it (then reboot).
+
 - The new image goes to the **free** slot; the installed one stays as the fallback (`26111103` is the fallback for
   `26111201`). Judge the slot by `/usr/bin/hanoip-ml-abl-slot`, not `/proc/cmdline` (which always says `_a`).
 - A flash of `boot`, `vendor_boot` or `userdata` is not part of an update. `userdata` is written only from the rescue
@@ -289,10 +423,33 @@ scripts/hanoip-sudo reboot
 
   | Failure | 4.14 server | Duranium (2026-11-12; none of it tested on the phone) |
   |---|---|---|
-  | Userspace hang | `hanoip-watchdog` fed `/dev/watchdog`; the phone reset in about a minute | systemd feeds `qcom_wdt` (20 s); a hang of PID 1 stops the feed, so the hardware resets the phone. A hung service on its own does not |
-  | Network lost (gateway silent for 5 minutes, no USB link) | the watchdog service stopped feeding on purpose, up to 3 resets in a row, and told Telegram after the reset | not covered: no feeder runs |
+  | Userspace hang | `hanoip-watchdog` fed `/dev/watchdog`; the phone reset in about a minute | systemd feeds `qcom_wdt` (20 s); a hang of PID 1 stops the feed, so the hardware resets the phone. A stall of `hanoip-watchdog` itself gets it restarted, two reboot. A stalled disk (2026-12-05 and 2026-12-06: PID 1 alive, services hung, `hanoip-watchdog` still fine) is caught by `hanoip-sentinel` since pkgrel 67: kernel crash and reboot after 90 s |
+  | AdGuard, sshd or tailscaled hung or dead | not covered | `hanoip-sentinel` (pkgrel 67) restarts it after three bad checks (30 s; 90 s for sshd) and tells Telegram; AdGuard or sshd still down 3 minutes later reboots |
+  | Network lost (gateway silent for 5 minutes, no USB link) | the watchdog service stopped feeding on purpose, up to 3 resets in a row, and told Telegram after the reset | `hanoip-watchdog.service` reboots (pkgrel 66), with the same limits and the message after the reset |
   | Kernel hang | no, the Qualcomm watchdog had no device node | `qcom_wdt` is armed and nothing feeds it, so it should reset in about 20 s |
   | sshd down after a boot | not covered | `hanoip-health` reboots after 600 s without sshd and an address; the slot then counts a failed boot. `scripts/test-duranium-boot` covers the script, not the phone |
   | Power cut | not tested | not tested |
 
   On the 4.14, stopping the feeder was safe (the magic close was written); killing it with `kill -9` left the watchdog armed.
+- **Debugging a hang** (pkgrel 66). What survives one, from the most to the least likely to hold its last minutes:
+  - `/var/log/hanoip/blackbox.log` (and `.1`): `hanoip-blackbox` writes a line every 30 s and syncs it at once, with free
+    memory, zram in use, PSI (memory, I/O, CPU: some/full avg10), load, tasks blocked on I/O and their names, and the four
+    largest processes; before each sample it copies the kernel's warnings and worse (`kmsg <level>` lines), so the
+    hang detectors' reports reach the disk even when journald stalls. Its memory is locked and it runs at `Nice=-10`, so it is the last to stall. Rising memory pressure
+    and zram before the end point at memory; blocked tasks and I/O pressure at the disk.
+    `scripts/hanoip-sudo 'tail -n 20 /var/log/hanoip/blackbox.log'`.
+  - The journal of the boot before: `journalctl -b -1`. It now syncs every 30 s (`SyncIntervalSec=30s`), not every
+    5 minutes, so less is lost. `journalctl -b -1 -u hanoip-watchdog` shows a watchdog timeout.
+  - pstore (`/sys/fs/pstore`, archived by `systemd-pstore` to `/var/lib/systemd/pstore`): the kernel has ramoops
+    (4 MiB at `0x9d800000`, console and `/dev/pmsg0`; the console zone only gets what passes `quiet`, errors and worse).
+    It depends on the reset: after a panic it held the oops once (`docs/DURANIUM.md`, the fbcon oops of 2026-11-11) but not after the sysrq panic of 2026-12-06 (the journal had it, the disk being fine), after a
+    clean `systemctl reboot` it was empty, and with `/sys/kernel/reboot/mode` set to `warm` too (2026-12-06): the
+    kernel resets through U-Boot's EFI runtime ("Remapping and enabling EFI services"), which ignores the mode. Keeping
+    it would need ramoops moved (the stock recovery's `0xaf000000` survived a reboot) in U-Boot's device tree, which
+    the kernel uses: a new U-Boot in `boot_a`/`boot_b`.
+  - The kernel's hang detectors (kernel `pkgrel 2`): a task in D state for 120 s, a soft or hard CPU lockup and a stalled
+    workqueue print a warning with a backtrace (errors, so they pass `quiet` into the journal and the ramoops console).
+    A hard lockup panics. Since pkgrel 67 a hung task panics too (`kernel.hung_task_panic=1`), with the timeout raised to
+    240 s (`90-hanoip-sentinel.conf`) so a NAS disk spinning up does not; until then a hung task only warned.
+  - `hanoip-sentinel`'s reason line (`hanoip-sentinel: stuck for ...`) and the blocked tasks it lists (sysrq `w`) go to
+    the kernel log just before it crashes the kernel, so they are in pstore after the reboot if the panic kept it.

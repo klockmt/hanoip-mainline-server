@@ -27,6 +27,7 @@ const NOTES: &str = "comandos do hanoip-bot:
 Só o dono responde, e só neste chat.";
 const USAGE: &str = "uso: /status -t=MIN -g=MIN (-g de 1 a 60, -t de g a 1440)";
 const POLL_S: u64 = 50;
+const HEARTBEAT_S: u64 = 30; // the dashboard shows the age of the last beat (services.bot.heartbeat_age_s)
 const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
 const CURL_ARGS: [&str; 2] = ["-K", "-"]; // read the config from stdin: nothing sensitive in the arguments
 const MAX_DEPTH: usize = 64;
@@ -458,6 +459,19 @@ fn settings() -> (String, i64) {
     (token, owner)
 }
 
+// The epoch seconds in a file the dashboard can read; written to a temporary name and renamed, so a reader never sees half of it.
+fn write_heartbeat(path: &str, epoch: u64) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = format!("{path}.tmp");
+    std::fs::write(&tmp, format!("{epoch}\n"))?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
+    std::fs::rename(&tmp, path)
+}
+
+fn heartbeat_path() -> String {
+    std::env::var("HANOIP_BOT_HEARTBEAT").unwrap_or_else(|_| "/run/hanoip-bot/heartbeat".into()) // the tests point it at a temp file
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (token, owner) = settings();
@@ -465,6 +479,12 @@ fn main() {
         send(&token, owner, &cut(&args[1]));
         return;
     }
+    // its own thread, so a poll that waits for Telegram does not hold the beat back; errors are ignored (no /run/hanoip-bot under OpenRC)
+    thread::spawn(|| loop {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = write_heartbeat(&heartbeat_path(), now);
+        thread::sleep(Duration::from_secs(HEARTBEAT_S));
+    });
     let status = std::env::var("HANOIP_STATUS_CMD").unwrap_or_else(|_| "/usr/bin/hanoip-status".into());
     let run = |a: &[&str]| run_status(&status, a);
     let t0 = Instant::now();
@@ -687,5 +707,21 @@ mod tests {
         let c = curl_config("https://x/bot1:T/m", &[("text", "x\"\nurl = \"https://evil/\nfile".into())], 70);
         assert_eq!(c.lines().filter(|l| l.starts_with("url")).count(), 1);
         assert_eq!(c.lines().count(), 3 + 1 + 1 + 1, "the config has the fixed lines plus url, max-time and one field");
+    }
+
+    #[test]
+    fn heartbeat_is_the_epoch_mode_0644_and_renamed_into_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hanoip-bot-hb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("heartbeat").to_string_lossy().into_owned();
+        write_heartbeat(&p, 1_700_000_030).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "1700000030\n");
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o644, "the dashboard reads it as another user");
+        assert!(!dir.join("heartbeat.tmp").exists(), "the temporary file is renamed away");
+        write_heartbeat(&p, 1_700_000_060).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "1700000060\n", "a later beat replaces the earlier one");
+        assert!(write_heartbeat(&dir.join("no-such-dir/heartbeat").to_string_lossy(), 1).is_err(), "the caller ignores this (OpenRC has no /run/hanoip-bot)");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,317 @@
+#!/usr/bin/python3
+# Keeps AdGuard Home, sshd and tailscaled answering, and resets the phone when the disk stops completing writes.
+# On 2026-12-06 every write stopped at once (the black box's last line was clean: memory free, no pressure, nothing
+# blocked) and AdGuard, tailscaled and sshd froze with it while the kernel still answered ping. hanoip-watchdog only
+# pings the gateway and kept telling systemd it was fine, so nothing reset the phone for 1.5 h. A restart needs the
+# disk too, so for a stalled disk the only way back is a kernel reset that needs neither the disk nor systemd.
+# Every round (STEP s) it:
+# - writes and fsyncs a file on / in a thread; if one has not finished after STALL s, it writes why to /dev/kmsg, asks
+#   the kernel to list the blocked tasks (sysrq w) and crashes it (sysrq c): a panic keeps the RAM log (pstore), and
+#   kernel.panic (hanoip-sentinel.conf) reboots 10 s later;
+# - asks AdGuard for a name on 127.0.0.1 (any answer counts: upstreams down still give SERVFAIL), reads sshd's "SSH-"
+#   banner on 127.0.0.1:22 (every third round) and asks tailscaled's local API for its state. After FAILS bad rounds in a row it restarts
+#   that service and says so on Telegram; if AdGuard or sshd are still down GIVEUP s later it reboots (tailscaled
+#   only gets restarts: it is also down when the internet is, and hanoip-watchdog covers the network).
+# When a write has been stuck for REPORT s, and again just before the crash, it reads the storage's state (requests in
+# flight on the UFS disk, the loop and the root, the CX power level, the UFS clock and runtime PM state, its non-zero
+# error counters, I/O pressure and the tasks blocked on I/O) and sends it to the kernel log and to Telegram over a
+# connection it can make without the disk: the token, the TLS context and Telegram's address are loaded beforehand.
+# Each read runs in a thread with a timeout, since a stuck UFS can hold sysfs too.
+# Its memory is locked and it runs no program on the disk-stall path. Run by hanoip-sentinel.service, as root.
+# The HANOIP_* variables point it at fakes and run a set number of rounds, for tests (scripts/test-sentinel).
+import ctypes
+import http.client
+import json
+import os
+import shlex
+import socket
+import subprocess
+import threading
+import time
+
+E = os.environ.get
+ALIVE = E("HANOIP_SENTINEL_FILE", "/var/lib/hanoip/sentinel-alive")
+SYSRQ = E("HANOIP_SYSRQ", "/proc/sysrq-trigger")
+KMSG = E("HANOIP_KMSG", "/dev/kmsg")
+DNS = (E("HANOIP_SENTINEL_DNS_HOST", "127.0.0.1"), int(E("HANOIP_SENTINEL_DNS_PORT", "53")))
+SSH = (E("HANOIP_SENTINEL_SSH_HOST", "127.0.0.1"), int(E("HANOIP_SENTINEL_SSH_PORT", "22")))
+TS_SOCK = E("HANOIP_SENTINEL_TS_SOCK", "/run/tailscale/tailscaled.sock")
+SYSTEMCTL = shlex.split(E("HANOIP_SYSTEMCTL", "systemctl"))
+ALERT = shlex.split(E("HANOIP_ALERT_CMD", "timeout 20 /usr/bin/hanoip-bot --alert"))
+STEP = float(E("HANOIP_SENTINEL_STEP", "10"))
+STALL = float(E("HANOIP_SENTINEL_STALL", "90"))
+FAILS = int(E("HANOIP_SENTINEL_FAILS", "3"))
+GIVEUP = float(E("HANOIP_SENTINEL_GIVEUP", "180"))
+GRACE = float(E("HANOIP_SENTINEL_GRACE", "120"))  # services may still be starting
+ROUNDS = int(E("HANOIP_SENTINEL_ROUNDS", "0"))
+REPORT = float(E("HANOIP_SENTINEL_REPORT", "30"))
+SYS = E("HANOIP_SYS", "")  # a root to read the storage state from, for tests
+BOT_ENV = E("HANOIP_BOT_ENV", "/etc/hanoip/telegram.env")
+API = E("HANOIP_SENTINEL_API", "https://api.telegram.org")
+UFS = "1d84000.ufshc"
+
+
+def kmsg(text):
+    try:
+        with open(KMSG, "a") as f:
+            f.write(f"<2>hanoip-sentinel: {text}\n")
+    except OSError:
+        pass
+
+
+def notify(state):
+    path = E("NOTIFY_SOCKET")
+    if not path:
+        return
+    if path.startswith("@"):
+        path = "\0" + path[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(state.encode(), path)
+    except OSError:
+        pass
+
+
+def timed(fn, limit=2.0):
+    """fn() in a daemon thread; its result, or None when it has not returned within limit seconds."""
+    out = []
+    th = threading.Thread(target=lambda: out.append(fn()), daemon=True)
+    th.start()
+    th.join(limit)
+    return out[0] if out else None
+
+
+def readf(path):
+    def go():
+        try:
+            with open(SYS + path) as f:
+                return f.read().strip()
+        except OSError as e:
+            return f"err:{e.errno}"
+    v = timed(go)
+    return "stuck" if v is None else v
+
+
+def state():
+    """One line with the storage's state; every read is bounded, so a stuck one shows as 'stuck'."""
+    root = next((d for d in sorted(os.listdir(SYS + "/sys/block")) if d.startswith("dm-")
+                 and readf(f"/sys/block/{d}/dm/name") == "root"), "dm-1") if os.path.isdir(SYS + "/sys/block") else "dm-1"
+    inflight = {d: " ".join(readf(f"/sys/block/{d}/inflight").split()) for d in ("sdb", "loop0", root)}  # reads, writes
+    parts = [f"inflight sdb={inflight['sdb']} loop0={inflight['loop0']} root={inflight[root]}",
+             f"cx={readf('/sys/kernel/debug/pm_genpd/cx/perf_state')}",
+             f"ufs_freq={readf(f'/sys/class/devfreq/{UFS}/cur_freq')}",
+             f"ufs_rpm={readf(f'/sys/bus/platform/devices/{UFS}/power/runtime_status')}",
+             f"wlun_rpm={readf('/sys/bus/scsi/devices/0:0:0:49488/power/runtime_status')}"]
+    stats = readf(f"/sys/kernel/debug/ufshcd/{UFS}/stats")
+    errs = [l.strip() for l in stats.splitlines() if ":" in l and not l.rstrip().endswith(": 0")]
+    parts.append("ufs_errors=" + ("; ".join(errs) if errs else stats if stats.startswith(("err", "stuck")) else "none"))
+    io = readf("/proc/pressure/io").splitlines()
+    parts.append("io=" + "/".join(l.split()[1].split("=")[1] for l in io if len(l.split()) > 1) if io else "io=?")
+    blocked = []
+    for pid in timed(lambda: [p for p in os.listdir(SYS + "/proc") if p.isdigit()]) or []:
+        s = readf(f"/proc/{pid}/stat")
+        if ")" in s and s[s.rindex(")") + 2:s.rindex(")") + 3] == "D":
+            blocked.append(s[s.index("(") + 1:s.rindex(")")])
+    parts.append("D=" + (",".join(sorted(set(blocked))[:12]) or "-"))
+    return " ".join(parts)
+
+
+class Telegram:
+    """Sends without the disk or DNS: token, TLS context and Telegram's address are loaded while the phone is well."""
+
+    def __init__(self):
+        self.token = self.owner = self.addr = None
+        self.host = API.split("://", 1)[1].split("/")[0]
+        self.tls = API.startswith("https")
+        try:
+            conf = dict(l.strip().split("=", 1) for l in open(BOT_ENV) if "=" in l and not l.startswith("#"))
+            self.token, self.owner = conf["TOKEN"].strip().strip('"'), conf["OWNER_ID"].strip().strip('"')
+        except (OSError, KeyError, ValueError):
+            return  # no bot configured: reports go to the kernel log only
+        if self.tls:
+            import ssl
+            self.ctx = ssl.create_default_context()  # reads the CA bundle now, from a working disk
+
+    def refresh(self):
+        """Resolve Telegram's address; called while healthy, in the background."""
+        if self.token:
+            host, _, port = self.host.partition(":")
+            port = int(port or (443 if self.tls else 80))
+            r = timed(lambda: socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM), 10)
+            if r:
+                self.addr = r[0][4]
+
+    def send(self, text):
+        if not (self.token and self.addr):
+            return False
+        def go():
+            try:
+                sock = socket.create_connection(self.addr, timeout=10)
+                if self.tls:
+                    sock = self.ctx.wrap_socket(sock, server_hostname=self.host.split(":")[0])
+                c = http.client.HTTPConnection(self.host, timeout=10)
+                c.sock = sock
+                body = json.dumps({"chat_id": self.owner, "text": text}).encode()
+                c.request("POST", f"/bot{self.token}/sendMessage", body, {"Content-Type": "application/json"})
+                return c.getresponse().status == 200
+            except (OSError, http.client.HTTPException):
+                return False
+        return bool(timed(go, 15))
+
+
+def report(bot, stalled, final):
+    line = f"{'crashing the kernel' if final else 'a write is stuck'} after {stalled:.0f} s: {state()}"
+    kmsg(line)
+    bot.send(f"hanoip-sentinel: {line}")
+
+
+class Disk:
+    """One write+fsync in flight at a time; started is when the unfinished one began, or None."""
+
+    def __init__(self):
+        self.started = None
+
+    def _write(self):
+        with open(ALIVE, "w") as f:
+            f.write(f"{time.time():.0f}\n")
+            f.flush()
+            os.fsync(f.fileno())
+        self.started = None
+
+    def _run(self):
+        try:
+            self._write()
+        except OSError:
+            self.started = None  # an error is an answer, not a stall
+
+    def tick(self, now):
+        if self.started is None:
+            self.started = now
+            threading.Thread(target=self._run, daemon=True).start()
+            return 0
+        return now - self.started
+
+
+def crash(stalled):
+    kmsg(f"stuck for {stalled:.0f} s (a write to {ALIVE}, or a reboot that never came): crashing the kernel to reboot")
+    for c in "wc":
+        try:
+            with open(SYSRQ, "a") as f:
+                f.write(c)  # one write per letter: the kernel reads one command per write
+        except OSError:
+            pass
+
+
+def dns_ok():
+    q = os.urandom(2) + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(5)
+        try:
+            s.connect(DNS)  # connected, so a closed port fails at once instead of after the timeout
+            s.send(q)
+            return s.recv(512)[:2] == q[:2]
+        except OSError:
+            return False
+
+
+def ssh_ok():
+    try:
+        with socket.create_connection(SSH, timeout=5) as s:
+            s.settimeout(5)
+            return s.recv(64).startswith(b"SSH-")
+    except OSError:
+        return False
+
+
+class UnixHTTP(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(TS_SOCK)
+
+
+def tailscale_ok():
+    try:
+        c = UnixHTTP("local-tailscaled.sock", timeout=5)
+        c.request("GET", "/localapi/v0/status?peers=false", headers={"Sec-Tailscale": "localapi"})
+        r = c.getresponse()
+        return r.status == 200 and json.loads(r.read()).get("BackendState") == "Running"
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+def background(cmd):
+    # Never wait on these: systemctl and the bot live on the disk, and a hung one must not stop the disk check.
+    threading.Thread(target=lambda: subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL,
+                                                   stderr=subprocess.DEVNULL), daemon=True).start()
+
+
+# name, check, may reboot, every how many rounds (each sshd probe logs a "[preauth]" line, so it is asked less often)
+SERVICES = [("adguardhome", dns_ok, True, 1), ("sshd", ssh_ok, True, 3), ("tailscaled", tailscale_ok, False, 1)]
+
+
+def main():
+    try:
+        ctypes.CDLL(None, use_errno=True).mlockall(3)  # MCL_CURRENT | MCL_FUTURE; not fatal (not root, in tests)
+    except (OSError, AttributeError):
+        pass
+    os.makedirs(os.path.dirname(ALIVE), exist_ok=True)
+    disk = Disk()
+    bot = Telegram()
+    reported = crashing = False
+    last_refresh = -1e9
+    bad = {s[0]: 0 for s in SERVICES}
+    down_since = {}
+    start = time.monotonic()
+    rounds = 0
+    rebooting = False
+    notify("READY=1")
+    while True:
+        now = time.monotonic()
+        stalled = disk.tick(now)
+        if stalled == 0:  # the last write finished
+            reported = False
+            if now - last_refresh >= (3600 if bot.addr else 60):  # keep Telegram's address fresh, retry until known
+                last_refresh = now
+                threading.Thread(target=bot.refresh, daemon=True).start()
+        if stalled >= REPORT and not reported:
+            reported = True
+            threading.Thread(target=report, args=(bot, stalled, False), daemon=True).start()
+        if stalled >= STALL:
+            if not crashing:
+                crashing = True
+                report(bot, stalled, True)  # waits for the send (bounded), then crashes
+            crash(stalled)
+        else:
+            notify("WATCHDOG=1")  # stalled: let systemd see it too
+        if now - start >= GRACE:
+            for name, check, may_reboot, every in SERVICES:
+                if rounds % every:
+                    continue
+                if check():
+                    bad[name] = 0
+                    down_since.pop(name, None)
+                    continue
+                bad[name] += 1
+                down_since.setdefault(name, now)
+                if bad[name] == FAILS:
+                    kmsg(f"{name} did not answer {FAILS} times in a row, restarting it")
+                    background(SYSTEMCTL + ["restart", name])
+                    background(ALERT + [f"{name} parou de responder; reiniciado pelo hanoip-sentinel"])
+                elif bad[name] > FAILS and bad[name] % FAILS == 0 and not may_reboot:
+                    background(SYSTEMCTL + ["restart", name])
+                if may_reboot and now - down_since[name] >= GIVEUP:
+                    if rebooting:  # the clean reboot asked GIVEUP s ago hung: reset without it
+                        crash(now - down_since[name])
+                    kmsg(f"{name} has not answered for {now - down_since[name]:.0f} s after a restart, rebooting")
+                    background(SYSTEMCTL + ["reboot"])
+                    rebooting = True
+                    down_since[name] = now
+        rounds += 1
+        if ROUNDS and rounds >= ROUNDS:
+            return
+        time.sleep(STEP)
+
+
+if __name__ == "__main__":
+    main()

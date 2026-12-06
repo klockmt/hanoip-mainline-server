@@ -1,0 +1,75 @@
+From df46a1d6a531a9556a5369cbad3556054424c78f Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sun, 29 Nov 2026 00:51:23 -0300
+Subject: [PATCH 1/3] DEBUG, not for the repo: HANOIP-DBG read-only dump of the
+ QMP combo Type-C and PCS registers
+
+---
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index 3b31dc417..8d70696a8 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -2651,6 +2651,8 @@ struct qmp_combo {
+ 
+ 	struct mutex phy_mutex;
+ 	int init_count;
++	struct delayed_work hanoip_dbg; /* HANOIP-DBG */
++	int hanoip_dbg_left; /* HANOIP-DBG */
+ 	enum qmpphy_mode qmpphy_mode;
+ 
+ 	struct phy *usb_phy;
+@@ -4324,6 +4326,21 @@ static int qmp_combo_dp_power_off(struct phy *phy)
+ 	return 0;
+ }
+ 
++/* HANOIP-DBG (debug only): read-only dump of the Type-C and PCS state. Armed by power_on, cancelled by power_off before the PHY goes down. */
++static void qmp_combo_hanoip_dbg_work(struct work_struct *work)
++{
++	struct qmp_combo *qmp = container_of(to_delayed_work(work), struct qmp_combo, hanoip_dbg);
++
++	dev_info(qmp->dev, "HANOIP-DBG left=%d mode=%d orient=%d typec_ctrl=%#x phy_mode=%#x pcs_status=%#x\n",
++		 qmp->hanoip_dbg_left, qmp->qmpphy_mode, qmp->orientation,
++		 readl(qmp->com + QPHY_V3_DP_COM_TYPEC_CTRL),
++		 readl(qmp->com + QPHY_V3_DP_COM_PHY_MODE_CTRL),
++		 readl(qmp->pcs + qmp->cfg->regs[QPHY_PCS_STATUS]));
++
++	if (--qmp->hanoip_dbg_left > 0)
++		schedule_delayed_work(&qmp->hanoip_dbg, msecs_to_jiffies(500));
++}
++
+ static int qmp_combo_usb_power_on(struct phy *phy)
+ {
+ 	struct qmp_combo *qmp = phy_get_drvdata(phy);
+@@ -4373,6 +4390,9 @@ static int qmp_combo_usb_power_on(struct phy *phy)
+ 		goto err_disable_pipe_clk;
+ 	}
+ 
++	/* HANOIP-DBG */
++	qmp->hanoip_dbg_left = 60;
++	schedule_delayed_work(&qmp->hanoip_dbg, msecs_to_jiffies(100));
+ 	return 0;
+ 
+ err_disable_pipe_clk:
+@@ -4384,6 +4404,8 @@ static int qmp_combo_usb_power_on(struct phy *phy)
+ static int qmp_combo_usb_power_off(struct phy *phy)
+ {
+ 	struct qmp_combo *qmp = phy_get_drvdata(phy);
++
++	cancel_delayed_work_sync(&qmp->hanoip_dbg); /* HANOIP-DBG */
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 
+ 	/* PHY reset */
+@@ -5331,6 +5353,7 @@ static int qmp_combo_probe(struct platform_device *pdev)
+ 		return -EINVAL;
+ 
+ 	mutex_init(&qmp->phy_mutex);
++	INIT_DELAYED_WORK(&qmp->hanoip_dbg, qmp_combo_hanoip_dbg_work); /* HANOIP-DBG */
+ 
+ 	ret = qmp_combo_reset_init(qmp);
+ 	if (ret)
+-- 
+2.56.1
+

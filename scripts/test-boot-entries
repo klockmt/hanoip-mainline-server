@@ -1,0 +1,59 @@
+#!/bin/sh
+# Checks hanoip-boot-entries, the root helper that counts the boot entries (the UKIs in /boot/EFI/Linux) for the
+# dashboard's boot.rollback, with fixture names and no ESP, no root. The names are the ones sysupdate writes
+# (20-uki.transfer: %M_%W_%w_@v+@l-@d.efi; the counter goes once an entry is blessed). The helper reads names only,
+# never writes the ESP, writes its JSON atomically with mode 0644, and leaves the last file alone when the ESP is gone.
+set -eu
+cd "$(dirname "$0")/.."
+dev=pmaports/device/testing/device-motorola-hanoip
+helper=$dev/hanoip-boot-entries
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# 1. five UKIs (fresh, tried, bad with L=0, blessed, L=10) and a file that is not an entry: 5 entries, 2 bad
+esp=$tmp/esp/EFI/Linux
+mkdir -p "$esp"
+for n in duranium_26111101+2-0 duranium_26111102+0-2 duranium_26111100 duranium_26110900+0 duranium_26111103+10-0; do
+	: > "$esp/$n.efi"
+done
+: > "$esp/notes.txt"
+out=$tmp/boot-entries.json
+HANOIP_BOOT_DIR=$esp HANOIP_BOOT_ENTRIES=$out sh "$helper" || fail "the helper failed on a fixture ESP"
+python3 -I - "$out" <<'PY' || fail "the JSON is not {at, entries, bad} with mode 0644 and the fixture counts"
+import json, os, stat, sys, time
+p = sys.argv[1]
+d = json.load(open(p))
+assert set(d) == {"at", "entries", "bad"}, d
+assert d["entries"] == 5 and d["bad"] == 2, d
+assert abs(time.time() - d["at"]) < 60, d
+assert stat.S_IMODE(os.stat(p).st_mode) == 0o644, oct(os.stat(p).st_mode)
+PY
+[ ! -e "$out.tmp" ] || fail "the temporary file was left behind"
+
+# 2. an empty ESP directory is a real zero, not an error
+mkdir -p "$tmp/empty"
+HANOIP_BOOT_DIR=$tmp/empty HANOIP_BOOT_ENTRIES=$out sh "$helper" || fail "an empty directory is an error"
+grep -q '"entries": 0, "bad": 0}' "$out" || fail "an empty directory does not count as 0 entries"
+
+# 3. no ESP directory: an error, and the last file stays (a false "0 entries" would hide a broken boot)
+echo '{"at": 1, "entries": 3, "bad": 0}' > "$out"
+! HANOIP_BOOT_DIR=$tmp/none HANOIP_BOOT_ENTRIES=$out sh "$helper" 2>/dev/null || fail "a missing ESP directory was not an error"
+grep -qx '{"at": 1, "entries": 3, "bad": 0}' "$out" || fail "a missing ESP directory overwrote the last file"
+
+# 4. the units: a root oneshot sandboxed as the contract says; /run must be writable (ProtectSystem=strict makes it read-only)
+svc=$dev/hanoip-boot-entries.service
+tmr=$dev/hanoip-boot-entries.timer
+for want in 'Type=oneshot' 'ExecStart=/usr/bin/hanoip-boot-entries' 'ProtectSystem=strict' 'ReadOnlyPaths=/boot' 'ReadWritePaths=/run' 'NoNewPrivileges=yes' 'PrivateNetwork=yes' 'PrivateTmp=yes'; do
+	grep -qxF "$want" "$svc" || fail "$svc does not have $want"
+done
+! grep -q '^User=' "$svc" || fail "$svc does not run as root"
+for want in 'OnUnitActiveSec=5min' 'Persistent=no' 'WantedBy=timers.target'; do
+	grep -qxF "$want" "$tmr" || fail "$tmr does not have $want"
+done
+grep -qxF 'enable hanoip-boot-entries.timer' "$dev/hanoip.preset" || fail "hanoip.preset does not enable the timer"
+apk=$dev/APKBUILD
+grep -qF '"$pkgdir/usr/bin/hanoip-boot-entries"' "$apk" || fail "APKBUILD does not install the helper"
+grep -qF '"$pkgdir/etc/systemd/system/hanoip-boot-entries.service"' "$apk" || fail "APKBUILD does not install the service"
+grep -qF '"$pkgdir/etc/systemd/system/hanoip-boot-entries.timer"' "$apk" || fail "APKBUILD does not install the timer"
+echo "boot entries: all checks pass"

@@ -1,0 +1,113 @@
+#!/bin/sh
+# Checks scripts/adguard-install without the phone. The script runs on a copy of the tree whose hanoip-sudo only keeps
+# the root scripts it would send; the YAML step is then run here on a fixture config, with stub systemctl and sleep.
+# Also checks the AdGuard units for what broke on the phone (docs/PITFALLS.md, "DNS and AdGuard Home").
+set -eu
+cd "$(dirname "$0")/.."
+pkg=pmaports/device/testing/device-motorola-hanoip
+bad=0
+fail() { echo "FAIL: $*" >&2; bad=1; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+sent=$tmp/sent
+export SENT=$sent
+mkdir -p "$tmp/scripts" "$tmp/bin" "$sent"
+cp scripts/adguard-install scripts/env.sh "$tmp/scripts/"
+ln -s "$PWD/pmaports" "$tmp/pmaports"
+cat > "$tmp/.env" <<'EOF'
+HANOIP_DNS_IP=10.20.30.40
+HANOIP_LAN_SUBNET=10.20.30.0/24
+HANOIP_ROUTER_IP=10.20.30.1
+HANOIP_TAILNET_IP=100.64.0.9
+EOF
+cat > "$tmp/scripts/hanoip-sudo" <<'EOF'
+#!/bin/sh
+# Stands in for scripts/hanoip-sudo: keeps the root script it is given and sends nothing.
+n=$(ls "$SENT" | wc -l)
+printf '%s\n' "$1" > "$SENT/$(printf '%02d' $((n + 1))).sh"
+EOF
+chmod +x "$tmp/scripts/hanoip-sudo"
+cat > "$tmp/bin/systemctl" <<'EOF'
+#!/bin/sh
+# Stub: the cable unit is never active, every other unit is.
+case "$*" in *is-active*cable*) exit 1 ;; esac
+exit 0
+EOF
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
+chmod +x "$tmp/bin/systemctl" "$tmp/bin/sleep"
+
+# DRY_RUN prints the steps and calls nothing; a value with a shell character stops the script before any step.
+DRY_RUN=1 sh "$tmp/scripts/adguard-install" > "$tmp/dry.out" 2>&1 || { cat "$tmp/dry.out" >&2; fail "DRY_RUN=1 run failed"; }
+[ -z "$(ls "$sent")" ] || fail "DRY_RUN=1 sent a root script"
+grep -q 'nothing was sent' "$tmp/dry.out" || fail "DRY_RUN=1 does not say that nothing was sent"
+if grep -q ratelimit_whitelist "$tmp/dry.out"; then fail "the YAML step is still labelled with ratelimit_whitelist"; fi
+if HANOIP_DNS_IP='10.0.0.1;reboot' DRY_RUN=1 sh "$tmp/scripts/adguard-install" > /dev/null 2>&1; then
+	fail "an address with a shell character was accepted"
+fi
+
+# The real run: eight root scripts, one per step; the YAML one is the step that writes AdGuardHome.yaml.
+sh "$tmp/scripts/adguard-install" > "$tmp/run.out" 2>&1 || { cat "$tmp/run.out" >&2; fail "the install script failed with the stub"; }
+[ "$(ls "$sent" | wc -l)" = 8 ] || fail "expected eight root scripts, got $(ls "$sent" | wc -l)"
+# The API step sets the fallback servers and the warm-up client; the last one ships both new scripts and units, and
+# the script it writes is the file in pmaports (base64 in the root script).
+grep -q '"fallback_dns":\["1.1.1.2","9.9.9.9"\]' "$sent/07.sh" || fail "the API step does not set the fallback servers"
+grep -q '"upstream_dns":\["tls://security.cloudflare-dns.com","tls://dns.quad9.net"\],"upstream_mode":"parallel"' "$sent/07.sh" || fail "the API step does not set the pair hanoip-dns-guard watches"
+grep -q '"upstream_timeout":3' "$sent/07.sh" || fail "the API step does not cut the upstream timeout to 3 s (it was 10 s)"
+grep -q '"ignore_querylog":true,"ignore_statistics":true' "$sent/07.sh" || fail "the warm-up client is not kept out of the log and stats"
+for f in hanoip-dns-guard hanoip-dns-warm; do
+	grep -q "$(base64 -w0 < $pkg/$f)" "$sent/08.sh" || fail "the last step does not write /etc/hanoip/$f from pmaports"
+done
+grep -q 'enable --now hanoip-dns-guard.timer' "$sent/08.sh" || fail "the last step does not enable the guard timer"
+yaml_step=$(grep -l 'AdGuardHome.yaml' "$sent"/*.sh)
+sed "s|/var/lib/adguardhome/AdGuardHome.yaml|$tmp/AdGuardHome.yaml|" "$yaml_step" > "$tmp/yaml.sh"
+y=$tmp/AdGuardHome.yaml
+cat > "$y" <<'EOF'
+dns:
+  bind_hosts:
+  - 0.0.0.0
+  port: 53
+  cache_size: 4194304
+  cache_optimistic: false
+  ratelimit: 20
+  ratelimit_subnet_len_ipv4: 24
+  ratelimit_whitelist: []
+  upstream_dns:
+  - 1.1.1.1
+EOF
+PATH="$tmp/bin:$PATH" sh "$tmp/yaml.sh" > "$tmp/yaml.out" 2>&1 || { cat "$tmp/yaml.out" >&2; fail "the YAML step failed on the fixture"; }
+grep -q '^  cache_size: 33554432$' "$y" || fail "cache_size is not 32 MiB"
+grep -q '^  cache_optimistic: true$' "$y" || fail "cache_optimistic is not true"
+grep -q '^  ratelimit: 0$' "$y" || fail "ratelimit is not 0 (every client asks AdGuard directly, docs/HOMELAB.md)"
+if grep -q '/[0-9]' "$y"; then fail "the YAML holds a CIDR, which AdGuard refuses in ratelimit_whitelist"; fi
+
+# A second run changes nothing; a layout it does not know stops the step and leaves the file as it was.
+cp "$y" "$tmp/once.yaml"
+PATH="$tmp/bin:$PATH" sh "$tmp/yaml.sh" > "$tmp/again.out" 2>&1 || fail "a second YAML run failed"
+grep -q 'already set' "$tmp/again.out" || fail "a second YAML run did not report 'already set'"
+cmp -s "$y" "$tmp/once.yaml" || fail "a second YAML run changed the file"
+grep -v cache_optimistic "$tmp/once.yaml" > "$y"
+cp "$y" "$tmp/odd.yaml"
+if PATH="$tmp/bin:$PATH" sh "$tmp/yaml.sh" > /dev/null 2>&1; then fail "a YAML without cache_optimistic was accepted"; fi
+cmp -s "$y" "$tmp/odd.yaml" || fail "a YAML with an unknown layout was changed"
+
+# The units: the cable unit runs its command from /bin/sh (no program under /etc: noexec), waits for the env file,
+# and the admin socket is FreeBind, so it can bind before tailscale0 has its address.
+for u in hanoip-adguard-cable.service hanoip-adguard-admin.socket hanoip-adguard-admin.service; do
+	[ -f "$pkg/$u" ] || fail "$pkg/$u is missing"
+done
+if grep -h '^ExecStart' "$pkg"/hanoip-adguard-*.service | grep -q '/etc/'; then
+	fail "an AdGuard unit runs something under /etc, which is noexec on Duranium"
+fi
+grep -q '^ConditionPathExists=/etc/hanoip/adguard.env$' "$pkg/hanoip-adguard-cable.service" || fail "the cable unit does not wait for /etc/hanoip/adguard.env"
+grep -q '^FreeBind=yes$' "$pkg/hanoip-adguard-admin.socket" || fail "the admin socket is not FreeBind"
+
+# The package carries the units too, next to adguardhome.service (which it moves to the mainline subpackage, the one that
+# depends on adguardhome): a rebuilt image has them without the install script.
+for u in hanoip-adguard-cable.service hanoip-adguard-admin.socket hanoip-adguard-admin.service; do
+	grep -q "^[[:space:]]*$u\$" "$pkg/APKBUILD" || fail "the APKBUILD does not list $u as a source"
+	grep -Fq "\$pkgdir/etc/systemd/system/$u" "$pkg/APKBUILD" || fail "the APKBUILD does not install $u"
+	sed -n '/^mainline() {/,/^}/p' "$pkg/APKBUILD" | grep -Fq "etc/systemd/system/$u" || fail "the mainline subpackage does not take $u"
+done
+
+[ $bad -eq 0 ] && echo "adguard: ok"
+exit $bad

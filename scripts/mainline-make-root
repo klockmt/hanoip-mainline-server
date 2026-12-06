@@ -118,7 +118,7 @@ mkdir -p $MNT/etc/nftables.d
 cp -a /etc/nftables.d/. $MNT/etc/nftables.d/
 
 chmod 755 $MNT/etc/local.d/*.start $MNT/etc/init.d/hanoip-ml-modem $MNT/etc/init.d/hanoip-ml-charge \
-	$MNT/usr/bin/hanoip-ml-charge $MNT/usr/bin/hanoip-ml-abl-slot $MNT/etc/NetworkManager/dispatcher.d/50-hanoip-ml-chrony
+	$MNT/usr/bin/hanoip-ml-charge $MNT/usr/bin/hanoip-ml-abl-slot $MNT/usr/lib/NetworkManager/dispatcher.d/50-hanoip-ml-chrony
 # The pmOS repository brings eudev, which adds udev to sysinit itself: mdev would fight it over /dev.
 for s in mdev hwdrivers; do chroot $MNT rc-update del $s sysinit >/dev/null 2>&1 || true; done
 for s in devfs dmesg; do chroot $MNT rc-update add $s sysinit >/dev/null; done

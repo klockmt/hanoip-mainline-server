@@ -1,0 +1,8 @@
+[Unit]
+Description=AdGuard Home admin page, forwarded from 127.0.0.1:3000 to the tailnet socket
+Requires=hanoip-adguard-admin.socket
+After=hanoip-adguard-admin.socket
+
+[Service]
+# Plain socket activation (Accept=yes failed on this phone): the socket starts this on the first connection.
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:3000

@@ -38,6 +38,11 @@ done
 # The patches go in with git am, never with default_prepare's patch -p1, so the tree hash can be checked after them;
 # and the server's config options must survive olddefconfig, as in the script.
 echo "$code" | grep -q 'git .*am' || fail "prepare() does not git am the patches"
+# The source tree's git helper runs no automatic gc: a detached gc prunes loose objects while abuild cleans up the tree, and
+# that cleanup then fails on .git/objects (2026-11-29, kernel builds 18:01 and 18:25).
+gl=$(echo "$code" | grep '^_git()')
+case $gl in *gc.auto=0*) ;; *) fail "_git does not set gc.auto=0, so a detached gc can prune during the cleanup" ;; esac
+case $gl in *maintenance.auto=false*) ;; *) fail "_git does not set maintenance.auto=false" ;; esac
 if echo "$code" | grep -qw default_prepare; then fail "default_prepare would apply the patches with patch -p1"; fi
 echo "$code" | grep -qF 'did not survive olddefconfig' || fail "nothing checks that server.config survives olddefconfig"
 
@@ -65,4 +70,35 @@ grep -A1 '^+	if (info->fix.smem_start == 0x9c000000 &&$' "$ml/patches/0121-hanoi
 dts=$ml/patches/0127-hanoip-dts.patch
 grep -qx '^+	dr_mode = "otg";' "$dts" && grep -qx '^+	usb-role-switch;' "$dts" && ! grep -q '^+	dr_mode = "peripheral";' "$dts" ||
 	fail "patch 0127 gives the USB controller dr_mode other than otg, or no usb-role-switch (no host path)"
+# The SM7150 USB 3 PHY has its own tables (patch 0196): the SDM845 ones lack seven writes of the stock tree (2026-11-27, issue #42).
+# Patch 0197 sets SIGDET to the stock SM7150 value 0xba (0xcc came from the SM6150 tree), and patch 0198 keeps the combo mode (0x3)
+# for SM7150 when no DP alternate mode is active. Only the sm7150 compatible uses the new config.
+p=$(ls "$ml"/patches/0196-*.patch 2>/dev/null | head -1)
+[ -n "$p" ] || fail "no patch 0196 (the SM7150 USB 3 tables, issue #42)"
+for w in 'QSERDES_V3_RX_RX_MODE_00, 0x05' 'QSERDES_V3_RX_VGA_CAL_CNTRL2, 0x03' \
+	'QPHY_V3_PCS_LFPS_DET_HIGH_COUNT_VAL, 0x04' 'QPHY_V3_PCS_REFGEN_REQ_CONFIG1, 0x21' 'QPHY_V3_PCS_REFGEN_REQ_CONFIG2, 0x60'; do
+	grep -qF "+	QMP_PHY_INIT_CFG($w)," "$p" || fail "patch 0196 lacks QMP_PHY_INIT_CFG($w)"
+done
+grep -qF '+		.data = &sm7150_usb3dpphy_cfg,' "$p" || fail "patch 0196 does not give the sm7150 compatible its own config"
+p197=$(ls "$ml"/patches/0197-*.patch 2>/dev/null | head -1)
+[ -n "$p197" ] || fail "no patch 0197 (SIGDET for SM7150, issue #42)"
+grep -qx '^-	QMP_PHY_INIT_CFG(QPHY_V3_PCS_RX_SIGDET_LVL, 0xcc),' "$p197" && grep -qx '^+	QMP_PHY_INIT_CFG(QPHY_V3_PCS_RX_SIGDET_LVL, 0xba),' "$p197" ||
+	fail "patch 0197 does not change the SM7150 SIGDET from 0xcc to the stock 0xba"
+p198=$(ls "$ml"/patches/0198-*.patch 2>/dev/null | head -1)
+[ -n "$p198" ] || fail "no patch 0198 (combo mode for SM7150, issue #42)"
+grep -qx '^+	} else if (cfg == &sm7150_usb3dpphy_cfg) {' "$p198" || fail "patch 0198 does not keep the combo mode for SM7150 without DP"
+# The NCM TX timer (issue #2): when ndo_start_xmit() is busy because the TX freelist is empty, the timer must restart, or the
+# NTB stays half-built until it fills (upstream 78585f90, patch 0199).
+p199=$(ls "$ml"/patches/0199-*.patch 2>/dev/null | head -1)
+[ -n "$p199" ] || fail "no patch 0199 (NCM TX timer restart, issue #2)"
+t=$(printf '\t')
+grep -qx "^+${t}${t}if (ret == NETDEV_TX_BUSY) {" "$p199" && grep -qx "^+${t}${t}${t}return HRTIMER_RESTART;" "$p199" ||
+	fail "patch 0199 does not restart the NCM TX timer when ndo_start_xmit() returns NETDEV_TX_BUSY"
+# Hang detectors (2026-12-05: services hung and the kernel logged nothing). A hung task must not panic: the NAS disks
+# can sit in D state for 120 s on spin-up. The hard lockup panics.
+for o in CONFIG_SOFTLOCKUP_DETECTOR=y CONFIG_HARDLOCKUP_DETECTOR=y CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y \
+	CONFIG_DETECT_HUNG_TASK=y CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=120 CONFIG_WQ_WATCHDOG=y; do
+	grep -qx "$o" "$ml/server.config" || fail "server.config lacks $o"
+done
+if grep -q '^CONFIG_BOOTPARAM_HUNG_TASK_PANIC=[^0]' "$ml/server.config"; then fail "a hung task would panic the phone"; fi
 echo "mainline kernel package: ok"

@@ -1,0 +1,100 @@
+#!/usr/bin/python3
+# Keeps AdGuard Home on encrypted upstreams (DNS-over-TLS) and drops it to plain DNS when they stop answering while the
+# plain ones still do, which is what a provider blocking port 853 looks like; once the encrypted ones answer again for
+# UP_AFTER runs in a row it switches back. Each switch is told on Telegram. If nothing answers, the internet is down:
+# no switch, no message. The mode is read from AdGuard's live upstream list: a list that is neither ENC nor PLAIN is a
+# manual choice and is left alone. AdGuard not running (cable out, boot): nothing to do.
+# Run every minute by hanoip-dns-guard.timer, as root (the bot's token is root-only). AdGuard's API needs no login on
+# loopback; an HTTP error (a login set later, a crash) fails the unit, so it shows among the dashboard's failed units
+# instead of guarding nothing in silence. The streak lives in RUN (tmpfs), so a reboot starts it over.
+# DRY_RUN=1 decides as usual but only prints the change and the message (the streak is still kept).
+# The HANOIP_* variables point it at a fake API, state dir and alert command, for tests (scripts/test-dns-guard).
+import json
+import os
+import shlex
+import subprocess
+import urllib.error
+import urllib.request
+
+ENC = ["tls://security.cloudflare-dns.com", "tls://dns.quad9.net"]
+PLAIN = ["1.1.1.2", "9.9.9.9"]
+API = os.environ.get("HANOIP_ADGUARD_API", "http://127.0.0.1:3000")
+RUN = os.environ.get("HANOIP_DNS_GUARD_RUN", "/run/hanoip-dns-guard")
+ALERT = os.environ.get("HANOIP_ALERT_CMD", "timeout 20 /usr/bin/hanoip-bot --alert")
+DOWN_AFTER = 2  # runs in a row with encrypted failing and plain answering
+UP_AFTER = 5  # runs in a row with encrypted answering, so a block that comes and goes does not bounce the setting
+
+
+def api(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(API + path, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        raw = r.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+def answers(upstreams, bootstrap):
+    # AdGuard's own test: one lookup through each upstream, "OK" or the error per upstream. One answering is enough,
+    # because the upstreams are queried in parallel.
+    res = api("/control/test_upstream_dns",
+              {"upstream_dns": upstreams, "bootstrap_dns": bootstrap, "fallback_dns": [], "private_upstream": []})
+    return any(v == "OK" for v in (res or {}).values())
+
+
+def streak(mode, value=None):
+    path = os.path.join(RUN, "streak")
+    if value is None:
+        try:
+            with open(path) as f:
+                m, n = f.read().split()
+            return int(n) if m == mode else 0
+        except (OSError, ValueError):
+            return 0
+    os.makedirs(RUN, exist_ok=True)
+    with open(path, "w") as f:
+        f.write(f"{mode} {value}\n")
+
+
+def switch(upstreams, text):
+    if os.environ.get("DRY_RUN"):
+        print(f"DRY_RUN: would set upstream_dns {upstreams} and send: {text}")
+        return
+    api("/control/dns_config", {"upstream_dns": upstreams})
+    # shortcut: hanoip-bot --alert exits 0 even when Telegram did not take the message, so a lost one is not retried;
+    # the switch to plain only happens while plain DNS (so the internet) works. Retry if the bot ever reports failures.
+    subprocess.run(shlex.split(ALERT) + [text], check=False)
+    print(text)
+
+
+def main():
+    try:
+        info = api("/control/dns_info")
+    except urllib.error.HTTPError:
+        raise  # AdGuard answers but refuses: fail the unit
+    except OSError:  # URLError included
+        return  # AdGuard is not running
+    live = info.get("upstream_dns") or []
+    if live == ENC:
+        mode = "enc"
+    elif live == PLAIN:
+        mode = "plain"
+    else:
+        return
+    boot = info.get("bootstrap_dns") or []  # the request shape AdGuard's own page sends
+    enc_ok = answers(ENC, boot)
+    if mode == "enc":
+        n = 0 if enc_ok or not answers(PLAIN, boot) else streak(mode) + 1
+        if n >= DOWN_AFTER:
+            switch(PLAIN, "DNS: the encrypted servers stopped answering while plain DNS works (port 853 blocked?). "
+                          "AdGuard now uses plain 1.1.1.2 and 9.9.9.9; it goes back by itself when they answer again.")
+            n = 0
+    else:
+        n = streak(mode) + 1 if enc_ok else 0
+        if n >= UP_AFTER:
+            switch(ENC, "DNS: the encrypted servers answer again. AdGuard is back on DNS-over-TLS (Cloudflare and Quad9).")
+            n = 0
+    streak(mode, n)
+
+
+if __name__ == "__main__":
+    main()

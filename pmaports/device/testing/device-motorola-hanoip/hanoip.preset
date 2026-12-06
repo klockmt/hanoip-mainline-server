@@ -19,6 +19,17 @@ enable hanoip-led.service
 enable hanoip-bot.service
 # The status page and its JSON, on the tailnet only (hanoip-dashboard binds to the Tailscale address).
 enable hanoip-dashboard.service
+# The ESP's boot entries for the dashboard (root, reads the names only): the timer starts the oneshot service.
+enable hanoip-boot-entries.timer
+# AdGuard: plain DNS while the encrypted upstreams are blocked (checked every minute), and the cache warm-up that each
+# start of adguardhome pulls in (WantedBy=adguardhome.service).
+enable hanoip-dns-guard.timer
+enable hanoip-dns-warm.service
+# A stalled userspace or a lost network reboots the phone (PID 1's watchdog only covers PID 1), and the black box
+# writes memory and pressure to disk every 30 s, so a hang leaves evidence.
+enable hanoip-watchdog.service
+enable hanoip-blackbox.service
+enable hanoip-sentinel.service
 # A headless server does not need these (the 4.14 ran none of them): mDNS (port 5353), the realtime broker, the userspace OOM
 # killer and a login prompt on a screen that is off. The preset comes before Nura's, so its disable wins.
 enable hanoip-screen-off.service
