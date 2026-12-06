@@ -1,0 +1,144 @@
+#!/usr/bin/python3
+# Writes one line every INTERVAL seconds to LOG, synced to disk at once, with what a hang leaves behind: free memory,
+# zram in use, memory/IO/CPU pressure (PSI some/full, avg10), load, tasks blocked on I/O and their names, and the
+# largest processes. On 2026-12-05 the services stalled with nothing in the journal (it syncs every few minutes and
+# stopped with them); these lines are on disk up to the last one written, so they show whether memory, I/O or a
+# process led up to it. Its memory is locked (mlockall), so a memory squeeze does not page it out first.
+# It also copies the kernel's warnings and worse from /dev/kmsg (the hang detectors' reports among them), at most 50 per
+# round, as "kmsg <level>" lines: journald stalled with the rest on 2026-12-05, and the RAM log (ramoops) does not
+# survive a reboot through U-Boot's EFI reset, warm or cold (2026-12-06).
+# The log rotates at MAX bytes (one old file kept, about ten days in all). Run by hanoip-blackbox.service, as root.
+# The HANOIP_* variables point it at a fake /proc and log and run it once, for tests (scripts/test-blackbox).
+import ctypes
+import errno
+import os
+import stat
+import time
+
+PROC = os.environ.get("HANOIP_PROC", "/proc")
+LOG = os.environ.get("HANOIP_BLACKBOX_LOG", "/var/log/hanoip/blackbox.log")
+INTERVAL = float(os.environ.get("HANOIP_BLACKBOX_INTERVAL", "30"))
+MAX = int(os.environ.get("HANOIP_BLACKBOX_MAX", str(4 << 20)))
+ONCE = os.environ.get("HANOIP_BLACKBOX_ONCE")
+KMSG = os.environ.get("HANOIP_KMSG", "/dev/kmsg")
+
+
+def open_kmsg():
+    try:
+        fd = os.open(KMSG, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    if stat.S_ISCHR(os.fstat(fd).st_mode):
+        os.lseek(fd, 0, os.SEEK_END)  # from now on: the boot's history is in the journal
+    return fd
+
+
+def kernel(fd):
+    # /dev/kmsg gives one "<prio>,<seq>,<usec>,<flags>;<text>" record per read (a test file gives them all at once);
+    # lines starting with a space are key=value continuations. EPIPE: records overwritten meanwhile, read on.
+    out = []
+    while fd is not None and len(out) < 50:
+        try:
+            rec = os.read(fd, 8192)
+        except BlockingIOError:
+            break
+        except OSError as e:
+            if e.errno == errno.EPIPE:
+                continue
+            break
+        if not rec:
+            break
+        for r in rec.decode(errors="replace").splitlines():
+            head, sep, text = r.partition(";")
+            if not sep or r.startswith(" "):
+                continue
+            try:
+                level = int(head.split(",")[0]) & 7
+            except ValueError:
+                continue
+            if level <= 4:
+                out.append(f"kmsg <{level}> {text}")
+    return out[:50]
+
+
+def read(path):
+    with open(os.path.join(PROC, path)) as f:
+        return f.read()
+
+
+def memory():
+    m = {}
+    for line in read("meminfo").splitlines():
+        k, v = line.split(":", 1)
+        m[k] = int(v.split()[0]) // 1024
+    return f"avail={m['MemAvailable']}M swap={m['SwapTotal'] - m['SwapFree']}M"
+
+
+def pressure():
+    out = []
+    for kind in ("memory", "io", "cpu"):
+        try:
+            avg = [line.split()[1].split("=")[1] for line in read(f"pressure/{kind}").splitlines()]
+        except OSError:
+            avg = ["-"]
+        out.append(f"{kind[:3]}={'/'.join(avg)}")
+    return " ".join(out)
+
+
+def processes():
+    sizes, blocked = [], []
+    page = os.sysconf("SC_PAGE_SIZE")
+    for pid in os.listdir(PROC):
+        if not pid.isdigit():
+            continue
+        try:
+            stat = read(f"{pid}/stat")
+            name = stat[stat.index("(") + 1:stat.rindex(")")]
+            if stat[stat.rindex(")") + 2] == "D":
+                blocked.append(name)
+            rss = int(read(f"{pid}/statm").split()[1]) * page >> 20
+        except (OSError, ValueError, IndexError):
+            continue  # gone meanwhile, or a kernel thread
+        if rss:
+            sizes.append((rss, name))
+    top = ",".join(f"{n}:{r}M" for r, n in sorted(sizes, reverse=True)[:4])
+    return f"top={top or '-'} D={','.join(sorted(set(blocked))[:6]) or '-'}"
+
+
+def sample():
+    load = read("loadavg").split()
+    blocked = next((l.split()[1] for l in read("stat").splitlines() if l.startswith("procs_blocked")), "?")
+    up = read("uptime").split(".")[0]
+    when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return f"{when} up={up} {memory()} {pressure()} load={load[0]} run={load[3]} blocked={blocked} {processes()}"
+
+
+def write(lines):
+    if os.path.exists(LOG) and os.path.getsize(LOG) >= MAX:
+        os.replace(LOG, LOG + ".1")
+    with open(LOG, "a") as f:
+        f.write("".join(l + "\n" for l in lines))
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def main():
+    try:
+        ctypes.CDLL(None, use_errno=True).mlockall(3)  # MCL_CURRENT | MCL_FUTURE; not fatal (not root, in tests)
+    except (OSError, AttributeError):
+        pass
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    kmsg = open_kmsg()
+    while True:
+        try:
+            line = sample()
+        except Exception as e:  # a reading that fails is itself evidence: write it and go on
+            line = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} error={type(e).__name__}:{e}"
+        write(kernel(kmsg) + [line])
+        if ONCE:
+            return
+        time.sleep(INTERVAL)
+
+
+if __name__ == "__main__":
+    main()

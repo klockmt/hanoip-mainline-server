@@ -6,7 +6,7 @@
 # image build takes: the EFI kernel (EFI_ZBOOT) as /boot/vmlinuz, the DTB under /boot/dtbs and the modules in /usr.
 pkgname=linux-motorola-hanoip-mainline
 pkgver=7.3
-pkgrel=1
+pkgrel=2
 pkgdesc="Motorola Moto G (60) mainline kernel (Linux 7.3 and this project's patches)"
 arch="aarch64"
 _carch="arm64"
@@ -496,7 +496,7 @@ bd900c2e541ce69b27e1031d626200c4581176d52fac39976f5ae29464ad5ebb52c52c33e49b3b24
 596514b0fc2db48592b412f94e22423d5209c9e4d9f6647d0342bf96ca78e8810ff24ae7aa5c5343933e1726c4b2587256f1670ada285906ba3fc111277267ef  0199-usb-gadget-f_ncm-restart-the-TX-timer-if-the-TX-free.patch
 07e47bed38c3abebe7c4e0e42ce27ec4af60d36da93736f3e1f495199cc86c75e33d33a1daf9ee1582b477944fe00ab9ec5a3f6df11195507453474463ffbac0  0200-power-supply-qcom_qg-report-the-charge-cycle-count.patch
 c4b1aa49449dc80b1b261f5853107791904ce2fdec9f7d5b1d54d2ca6764c9a4b89a107724274f142a51b9bdb4b4bef5a48e69df701f1e8e1f56cc6816489f04  config-7.3-hanoip
-b5a2841687f8fc0efcdca9cbf40986e1a4c29ccd3def54d893e91e2887f8f91e1bcb8786f4e3495e8584ea8ef4c330050db57b6a6aeb95060d8b4cc16c1bda91  server.config
+a020c7ad7f4ddc6cf46401fa737f699834cb0e28bbd5cbab7187516cc8e4d10f1d954a02845ae9ac9f35f37223eb22440205851d321ebd0a9dde9a49feb38821  server.config
 968fdec98e1b098e9f39e9ee9425fbbf5b41f29490be352b34c0497584fecaefbd683ad5abb353844119f621fa49f0145365e2831d51db692a4d04ff44cff659  Kbuild
 98c83d13f693179d1c118b7b361c187ccdc9e684fd78f57fec3b845d11d7204196722bbcbf92e45218f7245265f793346826feccdef03adc241332e7f42aada2  hanoip_mmi_unit_info.c
 "

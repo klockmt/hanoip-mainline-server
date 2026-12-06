@@ -1,0 +1,73 @@
+#!/bin/sh
+# Checks hanoip-blackbox without the phone: one sample from a fake /proc carries memory, zram, pressure, load, the
+# tasks blocked on I/O by name and the largest processes; a reading that fails is written as an error line; the log
+# rotates at its limit; a sample of this machine's real /proc has no error. Also that the package installs, moves and
+# enables it, and that the journal syncs every 30 s (on 2026-12-05 a hang left nothing in either).
+set -eu
+cd "$(dirname "$0")/.."
+pkg=pmaports/device/testing/device-motorola-hanoip
+script=$pkg/hanoip-blackbox
+bad=0
+fail() { echo "FAIL: $*" >&2; bad=1; }
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+p=$dir/proc
+mkdir -p "$p/pressure" "$p/1" "$p/22" "$p/self"
+cat > "$p/meminfo" <<'EOF'
+MemTotal:        3635200 kB
+MemAvailable:     204800 kB
+SwapTotal:       5452800 kB
+SwapFree:        3355648 kB
+EOF
+printf 'some avg10=41.50 avg60=30.00 avg300=9.00 total=1\nfull avg10=38.25 avg60=20.00 avg300=5.00 total=1\n' > "$p/pressure/memory"
+printf 'some avg10=7.00 avg60=1.00 avg300=0.10 total=1\nfull avg10=6.00 avg60=1.00 avg300=0.10 total=1\n' > "$p/pressure/io"
+printf 'some avg10=2.00 avg60=1.00 avg300=0.10 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' > "$p/pressure/cpu"
+echo '9.50 6.00 3.00 4/310 999' > "$p/loadavg"
+printf 'cpu 1 2 3\nprocs_running 4\nprocs_blocked 3\n' > "$p/stat"
+echo '1404.95 9000.00' > "$p/uptime"
+echo '1 (systemd) S 0 1 1' > "$p/1/stat"; echo '5000 2560 100' > "$p/1/statm"
+echo '22 (Ad Guard) D 1 22 22' > "$p/22/stat"; echo '90000 76800 100' > "$p/22/statm"
+log=$dir/log/blackbox.log
+printf '%s\n' '3,900,1404000000,-;INFO: task kworker/u16:2:123 blocked for more than 120 seconds.' \
+	' SUBSYSTEM=block' '6,901,1404000100,-;usb 1-1: new device' '0,902,1404000200,-;watchdog: BUG: soft lockup - CPU#3 stuck for 26s!' \
+	> "$dir/kmsg"
+export HANOIP_PROC=$p HANOIP_BLACKBOX_LOG=$log HANOIP_BLACKBOX_ONCE=1 HANOIP_KMSG=$dir/kmsg
+python3 "$script" || fail "the script failed on the fake /proc"
+line=$(tail -n1 "$log" 2>/dev/null || true)
+page=$(getconf PAGESIZE)
+for want in 'up=1404 ' 'avail=200M ' 'swap=2048M ' 'mem=41.50/38.25 ' 'io=7.00/6.00 ' 'cpu=2.00/0.00 ' 'load=9.50 ' \
+	'run=4/310 ' 'blocked=3 ' "top=Ad Guard:$((76800 * page >> 20))M,systemd:$((2560 * page >> 20))M " 'D=Ad Guard'; do
+	case "$line" in *"$want"*) ;; *) fail "the line lacks '$want': $line" ;; esac
+done
+case "$line" in 20[0-9][0-9]-[01][0-9]-[0-3][0-9]T*Z\ *) ;; *) fail "the line does not start with a UTC time: $line" ;; esac
+# The kernel's warnings and worse come along (the hang detectors' reports), before the sample; info and continuations do not.
+grep -qx 'kmsg <3> INFO: task kworker/u16:2:123 blocked for more than 120 seconds.' "$log" || fail "the hung-task report was not copied"
+grep -qx 'kmsg <0> watchdog: BUG: soft lockup - CPU#3 stuck for 26s!' "$log" || fail "the soft-lockup report was not copied"
+if grep -q 'new device\|SUBSYSTEM' "$log"; then fail "an info record or a continuation line was copied"; fi
+[ "$(grep -c '^kmsg' "$log")" = 2 ] || fail "expected two kmsg lines, got $(grep -c '^kmsg' "$log")"
+export HANOIP_KMSG=$dir/no-kmsg
+
+mv "$p/meminfo" "$p/meminfo.off"
+python3 "$script" || fail "the script died on a missing /proc file"
+tail -n1 "$log" | grep -q ' error=' || fail "a failed reading was not written as an error line"
+mv "$p/meminfo.off" "$p/meminfo"
+
+HANOIP_BLACKBOX_MAX=10 python3 "$script"
+[ -f "$log.1" ] || fail "the log did not rotate at its limit"
+[ "$(wc -l < "$log")" = 1 ] || fail "after the rotation the new log holds $(wc -l < "$log") lines, expected 1"
+
+HANOIP_PROC=/proc python3 "$script"
+tail -n1 "$log" | grep -q ' error=' && fail "a sample of the real /proc failed: $(tail -n1 "$log")"
+
+u=$pkg/hanoip-blackbox.service
+for l in 'ExecStart=/usr/bin/hanoip-blackbox' 'Restart=always' 'LogsDirectory=hanoip' 'OOMScoreAdjust=-900' 'WantedBy=multi-user.target'; do
+	grep -qx "$l" "$u" || fail "$u lacks $l"
+done
+grep -Fq '"$srcdir/hanoip-blackbox" "$pkgdir/usr/bin/hanoip-blackbox"' $pkg/APKBUILD || fail "the APKBUILD does not install the script"
+grep -Fq '"$srcdir/hanoip-blackbox.service" "$pkgdir/etc/systemd/system/hanoip-blackbox.service"' $pkg/APKBUILD || fail "the APKBUILD does not install the unit"
+sed -n '/^mainline() {/,/^}/p' $pkg/APKBUILD | grep -q 'usr/bin/hanoip-blackbox etc/systemd/system/hanoip-blackbox.service' || fail "the mainline subpackage does not take it"
+grep -qx 'enable hanoip-blackbox.service' $pkg/hanoip.preset || fail "the preset does not enable it"
+grep -qx 'SyncIntervalSec=30s' $pkg/hanoip-journald.conf || fail "the journal does not sync every 30 s"
+
+[ $bad -eq 0 ] && echo "blackbox: ok"
+exit $bad

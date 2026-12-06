@@ -1,0 +1,21 @@
+[Unit]
+Description=Reboot the phone when userspace stalls or the network stays down (hanoip-watchdog)
+# PID 1 feeds /dev/watchdog (90-hanoip-watchdog.conf), which only covers a hang of PID 1 itself: on 2026-12-05 the
+# services stalled (AdGuard, Tailscale, journald) while PID 1 kept feeding, and the phone stayed hung until someone
+# pressed the button. The script tells systemd it is alive every 10 s; two stalls of WatchdogSec in a row reboot.
+# A crash is not restarted (Restart=on-watchdog), so a broken script shows as a failed unit, not a reboot loop.
+StartLimitIntervalSec=30min
+StartLimitBurst=2
+StartLimitAction=reboot-force
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/hanoip-watchdog
+NotifyAccess=all
+WatchdogSec=2min
+Restart=on-watchdog
+RestartSec=5
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

@@ -310,8 +310,14 @@ screen. The kernel log is still written; follow it over SSH.
   Not available on the 4.14: WireGuard (use Tailscale), `CFS_BANDWIDTH`, swarm/overlay networks.
 - **Watchdog**: `/dev/watchdog0` is `qcom_wdt` with a 20 s timeout, active (checked 2026-11-12). systemd feeds it: the
   device package sets `RuntimeWatchdogSec=20` (`90-hanoip-watchdog.conf`), and `systemctl show` reports
-  `RuntimeWatchdogUSec=20s` and `WatchdogDevice=/dev/watchdog0`. `hanoip-watchdog`, the 4.14 feeder that also reset the
-  phone when the network was lost, is not in the preset and does not run. The dashboard's watchdog ring reads the sysfs
+  `RuntimeWatchdogUSec=20s` and `WatchdogDevice=/dev/watchdog0`. That only covers a hang of PID 1: on 2026-12-05 the
+  services stalled while PID 1 kept feeding, and the phone stayed hung until someone pressed the button. Since pkgrel 66
+  `hanoip-watchdog.service` runs the 4.14 script under systemd: it sends `WATCHDOG=1` every 10 s (`WatchdogSec=2min`); a
+  stall gets it restarted, a second stall within 30 minutes reboots (`StartLimitAction=reboot-force`), and a gateway
+  silent for 5 minutes reboots as on the 4.14 (at most 3 in a row, none in the first 15 minutes). A crash is not
+  restarted, so a broken script shows as a failed unit instead of a reboot loop. That `WATCHDOG=1` reaches systemd from
+  the script, and that a silent script is killed, was checked on the phone with transient units (2026-12-06). What a
+  hang leaves behind is in **Debugging a hang** below. The dashboard's watchdog ring reads the sysfs
   timeout, so it shows the time since the last feed; its resets count reads `n/a`, because that count is kept by the
   4.14 feeder. A stopped watchdog on Duranium is not tested (open item 4 in [`DURANIUM.md`](DURANIUM.md)).
 - **Kernel modules** load (patch 0010). The module tree has to come from the same build as the running kernel;
@@ -398,10 +404,29 @@ scripts/hanoip-sudo reboot
 
   | Failure | 4.14 server | Duranium (2026-11-12; none of it tested on the phone) |
   |---|---|---|
-  | Userspace hang | `hanoip-watchdog` fed `/dev/watchdog`; the phone reset in about a minute | systemd feeds `qcom_wdt` (20 s); a hang of PID 1 stops the feed, so the hardware resets the phone. A hung service on its own does not |
-  | Network lost (gateway silent for 5 minutes, no USB link) | the watchdog service stopped feeding on purpose, up to 3 resets in a row, and told Telegram after the reset | not covered: no feeder runs |
+  | Userspace hang | `hanoip-watchdog` fed `/dev/watchdog`; the phone reset in about a minute | systemd feeds `qcom_wdt` (20 s); a hang of PID 1 stops the feed, so the hardware resets the phone. A stall of the rest (2026-12-05: PID 1 alive, services hung) is caught by `hanoip-watchdog.service` since pkgrel 66: two stalls of 2 minutes reboot |
+  | Network lost (gateway silent for 5 minutes, no USB link) | the watchdog service stopped feeding on purpose, up to 3 resets in a row, and told Telegram after the reset | `hanoip-watchdog.service` reboots (pkgrel 66), with the same limits and the message after the reset |
   | Kernel hang | no, the Qualcomm watchdog had no device node | `qcom_wdt` is armed and nothing feeds it, so it should reset in about 20 s |
   | sshd down after a boot | not covered | `hanoip-health` reboots after 600 s without sshd and an address; the slot then counts a failed boot. `scripts/test-duranium-boot` covers the script, not the phone |
   | Power cut | not tested | not tested |
 
   On the 4.14, stopping the feeder was safe (the magic close was written); killing it with `kill -9` left the watchdog armed.
+- **Debugging a hang** (pkgrel 66). What survives one, from the most to the least likely to hold its last minutes:
+  - `/var/log/hanoip/blackbox.log` (and `.1`): `hanoip-blackbox` writes a line every 30 s and syncs it at once, with free
+    memory, zram in use, PSI (memory, I/O, CPU: some/full avg10), load, tasks blocked on I/O and their names, and the four
+    largest processes; before each sample it copies the kernel's warnings and worse (`kmsg <level>` lines), so the
+    hang detectors' reports reach the disk even when journald stalls. Its memory is locked and it runs at `Nice=-10`, so it is the last to stall. Rising memory pressure
+    and zram before the end point at memory; blocked tasks and I/O pressure at the disk.
+    `scripts/hanoip-sudo 'tail -n 20 /var/log/hanoip/blackbox.log'`.
+  - The journal of the boot before: `journalctl -b -1`. It now syncs every 30 s (`SyncIntervalSec=30s`), not every
+    5 minutes, so less is lost. `journalctl -b -1 -u hanoip-watchdog` shows a watchdog timeout.
+  - pstore (`/sys/fs/pstore`, archived by `systemd-pstore` to `/var/lib/systemd/pstore`): the kernel has ramoops
+    (4 MiB at `0x9d800000`, console and `/dev/pmsg0`; the console zone only gets what passes `quiet`, errors and worse).
+    It depends on the reset: after a panic it held the oops (`docs/DURANIUM.md`, the fbcon oops of 2026-11-11), after a
+    clean `systemctl reboot` it was empty, and with `/sys/kernel/reboot/mode` set to `warm` too (2026-12-06): the
+    kernel resets through U-Boot's EFI runtime ("Remapping and enabling EFI services"), which ignores the mode. Keeping
+    it would need ramoops moved (the stock recovery's `0xaf000000` survived a reboot) in U-Boot's device tree, which
+    the kernel uses: a new U-Boot in `boot_a`/`boot_b`.
+  - The kernel's hang detectors (kernel `pkgrel 2`): a task in D state for 120 s, a soft or hard CPU lockup and a stalled
+    workqueue print a warning with a backtrace (errors, so they pass `quiet` into the journal and the ramoops console).
+    Only a hard lockup panics; a hung task does not, because the NAS disks can sit in D state that long on spin-up.

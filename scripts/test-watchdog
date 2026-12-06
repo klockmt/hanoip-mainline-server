@@ -11,6 +11,7 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 [ -f "$script" ] || fail "$script is missing"
+unset NOTIFY_SOCKET  # the device mode (4.14) first; the systemd mode is checked below
 
 mkdir -p "$dir/net/usb0" "$dir/net/eth0"
 printf '#!/bin/sh\n[ -e "%s/gw-down" ] && exit 1\nexit 0\n' "$dir" > "$dir/ping"
@@ -80,6 +81,36 @@ rm -f "$dir/dev" "$dir/gw-down"; echo 2000.00 > "$dir/uptime"
 HANOIP_WATCHDOG_INTERVAL=5 sh "$script" & pid=$!
 sleep 0.5; kill -TERM $pid; wait $pid || true
 [ "$(tail -c1 "$dir/dev")" = V ] || fail "TERM did not write the magic close"
+
+# Under systemd (Duranium): PID 1 owns /dev/watchdog, so the script sends WATCHDOG=1 instead and never opens it; a lost
+# network reboots at once (a pause would only trip WatchdogSec). On 2026-12-05 the services hung while PID 1 kept
+# feeding the hardware, and no hanoip-watchdog ran.
+printf '#!/bin/sh\necho "$1" >> "%s/notes"\n' "$dir" > "$dir/notify"
+chmod +x "$dir/notify"
+export HANOIP_NOTIFY_CMD=$dir/notify
+rm -f "$dir/gw-down" "$dir/notes"; rm -rf "$dir/state"
+run 5 NOTIFY_SOCKET=/run/systemd/notify
+[ "$(grep -c '^WATCHDOG=1$' "$dir/notes")" = 5 ] || fail "systemd mode: $(grep -c . "$dir/notes") notes, expected 5 WATCHDOG=1"
+[ ! -e "$dir/dev" ] || fail "systemd mode opened the watchdog device, which PID 1 holds"
+touch "$dir/gw-down"; rm -f "$dir/notes"; rm -rf "$dir/state"
+start=$(date +%s)
+run 10 NOTIFY_SOCKET=/run/systemd/notify HANOIP_WATCHDOG_RESET_WAIT=30
+[ $(($(date +%s) - start)) -lt 20 ] || fail "systemd mode waited before the reboot"
+[ "$(reboots)" = 1 ] || fail "systemd mode, gateway down: expected one reboot"
+[ "$(grep -c . "$dir/notes")" = 3 ] || fail "systemd mode, gateway down: $(grep -c . "$dir/notes") notes, expected 3"
+[ -e "$dir/state/starved" ] || fail "systemd mode: the starve flag was not left for the next boot"
+
+# The unit: systemd restarts a stalled script and reboots on the second stall; a crash is not restarted (no loop).
+u=$pkg/hanoip-watchdog.service
+[ -f "$u" ] || fail "$u is missing"
+for l in 'ExecStart=/usr/bin/hanoip-watchdog' 'NotifyAccess=all' 'WatchdogSec=2min' 'Restart=on-watchdog' \
+	'StartLimitBurst=2' 'StartLimitAction=reboot-force' 'WantedBy=multi-user.target'; do
+	grep -qx "$l" "$u" || fail "$u lacks $l"
+done
+grep -qx 'RuntimeWatchdogSec=20' $pkg/90-hanoip-watchdog.conf || fail "PID 1 no longer feeds the hardware watchdog"
+grep -Fq '"$srcdir/hanoip-watchdog.service" "$pkgdir/etc/systemd/system/hanoip-watchdog.service"' $pkg/APKBUILD || fail "the APKBUILD does not install the unit"
+sed -n '/^mainline() {/,/^}/p' $pkg/APKBUILD | grep -q 'etc/systemd/system/hanoip-watchdog.service' || fail "the mainline subpackage does not take the unit"
+grep -qx 'enable hanoip-watchdog.service' $pkg/hanoip.preset || fail "the preset does not enable the unit"
 
 grep -q '"\$srcdir/hanoip-watchdog" "\$pkgdir/usr/bin/hanoip-watchdog"' $pkg/APKBUILD || fail "the APKBUILD does not install the script"
 grep -q '"\$srcdir/hanoip-watchdog.initd" "\$pkgdir/etc/init.d/hanoip-watchdog"' $pkg/APKBUILD || fail "the APKBUILD does not install the service"

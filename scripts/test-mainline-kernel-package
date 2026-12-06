@@ -94,4 +94,11 @@ p199=$(ls "$ml"/patches/0199-*.patch 2>/dev/null | head -1)
 t=$(printf '\t')
 grep -qx "^+${t}${t}if (ret == NETDEV_TX_BUSY) {" "$p199" && grep -qx "^+${t}${t}${t}return HRTIMER_RESTART;" "$p199" ||
 	fail "patch 0199 does not restart the NCM TX timer when ndo_start_xmit() returns NETDEV_TX_BUSY"
+# Hang detectors (2026-12-05: services hung and the kernel logged nothing). A hung task must not panic: the NAS disks
+# can sit in D state for 120 s on spin-up. The hard lockup panics.
+for o in CONFIG_SOFTLOCKUP_DETECTOR=y CONFIG_HARDLOCKUP_DETECTOR=y CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y \
+	CONFIG_DETECT_HUNG_TASK=y CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=120 CONFIG_WQ_WATCHDOG=y; do
+	grep -qx "$o" "$ml/server.config" || fail "server.config lacks $o"
+done
+if grep -q '^CONFIG_BOOTPARAM_HUNG_TASK_PANIC=[^0]' "$ml/server.config"; then fail "a hung task would panic the phone"; fi
 echo "mainline kernel package: ok"
