@@ -313,11 +313,23 @@ screen. The kernel log is still written; follow it over SSH.
   `RuntimeWatchdogUSec=20s` and `WatchdogDevice=/dev/watchdog0`. That only covers a hang of PID 1: on 2026-12-05 the
   services stalled while PID 1 kept feeding, and the phone stayed hung until someone pressed the button. Since pkgrel 66
   `hanoip-watchdog.service` runs the 4.14 script under systemd: it sends `WATCHDOG=1` every 10 s (`WatchdogSec=2min`); a
-  stall gets it restarted, a second stall within 30 minutes reboots (`StartLimitAction=reboot-force`), and a gateway
+  stall gets it restarted, a second stall within 30 minutes reboots (`StartLimitAction=reboot-immediate` since pkgrel
+  67: `reboot-force` still unmounts and syncs), and a gateway
   silent for 5 minutes reboots as on the 4.14 (at most 3 in a row, none in the first 15 minutes). A crash is not
   restarted, so a broken script shows as a failed unit instead of a reboot loop. That `WATCHDOG=1` reaches systemd from
   the script, and that a silent script is killed, was checked on the phone with transient units (2026-12-06). What a
-  hang leaves behind is in **Debugging a hang** below. The dashboard's watchdog ring reads the sysfs
+  hang leaves behind is in **Debugging a hang** below. On 2026-12-06 that was not enough: the disk stopped completing
+  writes, AdGuard, tailscaled and sshd froze with it, and the script, which only pings the gateway and runs
+  `systemd-notify` (both in memory), kept reporting fine for 1.5 h. `hanoip-sentinel.service` (pkgrel 67) covers it:
+  every 10 s it writes and fsyncs `/var/lib/hanoip/sentinel-alive` in a thread, and when a write has not finished in
+  90 s it writes the reason to the kernel log, lists the blocked tasks (sysrq `w`) and crashes the kernel (sysrq `c`);
+  `90-hanoip-sentinel.conf` sets `kernel.panic=10`, so the phone reboots, and a panic keeps the RAM log. Its memory is
+  locked and that path runs no program from the disk. The same daemon asks AdGuard for a name on `127.0.0.1`, reads
+  sshd's banner (every 30 s: each probe logs a `[preauth]` line) and asks tailscaled's local API for its state; three
+  bad checks restart that service and tell Telegram, and if AdGuard or sshd are still down 3 minutes after the first
+  failure it reboots (crashing the kernel if that reboot hangs). tailscaled only gets restarts: it is also down when
+  the internet is. A restart needs the disk, so for a stalled disk the crash is what brings the services back. Under
+  it, `kernel.hung_task_panic=1` with a 240 s timeout panics on any task blocked that long. The dashboard's watchdog ring reads the sysfs
   timeout, so it shows the time since the last feed; its resets count reads `n/a`, because that count is kept by the
   4.14 feeder. A stopped watchdog on Duranium is not tested (open item 4 in [`DURANIUM.md`](DURANIUM.md)).
 - **Kernel modules** load (patch 0010). The module tree has to come from the same build as the running kernel;
@@ -404,7 +416,8 @@ scripts/hanoip-sudo reboot
 
   | Failure | 4.14 server | Duranium (2026-11-12; none of it tested on the phone) |
   |---|---|---|
-  | Userspace hang | `hanoip-watchdog` fed `/dev/watchdog`; the phone reset in about a minute | systemd feeds `qcom_wdt` (20 s); a hang of PID 1 stops the feed, so the hardware resets the phone. A stall of the rest (2026-12-05: PID 1 alive, services hung) is caught by `hanoip-watchdog.service` since pkgrel 66: two stalls of 2 minutes reboot |
+  | Userspace hang | `hanoip-watchdog` fed `/dev/watchdog`; the phone reset in about a minute | systemd feeds `qcom_wdt` (20 s); a hang of PID 1 stops the feed, so the hardware resets the phone. A stall of `hanoip-watchdog` itself gets it restarted, two reboot. A stalled disk (2026-12-05 and 2026-12-06: PID 1 alive, services hung, `hanoip-watchdog` still fine) is caught by `hanoip-sentinel` since pkgrel 67: kernel crash and reboot after 90 s |
+  | AdGuard, sshd or tailscaled hung or dead | not covered | `hanoip-sentinel` (pkgrel 67) restarts it after three bad checks (30 s; 90 s for sshd) and tells Telegram; AdGuard or sshd still down 3 minutes later reboots |
   | Network lost (gateway silent for 5 minutes, no USB link) | the watchdog service stopped feeding on purpose, up to 3 resets in a row, and told Telegram after the reset | `hanoip-watchdog.service` reboots (pkgrel 66), with the same limits and the message after the reset |
   | Kernel hang | no, the Qualcomm watchdog had no device node | `qcom_wdt` is armed and nothing feeds it, so it should reset in about 20 s |
   | sshd down after a boot | not covered | `hanoip-health` reboots after 600 s without sshd and an address; the slot then counts a failed boot. `scripts/test-duranium-boot` covers the script, not the phone |
@@ -429,4 +442,7 @@ scripts/hanoip-sudo reboot
     the kernel uses: a new U-Boot in `boot_a`/`boot_b`.
   - The kernel's hang detectors (kernel `pkgrel 2`): a task in D state for 120 s, a soft or hard CPU lockup and a stalled
     workqueue print a warning with a backtrace (errors, so they pass `quiet` into the journal and the ramoops console).
-    Only a hard lockup panics; a hung task does not, because the NAS disks can sit in D state that long on spin-up.
+    A hard lockup panics. Since pkgrel 67 a hung task panics too (`kernel.hung_task_panic=1`), with the timeout raised to
+    240 s (`90-hanoip-sentinel.conf`) so a NAS disk spinning up does not; until then a hung task only warned.
+  - `hanoip-sentinel`'s reason line (`hanoip-sentinel: stuck for ...`) and the blocked tasks it lists (sysrq `w`) go to
+    the kernel log just before it crashes the kernel, so they are in pstore after the reboot if the panic kept it.

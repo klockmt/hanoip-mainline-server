@@ -73,6 +73,9 @@ source="
 	hanoip-watchdog.service
 	hanoip-blackbox
 	hanoip-blackbox.service
+	hanoip-sentinel
+	hanoip-sentinel.service
+	hanoip-sentinel.conf
 	hanoip-dashboard
 	hanoip-dashboard.service
 	hanoip-boot-entries
@@ -245,6 +248,10 @@ package() {
 	install -Dm644 "$srcdir/hanoip-watchdog.service" "$pkgdir/etc/systemd/system/hanoip-watchdog.service"
 	install -Dm755 "$srcdir/hanoip-blackbox" "$pkgdir/usr/bin/hanoip-blackbox"
 	install -Dm644 "$srcdir/hanoip-blackbox.service" "$pkgdir/etc/systemd/system/hanoip-blackbox.service"
+	# Restarts AdGuard, sshd or tailscaled when they stop answering, and resets the phone on a stalled disk
+	install -Dm755 "$srcdir/hanoip-sentinel" "$pkgdir/usr/bin/hanoip-sentinel"
+	install -Dm644 "$srcdir/hanoip-sentinel.service" "$pkgdir/etc/systemd/system/hanoip-sentinel.service"
+	install -Dm644 "$srcdir/hanoip-sentinel.conf" "$pkgdir/etc/sysctl.d/90-hanoip-sentinel.conf"
 	install -Dm644 "$srcdir/90-hanoip-path.conf" "$pkgdir/etc/systemd/system.conf.d/90-hanoip-path.conf"
 	install -Dm755 "$srcdir/hanoip-ml-abl-slot" "$pkgdir/usr/bin/hanoip-ml-abl-slot"
 	install -Dm755 "$srcdir/hanoip-ml-charge" "$pkgdir/usr/bin/hanoip-ml-charge"
@@ -379,6 +386,7 @@ mainline() {
 		etc/systemd/system/hanoip-battery.service etc/systemd/system/hanoip-ml-up.service \
 		etc/systemd/system.conf.d/90-hanoip-watchdog.conf etc/systemd/system.conf.d/90-hanoip-path.conf \
 		etc/systemd/system/hanoip-watchdog.service usr/bin/hanoip-blackbox etc/systemd/system/hanoip-blackbox.service \
+		usr/bin/hanoip-sentinel etc/systemd/system/hanoip-sentinel.service etc/sysctl.d/90-hanoip-sentinel.conf \
 		usr/bin/hanoip-efs usr/bin/hanoip-modem-load-modules usr/bin/hanoip-modem-start \
 		usr/bin/hanoip-charge-pre usr/bin/hanoip-usb-net usr/bin/hanoip-ml-slot \
 		usr/bin/hanoip-guard usr/bin/hanoip-deadman usr/bin/hanoip-battery \
@@ -443,6 +451,9 @@ e2718a5060419afccb775e70f07e91cd28df068b59e7712c9d1caa490869726f24655d9e22dc1b8c
 e2afd8ec284296a85ff0fee042d693f40ed46382951b83b40b2491322a55d5827f6b313c51d6694edcfa0a7eac8829eae3a15d15a1bdf5fb73d0a35cbf667982  hanoip-watchdog.service
 f2b7787554884dcc204745d1779bfab3e0ac64e0b8d86d4bb93e6cd9b41e859ffddec076beceb5bcf8c4cb9e6c532faf6fe093d8a9a462db1bd38d47cbc219fe  hanoip-blackbox
 36f542f20a916324dd8395303e3fce0baa65182df81f7703c9fc6e754fb2ca7a745388cbd4f86cb3e43a50d77a29414b3e846d1a1eb7e8d67bc8e1bba188a164  hanoip-blackbox.service
+435319f21ae32a8ac173e80641dbff51a8614f0284202b4f3596fa77e2b790ccc4d38776f1e2a05771cd63181fd346e2afe29e2f90ff53c1face10400eddf72d  hanoip-sentinel
+1a740fb2e04351b8d0136647804739253e0e0db866f4a9666d947b261195fa18f5d80ff1725b3e148b2317842c95f3a586d57ae1bcd7a481dd90f3904e96e734  hanoip-sentinel.service
+56266031dc97b230e732ceecc3241231fee922d84362e7131448097ae25f405e2a5263d60c4f447a45a27851c59cbbf2ef472ddc861044212a16ed87f37fd03c  hanoip-sentinel.conf
 eaecbc7dfda836b9abad7d69abe310b2c237874ae57ab0558e8740aee44663b112ae75804260cb37d84cee07dcf801ce4c3f2999bf8b903011d5e713ce7c8625  hanoip-dashboard
 633788b5dac04f7d7cd287fc6c1cac28eecc42fae6f5670386582c40287737de5980f9c75aefb1ddcab2043de22e908baa6975cf36e4ab16f4db8b379d0ea0f5  hanoip-dashboard.service
 6f615e1603f9090067e49fb94d2e326ecb2ea4f608b1616a8437fdc420d7d0e39098f451b66a7c15b889a027bb459ce0635feb4451832bf3d628da71c6261487  hanoip-boot-entries
@@ -494,7 +505,7 @@ ca85d44d47dfbf71723236f0ddc0d655da6d513584db3ab4b35ccfe98530ee796689bc88c2d59956
 b0bf18d5039d61e5479202ba56670d10cc3d81685a3d19b7690327fcbd7e2062792a389bfbad60a018a66d80a7d05750d6404e9f1852adbf7902c4ac1dbdd511  hanoip-usb-role-watch.service
 c79e4aebf041436c76f62b06e42c860922ee831c0a23ace9111fb96a43fd5ba05aeab49e6a52de1069292a99e842bebc889929a3e4e2d52cf3f4cd3d0013c555  hanoip-usb-recover
 fb545cc61ac690aac8b9065587f3dc5d8e7b938c3ad2820c26e0430ac8f168660be375acf90c252d3febd5c3efb535f6cf48b1641e6be7edc43393c01b425f63  hanoip-usb-recover.service
-b0b907bbc262b70524723de542f2db6e7b78866ba96c209b589c110a8a88678a44d26a44235449a11d8fe0fb03475424e838b24c666fbf3999473ebca964f4fe  hanoip.preset
+f5f7720abb33e495b052c4a7201e3aa58decfc380e7f5b05ebf8f23b9c87bba417647caed114648e2090df629d6602e6cbdb909ba55380b748816fb7f6f4ff10  hanoip.preset
 a7d7f15455264025e1d9d411af7f733ea2d3bace44d3920e3d328b3596bf454494e2e11c83231836f317773b6d7c24517cd7335f305d619f649dcf75621692b0  hanoip-health
 f7a55fa78f777b6bd8f59faed0370ce2a4147db68e41f93136c13384ccee61b9121c3fb02edc2f4515f5ccd18fc5150bd51426ba629e3becd9efbab92fc7a192  hanoip-health.service
 0b2c775e319d7ef348689fab38568468c33b1474ac4f478c0ec889ed102e2e8bcc7f20ee6752d820a761202157196b83a9dd1e6df10419a86fda4756d9143161  hanoip-ethernet-wifi
