@@ -101,10 +101,11 @@ run 10 NOTIFY_SOCKET=/run/systemd/notify HANOIP_WATCHDOG_RESET_WAIT=30
 [ -e "$dir/state/starved" ] || fail "systemd mode: the starve flag was not left for the next boot"
 
 # The unit: systemd restarts a stalled script and reboots on the second stall; a crash is not restarted (no loop).
+# The reboot is reboot-immediate: reboot-force still unmounts and syncs, which never ends on a stalled disk (2026-12-06).
 u=$pkg/hanoip-watchdog.service
 [ -f "$u" ] || fail "$u is missing"
 for l in 'ExecStart=/usr/bin/hanoip-watchdog' 'NotifyAccess=all' 'WatchdogSec=2min' 'Restart=on-watchdog' \
-	'StartLimitBurst=2' 'StartLimitAction=reboot-force' 'WantedBy=multi-user.target'; do
+	'StartLimitBurst=2' 'StartLimitAction=reboot-immediate' 'WantedBy=multi-user.target'; do
 	grep -qx "$l" "$u" || fail "$u lacks $l"
 done
 grep -qx 'RuntimeWatchdogSec=20' $pkg/90-hanoip-watchdog.conf || fail "PID 1 no longer feeds the hardware watchdog"

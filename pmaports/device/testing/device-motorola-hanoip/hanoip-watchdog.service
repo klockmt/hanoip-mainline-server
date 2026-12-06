@@ -6,7 +6,7 @@ Description=Reboot the phone when userspace stalls or the network stays down (ha
 # A crash is not restarted (Restart=on-watchdog), so a broken script shows as a failed unit, not a reboot loop.
 StartLimitIntervalSec=30min
 StartLimitBurst=2
-StartLimitAction=reboot-force
+StartLimitAction=reboot-immediate
 
 [Service]
 Type=simple
