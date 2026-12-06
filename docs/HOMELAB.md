@@ -310,8 +310,14 @@ screen. The kernel log is still written; follow it over SSH.
   Not available on the 4.14: WireGuard (use Tailscale), `CFS_BANDWIDTH`, swarm/overlay networks.
 - **Watchdog**: `/dev/watchdog0` is `qcom_wdt` with a 20 s timeout, active (checked 2026-11-12). systemd feeds it: the
   device package sets `RuntimeWatchdogSec=20` (`90-hanoip-watchdog.conf`), and `systemctl show` reports
-  `RuntimeWatchdogUSec=20s` and `WatchdogDevice=/dev/watchdog0`. `hanoip-watchdog`, the 4.14 feeder that also reset the
-  phone when the network was lost, is not in the preset and does not run. The dashboard's watchdog ring reads the sysfs
+  `RuntimeWatchdogUSec=20s` and `WatchdogDevice=/dev/watchdog0`. That only covers a hang of PID 1: on 2026-12-05 the
+  services stalled while PID 1 kept feeding, and the phone stayed hung until someone pressed the button. Since pkgrel 66
+  `hanoip-watchdog.service` runs the 4.14 script under systemd: it sends `WATCHDOG=1` every 10 s (`WatchdogSec=2min`); a
+  stall gets it restarted, a second stall within 30 minutes reboots (`StartLimitAction=reboot-force`), and a gateway
+  silent for 5 minutes reboots as on the 4.14 (at most 3 in a row, none in the first 15 minutes). A crash is not
+  restarted, so a broken script shows as a failed unit instead of a reboot loop. That `WATCHDOG=1` reaches systemd from
+  the script, and that a silent script is killed, was checked on the phone with transient units (2026-12-06). The
+  dashboard's watchdog ring reads the sysfs
   timeout, so it shows the time since the last feed; its resets count reads `n/a`, because that count is kept by the
   4.14 feeder. A stopped watchdog on Duranium is not tested (open item 4 in [`DURANIUM.md`](DURANIUM.md)).
 - **Kernel modules** load (patch 0010). The module tree has to come from the same build as the running kernel;
@@ -398,8 +404,8 @@ scripts/hanoip-sudo reboot
 
   | Failure | 4.14 server | Duranium (2026-11-12; none of it tested on the phone) |
   |---|---|---|
-  | Userspace hang | `hanoip-watchdog` fed `/dev/watchdog`; the phone reset in about a minute | systemd feeds `qcom_wdt` (20 s); a hang of PID 1 stops the feed, so the hardware resets the phone. A hung service on its own does not |
-  | Network lost (gateway silent for 5 minutes, no USB link) | the watchdog service stopped feeding on purpose, up to 3 resets in a row, and told Telegram after the reset | not covered: no feeder runs |
+  | Userspace hang | `hanoip-watchdog` fed `/dev/watchdog`; the phone reset in about a minute | systemd feeds `qcom_wdt` (20 s); a hang of PID 1 stops the feed, so the hardware resets the phone. A stall of the rest (2026-12-05: PID 1 alive, services hung) is caught by `hanoip-watchdog.service` since pkgrel 66: two stalls of 2 minutes reboot |
+  | Network lost (gateway silent for 5 minutes, no USB link) | the watchdog service stopped feeding on purpose, up to 3 resets in a row, and told Telegram after the reset | `hanoip-watchdog.service` reboots (pkgrel 66), with the same limits and the message after the reset |
   | Kernel hang | no, the Qualcomm watchdog had no device node | `qcom_wdt` is armed and nothing feeds it, so it should reset in about 20 s |
   | sshd down after a boot | not covered | `hanoip-health` reboots after 600 s without sshd and an address; the slot then counts a failed boot. `scripts/test-duranium-boot` covers the script, not the phone |
   | Power cut | not tested | not tested |

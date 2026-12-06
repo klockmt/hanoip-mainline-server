@@ -7,6 +7,10 @@
 # most MAX resets in a row are caused this way (the count goes to zero after HEALTHY good checks in a row), and
 # the phone says on Telegram, when it can, that the watchdog reset it. State is in STATE, which survives a reset.
 # Closing the device without the magic character would leave the watchdog armed, so TERM writes it first.
+# Under systemd (hanoip-watchdog.service sets NOTIFY_SOCKET) PID 1 owns /dev/watchdog (RuntimeWatchdogSec), so this
+# script feeds systemd instead (WATCHDOG=1, WatchdogSec in the unit): when userspace stalls the notes stop, and the
+# unit restarts the script and then reboots the phone. A network that does not come back reboots it at once (there is
+# no device to starve).
 # The HANOIP_* variables override paths and limits, for tests (scripts/test-watchdog).
 # shortcut: the check is one ping to the gateway; upgrade to a second target if a router that drops pings shows up.
 dev=${HANOIP_WATCHDOG_DEV:-/dev/watchdog}
@@ -15,7 +19,9 @@ net=${HANOIP_NET_DIR:-/sys/class/net}
 uptime_file=${HANOIP_UPTIME_FILE:-/proc/uptime}
 ping=${HANOIP_PING_CMD:-ping -c 1 -W 2}
 alert=${HANOIP_ALERT_CMD:-timeout 20 /usr/bin/hanoip-bot --alert}
-reboot=${HANOIP_REBOOT_CMD:-reboot -f}
+systemd=${NOTIFY_SOCKET:+1}
+notify=${HANOIP_NOTIFY_CMD:-systemd-notify}
+if [ -n "$systemd" ]; then reboot=${HANOIP_REBOOT_CMD:-systemctl reboot}; else reboot=${HANOIP_REBOOT_CMD:-reboot -f}; fi
 interval=${HANOIP_WATCHDOG_INTERVAL:-10}
 fails_max=${HANOIP_WATCHDOG_FAILS:-30}
 grace=${HANOIP_WATCHDOG_GRACE:-900}
@@ -33,8 +39,14 @@ if [ -e "$state/starved" ]; then
 	pending="the watchdog reset the phone ($count in a row, at most $max): the network did not come back"
 fi
 
-exec 3>"$dev" || { echo "hanoip-watchdog: cannot open $dev" >&2; exit 1; }
-close() { printf V >&3; exit 0; }
+if [ -n "$systemd" ]; then
+	feed() { $notify WATCHDOG=1 >/dev/null 2>&1; }
+	close() { exit 0; }
+else
+	exec 3>"$dev" || { echo "hanoip-watchdog: cannot open $dev" >&2; exit 1; }
+	feed() { printf x >&3; }
+	close() { printf V >&3; exit 0; }
+fi
 trap close TERM INT
 # sleep in the background so a signal is handled at once, not when the sleep ends
 nap() { sleep "$1" & wait $!; }
@@ -48,7 +60,7 @@ reachable() {
 
 fails=0 good=0 n=0 told=
 while :; do
-	printf x >&3
+	feed
 	up=$(cut -d. -f1 "$uptime_file")
 	if [ "$up" -lt "$grace" ]; then
 		fails=0
@@ -62,9 +74,10 @@ while :; do
 			if [ "$count" -ge "$max" ]; then
 				[ -n "$told" ] || { $alert "the network is down and the watchdog already reset the phone $max times: not resetting again" >/dev/null 2>&1; told=1; }
 			else
-				# stop feeding: the watchdog resets the phone. Reset-wait is the fallback if it does not.
+				# stop feeding: the watchdog resets the phone. Reset-wait is the fallback if it does not. Under
+				# systemd there is nothing to starve, and a pause would only trip WatchdogSec: reboot at once.
 				: > "$state/starved"; sync
-				nap "$wait_reset"
+				[ -n "$systemd" ] || nap "$wait_reset"
 				$reboot
 				exit 0
 			fi
