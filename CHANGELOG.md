@@ -11,6 +11,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ## [Unreleased]
 
 ### Added
+- `hanoip-blackbox` (pkgrel 66) writes a line to `/var/log/hanoip/blackbox.log` every 30 s, synced at once, with free memory, zram, pressure (PSI), load, the tasks blocked on I/O and the largest processes, so a hang leaves evidence on disk (`docs/HOMELAB.md`, "Debugging a hang"). Checked by `scripts/test-blackbox` and with one sample on the phone; not in an image yet (#17).
 - Port 53 (TCP and UDP) on the LAN interfaces `eth*` and `wlan*` for AdGuard Home, in its own firewall fragment (#25).
 - `scripts/adguard-install` sets AdGuard Home up on the phone through `scripts/hanoip-sudo`: the cable unit's env file, the units, the NetworkManager profile, the YAML (cache and `ratelimit` 0) and the enables. Checked without the phone by `scripts/test-adguard`; run on the phone on 2026-12-05, and a reboot with the cable brought AdGuard back by itself (#25).
 - The AdGuard units (`hanoip-adguard-cable.service`, `hanoip-adguard-admin.socket` and `.service`) ship in `device-motorola-hanoip` (pkgrel 63), moved to the mainline subpackage with `adguardhome` (#25).
@@ -24,6 +25,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - `hanoip-dns-guard` (a timer, every minute) keeps AdGuard Home on its DNS-over-TLS upstreams (Cloudflare's malware-blocking resolver and Quad9, queried in parallel) and drops it to plain 1.1.1.2 and 9.9.9.9 when they stop answering while plain DNS works, as a provider blocking port 853 would; it goes back after five good minutes. Each switch is told on Telegram; an internet outage changes nothing. `hanoip-dns-warm` asks AdGuard again for the names of the last 7 days after each start, so its cache (memory only) is warm after a reboot; its queries come from 127.0.0.2, kept out of the query log and statistics. Both ship in `device-motorola-hanoip` (pkgrel 64) and are set up by `scripts/adguard-install` (new steps g and h, which also set AdGuard's fallback servers). Checked by `scripts/test-dns-guard` and `scripts/test-dns-warm` against fakes, and `scripts/test-adguard`; not run on the phone yet (#50).
 
 ### Changed
+- The journal syncs to disk every 30 s, not every 5 minutes, so a hang takes less of it (pkgrel 66, #17).
 - AdGuard's upstream timeout is 3 s, not 10 s: with the encrypted pair blocked, each uncached lookup waited the full timeout before the plain fallback answered. `scripts/adguard-install` sets it (#50).
 - Kernel patches 0196 to 0198 give the SM7150 USB 3 PHY its own tables (the seven writes the SDM845 ones lack), keep its SIGDET at the stock 0xba and keep the combo mode without DP. Built with `scripts/build-mainline-kernel` (198 patches); not booted yet, and the SuperSpeed link to the hub was still in RxDetect with the kernel before them (#42)
 

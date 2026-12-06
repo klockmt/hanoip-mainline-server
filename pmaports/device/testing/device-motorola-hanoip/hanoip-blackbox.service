@@ -1,0 +1,15 @@
+[Unit]
+Description=Write memory, pressure and the largest processes to /var/log/hanoip/blackbox.log every 30 s, synced, for after a hang
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/hanoip-blackbox
+Restart=always
+RestartSec=5
+LogsDirectory=hanoip
+# Keep running while the rest starves: it is what a hang leaves behind.
+Nice=-10
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

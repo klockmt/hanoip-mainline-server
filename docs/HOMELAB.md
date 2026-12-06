@@ -316,8 +316,8 @@ screen. The kernel log is still written; follow it over SSH.
   stall gets it restarted, a second stall within 30 minutes reboots (`StartLimitAction=reboot-force`), and a gateway
   silent for 5 minutes reboots as on the 4.14 (at most 3 in a row, none in the first 15 minutes). A crash is not
   restarted, so a broken script shows as a failed unit instead of a reboot loop. That `WATCHDOG=1` reaches systemd from
-  the script, and that a silent script is killed, was checked on the phone with transient units (2026-12-06). The
-  dashboard's watchdog ring reads the sysfs
+  the script, and that a silent script is killed, was checked on the phone with transient units (2026-12-06). What a
+  hang leaves behind is in **Debugging a hang** below. The dashboard's watchdog ring reads the sysfs
   timeout, so it shows the time since the last feed; its resets count reads `n/a`, because that count is kept by the
   4.14 feeder. A stopped watchdog on Duranium is not tested (open item 4 in [`DURANIUM.md`](DURANIUM.md)).
 - **Kernel modules** load (patch 0010). The module tree has to come from the same build as the running kernel;
@@ -411,3 +411,15 @@ scripts/hanoip-sudo reboot
   | Power cut | not tested | not tested |
 
   On the 4.14, stopping the feeder was safe (the magic close was written); killing it with `kill -9` left the watchdog armed.
+- **Debugging a hang** (pkgrel 66). What survives one, from the most to the least likely to hold its last minutes:
+  - `/var/log/hanoip/blackbox.log` (and `.1`): `hanoip-blackbox` writes a line every 30 s and syncs it at once, with free
+    memory, zram in use, PSI (memory, I/O, CPU: some/full avg10), load, tasks blocked on I/O and their names, and the four
+    largest processes. Its memory is locked and it runs at `Nice=-10`, so it is the last to stall. Rising memory pressure
+    and zram before the end point at memory; blocked tasks and I/O pressure at the disk.
+    `scripts/hanoip-sudo 'tail -n 20 /var/log/hanoip/blackbox.log'`.
+  - The journal of the boot before: `journalctl -b -1`. It now syncs every 30 s (`SyncIntervalSec=30s`), not every
+    5 minutes, so less is lost. `journalctl -b -1 -u hanoip-watchdog` shows a watchdog timeout.
+  - pstore (`/sys/fs/pstore`, archived by `systemd-pstore` to `/var/lib/systemd/pstore`): the kernel has ramoops
+    (4 MiB at `0x9d800000`, console and `/dev/pmsg0`), but it was empty after a clean reboot (2026-12-06), so the RAM is
+    not kept across a reset on this phone and nothing can be read from it yet.
+  - Not there yet: the kernel's hung-task and soft-lockup detectors (`DETECT_HUNG_TASK`, `SOFTLOCKUP_DETECTOR`) are off.
