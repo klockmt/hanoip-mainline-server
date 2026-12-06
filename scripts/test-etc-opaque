@@ -1,0 +1,49 @@
+#!/bin/sh
+# Checks scripts/hanoip-etc-opaque without the phone, on a fake upper and lower /etc: an opaque directory that hides an
+# image file is reported with it; --fix deletes the phone's copies equal to the image's (a link with the same target,
+# a file that differs only in comments), keeps the files only the phone has and a copy that really differs, and clears
+# the opaque mark; DRY_RUN=1 changes nothing; a directory that is not opaque is left alone (2026-12-06: the image's
+# hanoip-boot-entries.timer never ran behind an opaque timers.target.wants).
+set -eu
+cd "$(dirname "$0")/.."
+bad=0
+fail() { echo "FAIL: $*" >&2; bad=1; }
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+u=$dir/upper; l=$dir/lower
+mkdir -p $u/systemd/system/timers.target.wants $u/hanoip $u/systemd/system/plain.d \
+	$l/systemd/system/timers.target.wants $l/hanoip $l/systemd/system/plain.d
+ln -s /etc/systemd/system/a.timer $u/systemd/system/timers.target.wants/a.timer
+ln -s /etc/systemd/system/a.timer $l/systemd/system/timers.target.wants/a.timer
+ln -s /etc/systemd/system/b.timer $l/systemd/system/timers.target.wants/b.timer
+printf '# old comment\n[Unit]\nAfter=x\n' > $u/hanoip/conf; printf '[Unit]\nAfter=x\n' > $l/hanoip/conf
+echo secret > $u/hanoip/telegram.env
+echo mine > $u/hanoip/changed; echo image > $l/hanoip/changed
+echo keep > $u/systemd/system/plain.d/x.conf; echo keep > $l/systemd/system/plain.d/x.conf
+if ! setfattr -n user.overlay.opaque -v y $u/systemd/system/timers.target.wants 2>/dev/null &&
+	! python3 -c 'import os,sys; os.setxattr(sys.argv[1], "user.overlay.opaque", b"y")' $u/systemd/system/timers.target.wants; then
+	echo "test-etc-opaque: this filesystem has no user xattrs, skipped"; exit 0
+fi
+python3 -c 'import os,sys; os.setxattr(sys.argv[1], "user.overlay.opaque", b"y")' $u/hanoip
+export HANOIP_ETC_LOCAL=1 HANOIP_ETC_UPPER=$u HANOIP_ETC_LOWER=$l HANOIP_ETC_ATTR=user.overlay.opaque
+
+out=$(scripts/hanoip-etc-opaque)
+echo "$out" | grep -q '^opaque /etc/systemd/system/timers.target.wants: hides b.timer; same as the image: a.timer$' || fail "the hidden timer is not reported: $out"
+echo "$out" | grep -q '^opaque /etc/hanoip: hides nothing yet; same as the image: conf$' || fail "/etc/hanoip is not reported right: $out"
+echo "$out" | grep -q 'plain.d' && fail "a directory that is not opaque was reported"
+[ -L $u/systemd/system/timers.target.wants/a.timer ] || fail "a report without --fix deleted a file"
+
+DRY_RUN=1 scripts/hanoip-etc-opaque --fix > /dev/null
+[ -L $u/systemd/system/timers.target.wants/a.timer ] || fail "DRY_RUN=1 --fix deleted a file"
+
+scripts/hanoip-etc-opaque --fix | grep -q '^cleared 2; reboot' || fail "--fix did not say it cleared two directories"
+[ -e $u/systemd/system/timers.target.wants/a.timer ] && fail "--fix kept a link equal to the image's"
+[ -e $u/hanoip/conf ] && fail "--fix kept a file that differs only in comments"
+[ -f $u/hanoip/telegram.env ] || fail "--fix deleted a file only the phone has"
+[ -f $u/hanoip/changed ] || fail "--fix deleted a copy that really differs from the image's"
+[ -f $u/systemd/system/plain.d/x.conf ] || fail "--fix touched a directory that is not opaque"
+python3 -c 'import os,sys; os.getxattr(sys.argv[1], "user.overlay.opaque")' $u/hanoip 2>/dev/null && fail "--fix left the opaque mark"
+[ "$(scripts/hanoip-etc-opaque)" = "no opaque directory in the /etc overlay" ] || fail "after --fix it still reports opaque directories"
+
+[ $bad -eq 0 ] && echo "etc-opaque: ok"
+exit $bad

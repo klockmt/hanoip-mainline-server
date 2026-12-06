@@ -394,6 +394,10 @@ scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate update'   # writes the f
 scripts/hanoip-sudo reboot
 ```
 
+After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in the /etc overlay". `/etc` is an overlay
+(the image's confext below, the phone's changes in `/var/lib/extensions.mutable/etc`); a directory first created on the
+phone where the image had none hides that directory in every later image. `--fix` clears it (then reboot).
+
 - The new image goes to the **free** slot; the installed one stays as the fallback (`26111103` is the fallback for
   `26111201`). Judge the slot by `/usr/bin/hanoip-ml-abl-slot`, not `/proc/cmdline` (which always says `_a`).
 - A flash of `boot`, `vendor_boot` or `userdata` is not part of an update. `userdata` is written only from the rescue
