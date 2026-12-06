@@ -1,0 +1,103 @@
+From ce44ca348261a50adf188d3f757f7e50df120197 Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sun, 29 Nov 2026 00:52:51 -0300
+Subject: [PATCH 2/3] DEBUG, not for the repo: HANOIP-DBG wider dump (COM reset
+ and power-down, PCS reset/start, ordering markers, powered guard)
+
+---
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 32 ++++++++++++++++++++++-
+ 1 file changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index 8d70696a8..4c011b050 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -2653,6 +2653,7 @@ struct qmp_combo {
+ 	int init_count;
+ 	struct delayed_work hanoip_dbg; /* HANOIP-DBG */
+ 	int hanoip_dbg_left; /* HANOIP-DBG */
++	bool hanoip_powered; /* HANOIP-DBG */
+ 	enum qmpphy_mode qmpphy_mode;
+ 
+ 	struct phy *usb_phy;
+@@ -4119,6 +4120,8 @@ static int qmp_combo_com_init(struct qmp_combo *qmp, bool force)
+ {
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 	void __iomem *com = qmp->com;
++
++	dev_info(qmp->dev, "HANOIP-DBG com_init force=%d\n", force); /* HANOIP-DBG */
+ 	void __iomem *aon_toggle;
+ 	int ret;
+ 	u32 val;
+@@ -4330,12 +4333,23 @@ static int qmp_combo_dp_power_off(struct phy *phy)
+ static void qmp_combo_hanoip_dbg_work(struct work_struct *work)
+ {
+ 	struct qmp_combo *qmp = container_of(to_delayed_work(work), struct qmp_combo, hanoip_dbg);
++	const struct qmp_phy_cfg *cfg = qmp->cfg;
++
++	/* off between power_off and the next power_on: reading the block then could hang the bus */
++	if (!qmp->hanoip_powered)
++		return;
+ 
+ 	dev_info(qmp->dev, "HANOIP-DBG left=%d mode=%d orient=%d typec_ctrl=%#x phy_mode=%#x pcs_status=%#x\n",
+ 		 qmp->hanoip_dbg_left, qmp->qmpphy_mode, qmp->orientation,
+ 		 readl(qmp->com + QPHY_V3_DP_COM_TYPEC_CTRL),
+ 		 readl(qmp->com + QPHY_V3_DP_COM_PHY_MODE_CTRL),
+-		 readl(qmp->pcs + qmp->cfg->regs[QPHY_PCS_STATUS]));
++		 readl(qmp->pcs + cfg->regs[QPHY_PCS_STATUS]));
++	dev_info(qmp->dev, "HANOIP-DBG2 com_rst_ovrd=%#x com_pwrdn=%#x pcs_sw_reset=%#x pcs_start=%#x pcs_pwrdn=%#x\n",
++		 readl(qmp->com + QPHY_V3_DP_COM_RESET_OVRD_CTRL),
++		 readl(qmp->com + QPHY_V3_DP_COM_POWER_DOWN_CTRL),
++		 readl(qmp->pcs + cfg->regs[QPHY_SW_RESET]),
++		 readl(qmp->pcs + cfg->regs[QPHY_START_CTRL]),
++		 readl(qmp->pcs + cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL]));
+ 
+ 	if (--qmp->hanoip_dbg_left > 0)
+ 		schedule_delayed_work(&qmp->hanoip_dbg, msecs_to_jiffies(500));
+@@ -4391,6 +4405,8 @@ static int qmp_combo_usb_power_on(struct phy *phy)
+ 	}
+ 
+ 	/* HANOIP-DBG */
++	qmp->hanoip_powered = true; /* HANOIP-DBG */
++	dev_info(qmp->dev, "HANOIP-DBG power_on\n"); /* HANOIP-DBG */
+ 	qmp->hanoip_dbg_left = 60;
+ 	schedule_delayed_work(&qmp->hanoip_dbg, msecs_to_jiffies(100));
+ 	return 0;
+@@ -4406,6 +4422,8 @@ static int qmp_combo_usb_power_off(struct phy *phy)
+ 	struct qmp_combo *qmp = phy_get_drvdata(phy);
+ 
+ 	cancel_delayed_work_sync(&qmp->hanoip_dbg); /* HANOIP-DBG */
++	qmp->hanoip_powered = false; /* HANOIP-DBG */
++	dev_info(qmp->dev, "HANOIP-DBG power_off\n"); /* HANOIP-DBG */
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 
+ 	/* PHY reset */
+@@ -4909,6 +4927,12 @@ static int qmp_combo_typec_switch_set(struct typec_switch_dev *sw,
+ 				      enum typec_orientation orientation)
+ {
+ 	struct qmp_combo *qmp = typec_switch_get_drvdata(sw);
++
++	dev_info(qmp->dev, "HANOIP-DBG switch_set orient=%d powered=%d\n", orientation, qmp->hanoip_powered); /* HANOIP-DBG */
++	if (qmp->hanoip_powered) { /* HANOIP-DBG: re-arm so a live PHY is sampled after the reconfiguration */
++		qmp->hanoip_dbg_left = 60;
++		schedule_delayed_work(&qmp->hanoip_dbg, msecs_to_jiffies(100));
++	}
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 
+ 	if (orientation == qmp->orientation || orientation == TYPEC_ORIENTATION_NONE)
+@@ -4937,6 +4961,12 @@ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_s
+ {
+ 	struct qmp_combo *qmp = typec_mux_get_drvdata(mux);
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
++
++	dev_info(qmp->dev, "HANOIP-DBG mux_set state=%lu powered=%d\n", state->mode, qmp->hanoip_powered); /* HANOIP-DBG */
++	if (qmp->hanoip_powered) { /* HANOIP-DBG */
++		qmp->hanoip_dbg_left = 60;
++		schedule_delayed_work(&qmp->hanoip_dbg, msecs_to_jiffies(100));
++	}
+ 	enum qmpphy_mode new_mode;
+ 	unsigned int svid;
+ 
+-- 
+2.56.1
+

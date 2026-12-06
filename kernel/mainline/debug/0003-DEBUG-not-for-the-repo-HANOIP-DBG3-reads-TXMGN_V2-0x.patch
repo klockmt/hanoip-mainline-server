@@ -1,0 +1,26 @@
+From 67520132ef2f74c1c153e556d739e905591fc34c Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sun, 29 Nov 2026 01:10:59 -0300
+Subject: [PATCH 3/3] DEBUG, not for the repo: HANOIP-DBG3 reads TXMGN_V2
+ (0x014) next to PCS_STATUS (0x174)
+
+---
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index 4c011b050..c57adc5dd 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -4350,6 +4350,8 @@ static void qmp_combo_hanoip_dbg_work(struct work_struct *work)
+ 		 readl(qmp->pcs + cfg->regs[QPHY_SW_RESET]),
+ 		 readl(qmp->pcs + cfg->regs[QPHY_START_CTRL]),
+ 		 readl(qmp->pcs + cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL]));
++	dev_info(qmp->dev, "HANOIP-DBG3 txmgn_v2=%#x pcs_status_at_0x174=%#x\n", /* 0x014 vs 0x174: tells a status from an echo */
++		 readl(qmp->pcs + QPHY_V3_PCS_TXMGN_V2), readl(qmp->pcs + QPHY_V3_PCS_PCS_STATUS));
+ 
+ 	if (--qmp->hanoip_dbg_left > 0)
+ 		schedule_delayed_work(&qmp->hanoip_dbg, msecs_to_jiffies(500));
+-- 
+2.56.1
+
