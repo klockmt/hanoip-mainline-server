@@ -1,0 +1,17 @@
+[Unit]
+Description=Restart AdGuard Home, sshd or tailscaled when they stop answering, and reset the phone when the disk stalls (hanoip-sentinel)
+After=adguardhome.service sshd.service tailscaled.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/hanoip-sentinel
+WatchdogSec=1min
+Restart=always
+RestartSec=5
+StateDirectory=hanoip
+# It must outlive everything it watches.
+Nice=-10
+OOMScoreAdjust=-1000
+
+[Install]
+WantedBy=multi-user.target

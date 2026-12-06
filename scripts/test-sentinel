@@ -1,0 +1,129 @@
+#!/bin/sh
+# Checks hanoip-sentinel without the phone, against fake AdGuard (UDP DNS), sshd (banner) and tailscaled (local API on
+# a unix socket):
+# - all answering: no restart, no reboot, the alive file is written;
+# - AdGuard and sshd silent: each is restarted after three bad checks and told on Telegram, then a reboot is asked,
+#   and when that reboot never comes the kernel is crashed (sysrq w then c); tailscaled down only gets restarts;
+# - a write that never finishes (a FIFO with no reader stands for the stalled disk of 2026-12-06): sysrq w then c,
+#   with the reason in the kernel log, and systemd's watchdog is no longer fed.
+# Also the unit, the sysctl file, the package install, the move to the mainline subpackage and the preset.
+set -eu
+cd "$(dirname "$0")/.."
+pkg=pmaports/device/testing/device-motorola-hanoip
+script=$pkg/hanoip-sentinel
+bad=0
+fail() { echo "FAIL: $*" >&2; bad=1; }
+dir=$(mktemp -d)
+trap 'kill $fakes 2>/dev/null || true; rm -rf "$dir"' EXIT
+
+cat > "$dir/log-cmd" <<EOF
+#!/bin/sh
+echo "\$*" >> "$dir/calls"
+EOF
+chmod +x "$dir/log-cmd"
+
+# One process serves the three fakes; it writes the ports it took to $dir/ports. "ts=down" makes tailscaled say Stopped.
+cat > "$dir/fakes.py" <<'EOF'
+import http.server, os, socket, socketserver, sys, threading
+d, ts_state = sys.argv[1], sys.argv[2]
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", 0))
+t = socket.socket(); t.bind(("127.0.0.1", 0)); t.listen(8)
+def dns():
+    while True:
+        q, a = u.recvfrom(512); u.sendto(q[:2] + b"\x81\x82" + q[4:], a)
+def ssh():
+    while True:
+        c, _ = t.accept(); c.sendall(b"SSH-2.0-fake\r\n"); c.close()
+class H(http.server.BaseHTTPRequestHandler):
+    def address_string(self): return "unix"
+    def log_message(self, *a): pass
+    def do_GET(self):
+        body = ('{"BackendState": "%s"}' % ("Running" if ts_state == "up" else "Stopped")).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+class S(socketserver.ThreadingMixIn, socketserver.UnixStreamServer): daemon_threads = True
+s = S(os.path.join(d, "ts.sock"), H)
+threading.Thread(target=dns, daemon=True).start(); threading.Thread(target=ssh, daemon=True).start()
+open(os.path.join(d, "ports"), "w").write(f"{u.getsockname()[1]} {t.getsockname()[1]}\n")
+s.serve_forever()
+EOF
+
+run() {  # run <rounds> [VAR=value ...]: one sentinel run with fast timings, fresh logs
+	rounds=$1; shift
+	: > "$dir/calls"; : > "$dir/kmsg"; : > "$dir/sysrq"
+	env HANOIP_SENTINEL_FILE="$dir/alive" HANOIP_SYSRQ="$dir/sysrq" HANOIP_KMSG="$dir/kmsg" \
+		HANOIP_SENTINEL_TS_SOCK="$dir/ts.sock" HANOIP_SYSTEMCTL="$dir/log-cmd systemctl" \
+		HANOIP_ALERT_CMD="$dir/log-cmd alert" HANOIP_SENTINEL_STEP=0.05 HANOIP_SENTINEL_GRACE=0 \
+		HANOIP_SENTINEL_STALL=0.5 HANOIP_SENTINEL_GIVEUP=0.6 HANOIP_SENTINEL_ROUNDS="$rounds" \
+		HANOIP_SENTINEL_DNS_PORT="$dns_port" HANOIP_SENTINEL_SSH_PORT="$ssh_port" "$@" \
+		timeout 20 python3 "$script" || fail "the script failed or hung ($*)"
+	sleep 0.3  # let the last background commands write their lines
+}
+
+python3 "$dir/fakes.py" "$dir" up & fakes=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$dir/ports" ] && [ -S "$dir/ts.sock" ] && break; sleep 0.2; done
+read -r dns_port ssh_port < "$dir/ports"
+
+# All answering.
+run 9
+[ -s "$dir/alive" ] || fail "the alive file was not written"
+[ -s "$dir/calls" ] && fail "a healthy round restarted or alerted: $(tr '\n' ';' < "$dir/calls")"
+[ -s "$dir/sysrq" ] && fail "a healthy round touched sysrq"
+
+# AdGuard and sshd silent (ports with nothing behind them).
+free=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+run 40 HANOIP_SENTINEL_DNS_PORT="$free" HANOIP_SENTINEL_SSH_PORT="$free"
+for want in 'systemctl restart adguardhome' 'systemctl restart sshd' 'systemctl reboot'; do
+	grep -qx "$want" "$dir/calls" || fail "AdGuard and sshd down: no '$want' in $(tr '\n' ';' < "$dir/calls")"
+done
+grep -q '^alert adguardhome parou de responder' "$dir/calls" || fail "the AdGuard restart was not told on Telegram"
+[ "$(grep -c '^systemctl restart adguardhome$' "$dir/calls")" = 1 ] || fail "AdGuard was restarted more than once before the reboot"
+case $(cat "$dir/sysrq") in wc*) ;; *) fail "the reboot that never came did not crash the kernel (sysrq: '$(cat "$dir/sysrq")')" ;; esac
+grep -q 'tailscaled' "$dir/calls" && fail "tailscaled was touched while it answered"
+
+# tailscaled down: restarts only, never a reboot.
+kill $fakes; wait $fakes 2>/dev/null || true; rm -f "$dir/ts.sock" "$dir/ports"
+python3 "$dir/fakes.py" "$dir" down & fakes=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$dir/ports" ] && [ -S "$dir/ts.sock" ] && break; sleep 0.2; done
+read -r dns_port ssh_port < "$dir/ports"
+run 30
+grep -qx 'systemctl restart tailscaled' "$dir/calls" || fail "tailscaled down was not restarted"
+grep -qx 'systemctl reboot' "$dir/calls" && fail "tailscaled down asked for a reboot"
+[ -s "$dir/sysrq" ] && fail "tailscaled down touched sysrq"
+
+# A stalled disk: the write blocks on a FIFO with no reader.
+mkfifo "$dir/stuck"
+run 20 HANOIP_SENTINEL_FILE="$dir/stuck" NOTIFY_SOCKET="$dir/notify.sock" &
+r=$!
+python3 - "$dir/notify.sock" > "$dir/notes" <<'EOF' &
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); s.bind(sys.argv[1]); s.settimeout(3)
+try:
+    while True: print(s.recv(64).decode())
+except OSError: pass
+EOF
+n=$!
+wait $r; wait $n || true
+case $(cat "$dir/sysrq") in wc*) ;; *) fail "a stalled write did not crash the kernel (sysrq: '$(cat "$dir/sysrq")')" ;; esac
+grep -q 'hanoip-sentinel: stuck for' "$dir/kmsg" || fail "the reason was not written to the kernel log"
+grep -qx READY=1 "$dir/notes" || fail "the stall run never told systemd it was ready"
+first=$(grep -n WATCHDOG=1 "$dir/notes" | wc -l)
+[ "$first" -lt 19 ] || fail "systemd's watchdog was fed in every round of a stalled disk ($first notes)"
+exec 3<>"$dir/stuck"; exec 3>&-  # free the blocked writer thread
+
+u=$pkg/hanoip-sentinel.service
+for l in 'Type=notify' 'ExecStart=/usr/bin/hanoip-sentinel' 'WatchdogSec=1min' 'Restart=always' 'OOMScoreAdjust=-1000' 'WantedBy=multi-user.target'; do
+	grep -qx "$l" "$u" || fail "$u lacks $l"
+done
+for l in 'kernel.hung_task_timeout_secs = 240' 'kernel.hung_task_panic = 1' 'kernel.panic = 10'; do grep -qx "$l" $pkg/hanoip-sentinel.conf || fail "hanoip-sentinel.conf lacks $l"; done
+for f in 'hanoip-sentinel" "$pkgdir/usr/bin/hanoip-sentinel"' 'hanoip-sentinel.service" "$pkgdir/etc/systemd/system/hanoip-sentinel.service"' \
+	'hanoip-sentinel.conf" "$pkgdir/etc/sysctl.d/90-hanoip-sentinel.conf"'; do
+	grep -Fq "\"\$srcdir/$f" $pkg/APKBUILD || fail "the APKBUILD does not install $f"
+done
+m=$(sed -n '/^mainline() {/,/^}/p' $pkg/APKBUILD)
+for f in usr/bin/hanoip-sentinel etc/systemd/system/hanoip-sentinel.service etc/sysctl.d/90-hanoip-sentinel.conf; do
+	echo "$m" | grep -q "$f" || fail "the mainline subpackage does not take $f"
+done
+grep -qx 'enable hanoip-sentinel.service' $pkg/hanoip.preset || fail "the preset does not enable it"
+
+[ $bad -eq 0 ] && echo "sentinel: ok"
+exit $bad
