@@ -420,6 +420,9 @@ scripts/hanoip-sudo reboot
   - The journal of the boot before: `journalctl -b -1`. It now syncs every 30 s (`SyncIntervalSec=30s`), not every
     5 minutes, so less is lost. `journalctl -b -1 -u hanoip-watchdog` shows a watchdog timeout.
   - pstore (`/sys/fs/pstore`, archived by `systemd-pstore` to `/var/lib/systemd/pstore`): the kernel has ramoops
-    (4 MiB at `0x9d800000`, console and `/dev/pmsg0`), but it was empty after a clean reboot (2026-12-06), so the RAM is
-    not kept across a reset on this phone and nothing can be read from it yet.
-  - Not there yet: the kernel's hung-task and soft-lockup detectors (`DETECT_HUNG_TASK`, `SOFTLOCKUP_DETECTOR`) are off.
+    (4 MiB at `0x9d800000`, console and `/dev/pmsg0`; the console zone only gets what passes `quiet`, errors and worse).
+    It depends on the reset: after a panic it held the oops (`docs/DURANIUM.md`, the fbcon oops of 2026-11-11), after a
+    clean `systemctl reboot` (`/sys/kernel/reboot/mode` is `cold`, a PSCI system reset) it was empty (2026-12-06).
+  - The kernel's hang detectors (kernel `pkgrel 2`): a task in D state for 120 s, a soft or hard CPU lockup and a stalled
+    workqueue print a warning with a backtrace (errors, so they pass `quiet` into the journal and the ramoops console).
+    Only a hard lockup panics; a hung task does not, because the NAS disks can sit in D state that long on spin-up.
