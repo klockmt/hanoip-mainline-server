@@ -1,0 +1,58 @@
+#!/bin/sh
+# Lists, and with --fix clears, the opaque directories of the phone's /etc overlay.
+# Duranium's /etc is an overlay: the image's confext below, the phone's changes in /var/lib/extensions.mutable/etc on
+# top. A directory created on the phone where the image had none at the time (systemctl enable, scripts/adguard-install,
+# a file put there by hand) is made opaque by overlayfs, and from then on it hides whatever a later image brings into
+# that directory: on 2026-12-06 hanoip-boot-entries.timer, enabled by the image since pkgrel 62, had never run, because
+# timers.target.wants was opaque since AdGuard's guard timer was enabled by hand on 2026-12-05.
+# Without --fix it only reports, per opaque directory, the image's files it hides and the phone's copies that equal
+# the image's (comment lines aside). --fix deletes those copies and clears the opaque mark; files only the phone has
+# (secrets, sysupdate drop-ins, local rules) stay. The overlay reads the change at the next boot: reboot afterwards.
+# Runs on the phone through scripts/hanoip-sudo. HANOIP_ETC_LOCAL=1 runs it here instead, on HANOIP_ETC_UPPER and
+# HANOIP_ETC_LOWER with HANOIP_ETC_ATTR (user.overlay.opaque, which a normal user can set), for scripts/test-etc-opaque.
+set -eu
+cd "$(dirname "$0")/.."
+fix=0
+case "${1:-}" in --fix) fix=1 ;; "") ;; *) echo "usage: $0 [--fix]" >&2; exit 2 ;; esac
+[ "${DRY_RUN:-0}" = 1 ] && fix=0
+
+py=$(cat <<'EOF'
+import os, sys
+upper, lower, attr, fix = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+def body(p):
+    with open(p, "rb") as f:
+        return [l for l in f.read().splitlines() if l.strip() and not l.lstrip().startswith(b"#")]
+def same(u, l):
+    if os.path.islink(u) or os.path.islink(l):
+        return os.path.islink(u) and os.path.islink(l) and os.readlink(u) == os.readlink(l)
+    return os.path.isfile(u) and os.path.isfile(l) and body(u) == body(l)
+found = 0
+for d, dirs, files in os.walk(upper):
+    try:
+        if os.getxattr(d, attr, follow_symlinks=False) != b"y":
+            continue
+    except OSError:
+        continue
+    found += 1
+    rel = os.path.relpath(d, upper)
+    low = os.path.join(lower, rel)
+    names = set(os.listdir(d))
+    hidden = sorted(set(os.listdir(low)) - names) if os.path.isdir(low) else []
+    dup = sorted(n for n in names if os.path.lexists(os.path.join(low, n)) and same(os.path.join(d, n), os.path.join(low, n)))
+    print(f"opaque /etc/{rel}: hides {', '.join(hidden) or 'nothing yet'}; same as the image: {', '.join(dup) or 'none'}")
+    if fix:
+        for n in dup:
+            os.remove(os.path.join(d, n))
+        os.removexattr(d, attr, follow_symlinks=False)
+if not found:
+    print("no opaque directory in the /etc overlay")
+elif fix:
+    print(f"cleared {found}; reboot so the overlay shows the image's files again")
+EOF
+)
+
+if [ "${HANOIP_ETC_LOCAL:-0}" = 1 ]; then
+	exec python3 -c "$py" "$HANOIP_ETC_UPPER" "$HANOIP_ETC_LOWER" "${HANOIP_ETC_ATTR:-user.overlay.opaque}" "$fix"
+fi
+b=$(printf '%s' "$py" | base64 -w0)
+scripts/hanoip-sudo "echo $b | base64 -d > /run/hanoip-etc-opaque.py && python3 /run/hanoip-etc-opaque.py /var/lib/extensions.mutable/etc /usr/lib/confexts/duranium-base-config/etc trusted.overlay.opaque $fix; rc=\$?; rm -f /run/hanoip-etc-opaque.py; exit \$rc"
