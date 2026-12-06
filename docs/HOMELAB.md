@@ -435,7 +435,7 @@ scripts/hanoip-sudo reboot
     5 minutes, so less is lost. `journalctl -b -1 -u hanoip-watchdog` shows a watchdog timeout.
   - pstore (`/sys/fs/pstore`, archived by `systemd-pstore` to `/var/lib/systemd/pstore`): the kernel has ramoops
     (4 MiB at `0x9d800000`, console and `/dev/pmsg0`; the console zone only gets what passes `quiet`, errors and worse).
-    It depends on the reset: after a panic it held the oops (`docs/DURANIUM.md`, the fbcon oops of 2026-11-11), after a
+    It depends on the reset: after a panic it held the oops once (`docs/DURANIUM.md`, the fbcon oops of 2026-11-11) but not after the sysrq panic of 2026-12-06 (the journal had it, the disk being fine), after a
     clean `systemctl reboot` it was empty, and with `/sys/kernel/reboot/mode` set to `warm` too (2026-12-06): the
     kernel resets through U-Boot's EFI runtime ("Remapping and enabling EFI services"), which ignores the mode. Keeping
     it would need ramoops moved (the stock recovery's `0xaf000000` survived a reboot) in U-Boot's device tree, which
