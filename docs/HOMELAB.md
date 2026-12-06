@@ -414,7 +414,8 @@ scripts/hanoip-sudo reboot
 - **Debugging a hang** (pkgrel 66). What survives one, from the most to the least likely to hold its last minutes:
   - `/var/log/hanoip/blackbox.log` (and `.1`): `hanoip-blackbox` writes a line every 30 s and syncs it at once, with free
     memory, zram in use, PSI (memory, I/O, CPU: some/full avg10), load, tasks blocked on I/O and their names, and the four
-    largest processes. Its memory is locked and it runs at `Nice=-10`, so it is the last to stall. Rising memory pressure
+    largest processes; before each sample it copies the kernel's warnings and worse (`kmsg <level>` lines), so the
+    hang detectors' reports reach the disk even when journald stalls. Its memory is locked and it runs at `Nice=-10`, so it is the last to stall. Rising memory pressure
     and zram before the end point at memory; blocked tasks and I/O pressure at the disk.
     `scripts/hanoip-sudo 'tail -n 20 /var/log/hanoip/blackbox.log'`.
   - The journal of the boot before: `journalctl -b -1`. It now syncs every 30 s (`SyncIntervalSec=30s`), not every
@@ -422,7 +423,10 @@ scripts/hanoip-sudo reboot
   - pstore (`/sys/fs/pstore`, archived by `systemd-pstore` to `/var/lib/systemd/pstore`): the kernel has ramoops
     (4 MiB at `0x9d800000`, console and `/dev/pmsg0`; the console zone only gets what passes `quiet`, errors and worse).
     It depends on the reset: after a panic it held the oops (`docs/DURANIUM.md`, the fbcon oops of 2026-11-11), after a
-    clean `systemctl reboot` (`/sys/kernel/reboot/mode` is `cold`, a PSCI system reset) it was empty (2026-12-06).
+    clean `systemctl reboot` it was empty, and with `/sys/kernel/reboot/mode` set to `warm` too (2026-12-06): the
+    kernel resets through U-Boot's EFI runtime ("Remapping and enabling EFI services"), which ignores the mode. Keeping
+    it would need ramoops moved (the stock recovery's `0xaf000000` survived a reboot) in U-Boot's device tree, which
+    the kernel uses: a new U-Boot in `boot_a`/`boot_b`.
   - The kernel's hang detectors (kernel `pkgrel 2`): a task in D state for 120 s, a soft or hard CPU lockup and a stalled
     workqueue print a warning with a backtrace (errors, so they pass `quiet` into the journal and the ramoops console).
     Only a hard lockup panics; a hung task does not, because the NAS disks can sit in D state that long on spin-up.

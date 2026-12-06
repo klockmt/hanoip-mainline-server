@@ -28,7 +28,10 @@ echo '1404.95 9000.00' > "$p/uptime"
 echo '1 (systemd) S 0 1 1' > "$p/1/stat"; echo '5000 2560 100' > "$p/1/statm"
 echo '22 (Ad Guard) D 1 22 22' > "$p/22/stat"; echo '90000 76800 100' > "$p/22/statm"
 log=$dir/log/blackbox.log
-export HANOIP_PROC=$p HANOIP_BLACKBOX_LOG=$log HANOIP_BLACKBOX_ONCE=1
+printf '%s\n' '3,900,1404000000,-;INFO: task kworker/u16:2:123 blocked for more than 120 seconds.' \
+	' SUBSYSTEM=block' '6,901,1404000100,-;usb 1-1: new device' '0,902,1404000200,-;watchdog: BUG: soft lockup - CPU#3 stuck for 26s!' \
+	> "$dir/kmsg"
+export HANOIP_PROC=$p HANOIP_BLACKBOX_LOG=$log HANOIP_BLACKBOX_ONCE=1 HANOIP_KMSG=$dir/kmsg
 python3 "$script" || fail "the script failed on the fake /proc"
 line=$(tail -n1 "$log" 2>/dev/null || true)
 page=$(getconf PAGESIZE)
@@ -37,6 +40,12 @@ for want in 'up=1404 ' 'avail=200M ' 'swap=2048M ' 'mem=41.50/38.25 ' 'io=7.00/6
 	case "$line" in *"$want"*) ;; *) fail "the line lacks '$want': $line" ;; esac
 done
 case "$line" in 20[0-9][0-9]-[01][0-9]-[0-3][0-9]T*Z\ *) ;; *) fail "the line does not start with a UTC time: $line" ;; esac
+# The kernel's warnings and worse come along (the hang detectors' reports), before the sample; info and continuations do not.
+grep -qx 'kmsg <3> INFO: task kworker/u16:2:123 blocked for more than 120 seconds.' "$log" || fail "the hung-task report was not copied"
+grep -qx 'kmsg <0> watchdog: BUG: soft lockup - CPU#3 stuck for 26s!' "$log" || fail "the soft-lockup report was not copied"
+if grep -q 'new device\|SUBSYSTEM' "$log"; then fail "an info record or a continuation line was copied"; fi
+[ "$(grep -c '^kmsg' "$log")" = 2 ] || fail "expected two kmsg lines, got $(grep -c '^kmsg' "$log")"
+export HANOIP_KMSG=$dir/no-kmsg
 
 mv "$p/meminfo" "$p/meminfo.off"
 python3 "$script" || fail "the script died on a missing /proc file"

@@ -11,7 +11,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ## [Unreleased]
 
 ### Added
-- `hanoip-blackbox` (pkgrel 66) writes a line to `/var/log/hanoip/blackbox.log` every 30 s, synced at once, with free memory, zram, pressure (PSI), load, the tasks blocked on I/O and the largest processes, so a hang leaves evidence on disk (`docs/HOMELAB.md`, "Debugging a hang"). Checked by `scripts/test-blackbox` and with one sample on the phone; not in an image yet (#17).
+- `hanoip-blackbox` (pkgrel 66) writes a line to `/var/log/hanoip/blackbox.log` every 30 s, synced at once, with free memory, zram, pressure (PSI), load, the tasks blocked on I/O and the largest processes, plus the kernel's warnings and worse, so a hang leaves evidence on disk (`docs/HOMELAB.md`, "Debugging a hang"). Checked by `scripts/test-blackbox` and on the phone (one sample, and an error written to `/dev/kmsg` was copied, an info one was not); not in an image yet (#17).
 - Port 53 (TCP and UDP) on the LAN interfaces `eth*` and `wlan*` for AdGuard Home, in its own firewall fragment (#25).
 - `scripts/adguard-install` sets AdGuard Home up on the phone through `scripts/hanoip-sudo`: the cable unit's env file, the units, the NetworkManager profile, the YAML (cache and `ratelimit` 0) and the enables. Checked without the phone by `scripts/test-adguard`; run on the phone on 2026-12-05, and a reboot with the cable brought AdGuard back by itself (#25).
 - The AdGuard units (`hanoip-adguard-cable.service`, `hanoip-adguard-admin.socket` and `.service`) ship in `device-motorola-hanoip` (pkgrel 63), moved to the mainline subpackage with `adguardhome` (#25).
