@@ -114,9 +114,8 @@ Open items, from the USB 3 and NCM work of 2026-11-29. Each one says what it nee
   negotiates 480 Mbit/s on a direct cable. The cause is open: cable, PHY state at link time, or reset order. Next: a cable
   known to carry SuperSpeed pins, or a USB 3 pendrive through the phone's cable, then read `pcs_status` at the attach.
   Needs: the cable and the phone on the notebook.
-- **Patches 0197 to 0200 are not booted.** SM7150 PHY tables (0197), SIGDET (0198), combo mode (0199), and the NCM TX timer
-  (0200). The validated tree is `81dacd70` with 200 patches. A full kernel built from it is not done. Needs: that build, then
-  a RAM boot (`fastboot boot`); a flash only with the user's word.
+- **Patches 0197 to 0200 boot** since kernel pkgrel 1 (built 2026-11-29 from the 200-patch tree `81dacd70`), on the phone in
+  every image since `26120503`; SuperSpeed still does not link (#42).
 - **NCM stall (issue #2).** Patch 0200 fixes the timer, but nothing measures the stall after it. The check in
   `scripts/test-mainline-kernel-package` verifies the patch text, not the behaviour. Needs: a 20 MB transfer throttled with
   `pv -L 1m`, with `ip -s link show usb0` before and after, on a kernel that has 0200. The issue stays open.
