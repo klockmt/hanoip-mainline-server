@@ -1,0 +1,7 @@
+# UFS clock scaling off: the controller runs at its top clock and gear all the time.
+# On 2026-12-07 a write stalled for 90 s until hanoip-sentinel crashed the kernel: 8 writes sat in loop0 and 9 in the
+# root while the UFS disk had none in flight, the clock was at its 50 MHz floor, a Logical Unit Reset had been counted,
+# and the devfreq worker that scales the UFS clock was blocked (D) next to loop0's. Scaling quiesces every UFS queue
+# while it changes the clock and gear; stuck there, nothing reaches the disk. A server on the charger does not need it.
+# Writing 0 makes the driver stop its devfreq and scale up once (ufshcd clkscale_enable_store).
+ACTION=="add", SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", ATTR{clkscale_enable}="0"

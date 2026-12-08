@@ -102,6 +102,7 @@ echo '       0        1' > $r/sys/block/sdb/inflight; echo '       0        0' >
 echo '       0        3' > $r/sys/block/dm-1/inflight; echo root > $r/sys/block/dm-1/dm/name
 echo 192 > $r/sys/kernel/debug/pm_genpd/cx/perf_state; echo 200000000 > $r/sys/class/devfreq/1d84000.ufshc/cur_freq
 echo active > $r/sys/bus/platform/devices/1d84000.ufshc/power/runtime_status
+echo 0 > $r/sys/bus/platform/devices/1d84000.ufshc/clkscale_enable
 mkfifo $r/sys/bus/scsi/devices/0:0:0:49488/power/runtime_status
 printf 'PHY Adapter Layer errors (except LINERESET): 0\nLogical Unit Resets: 1\nHost Resets: 2\n' > $r/sys/kernel/debug/ufshcd/1d84000.ufshc/stats
 printf 'some avg10=55.00 avg60=1 avg300=0 total=1\nfull avg10=50.00 avg60=1 avg300=0 total=1\n' > $r/proc/pressure/io
@@ -137,7 +138,7 @@ grep -q 'hanoip-sentinel: stuck for' "$dir/kmsg" || fail "the reason was not wri
 grep -qx READY=1 "$dir/notes" || fail "the stall run never told systemd it was ready"
 first=$(grep -n WATCHDOG=1 "$dir/notes" | wc -l)
 [ "$first" -lt 19 ] || fail "systemd's watchdog was fed in every round of a stalled disk ($first notes)"
-want='inflight sdb=0 1 loop0=0 0 root=0 3 cx=192 ufs_freq=200000000 ufs_rpm=active wlun_rpm=stuck ufs_errors=Logical Unit Resets: 1; Host Resets: 2 io=55.00/50.00 D=jbd2/dm-1-8'
+want='inflight sdb=0 1 loop0=0 0 root=0 3 cx=192 ufs_freq=200000000 ufs_clkscale=0 ufs_rpm=active wlun_rpm=stuck ufs_errors=Logical Unit Resets: 1; Host Resets: 2 io=55.00/50.00 D=jbd2/dm-1-8'
 grep -qF "a write is stuck after" "$dir/kmsg" || fail "the early report did not reach the kernel log"
 grep -qF "crashing the kernel after" "$dir/kmsg" || fail "the final report did not reach the kernel log"
 grep -qF "$want" "$dir/kmsg" || fail "the storage state is not '$want': $(grep -m1 'after' "$dir/kmsg")"
@@ -160,6 +161,15 @@ for f in usr/bin/hanoip-sentinel etc/systemd/system/hanoip-sentinel.service etc/
 	echo "$m" | grep -q "$f" || fail "the mainline subpackage does not take $f"
 done
 grep -qx 'enable hanoip-sentinel.service' $pkg/hanoip.preset || fail "the preset does not enable it"
+
+# The stall of 2026-12-07 (writes held in loop0 and the root, none on the UFS disk, the clock at its 50 MHz floor and
+# the devfreq worker blocked): UFS clock scaling stays off, through a udev rule in the mainline subpackage.
+rule=$pkg/hanoip-ufs.rules
+grep -Eqx 'ACTION=="add", SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", ATTR\{clkscale_enable\}="0"' "$rule" 2>/dev/null \
+	|| fail "no udev rule turns UFS clock scaling off ($rule)"
+grep -Fq '"$srcdir/hanoip-ufs.rules" "$pkgdir/usr/lib/udev/rules.d/90-hanoip-ufs.rules"' $pkg/APKBUILD \
+	|| fail "the APKBUILD does not install the UFS rule"
+echo "$m" | grep -q usr/lib/udev/rules.d/90-hanoip-ufs.rules || fail "the mainline subpackage does not take the UFS rule"
 
 [ $bad -eq 0 ] && echo "sentinel: ok"
 exit $bad
