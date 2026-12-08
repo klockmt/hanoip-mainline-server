@@ -13,7 +13,7 @@
 #   that service and says so on Telegram; if AdGuard or sshd are still down GIVEUP s later it reboots (tailscaled
 #   only gets restarts: it is also down when the internet is, and hanoip-watchdog covers the network).
 # When a write has been stuck for REPORT s, and again just before the crash, it reads the storage's state (requests in
-# flight on the UFS disk, the loop and the root, the CX power level, the UFS clock and runtime PM state, its non-zero
+# flight on the UFS disk, the loop and the root, the CX power level, the UFS clock, whether it scales, its runtime PM state, its non-zero
 # error counters, I/O pressure and the tasks blocked on I/O) and sends it to the kernel log and to Telegram over a
 # connection it can make without the disk: the token, the TLS context and Telegram's address are loaded beforehand.
 # Each read runs in a thread with a timeout, since a stuck UFS can hold sysfs too.
@@ -100,6 +100,7 @@ def state():
     parts = [f"inflight sdb={inflight['sdb']} loop0={inflight['loop0']} root={inflight[root]}",
              f"cx={readf('/sys/kernel/debug/pm_genpd/cx/perf_state')}",
              f"ufs_freq={readf(f'/sys/class/devfreq/{UFS}/cur_freq')}",
+             f"ufs_clkscale={readf(f'/sys/bus/platform/devices/{UFS}/clkscale_enable')}",
              f"ufs_rpm={readf(f'/sys/bus/platform/devices/{UFS}/power/runtime_status')}",
              f"wlun_rpm={readf('/sys/bus/scsi/devices/0:0:0:49488/power/runtime_status')}"]
     stats = readf(f"/sys/kernel/debug/ufshcd/{UFS}/stats")
