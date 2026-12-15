@@ -16,7 +16,10 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   sends the kernel log, read from memory (`/dev/kmsg`), as a file (`hanoip-kernel-stuck-*.txt`,
   `hanoip-kernel-crash-*.txt`). On 2026-12-15 the crash left nothing behind: not in the journal, the black box or
   pstore. Device package `pkgrel 70`. Tested by `scripts/test-sentinel`, and on the phone: the log was read from
-  `/dev/kmsg` (729 lines, 0.03 s) and a test file reached Telegram. Not yet tested during a real stall.
+  `/dev/kmsg` (729 lines, 0.03 s), and a simulated stall on the phone (a write that never finishes, sysrq `c`
+  dropped) sent both reports and both files, the final one 1 s before the crash would come. The read stops after 3 s
+  and keeps the newest 4 MB: the kernel's 128 KB ring took 3 MB of messages during six reads on the phone, and an
+  endless log no longer ends in a timeout with nothing sent. Not yet seen during a real stall.
 - UFS clock scaling is off (`90-hanoip-ufs.rules`, device package `pkgrel 69`). On 2026-12-07 every write stalled
   before reaching the disk while the UFS clock-scaling worker was blocked, until `hanoip-sentinel` crashed the kernel
   after 90 s. The sentinel's storage report now also says whether the UFS clock scales (`ufs_clkscale=`). Built and
