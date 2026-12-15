@@ -11,10 +11,17 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ## [Unreleased]
 
 ### Fixed
+- The kernel log of a stuck disk now reaches Telegram (#53). After each of its two reports (30 s stuck, and just
+  before it crashes the kernel), `hanoip-sentinel` asks the kernel for the blocked tasks' stacks (sysrq `w`) and
+  sends the kernel log, read from memory (`/dev/kmsg`), as a file (`hanoip-kernel-stuck-*.txt`,
+  `hanoip-kernel-crash-*.txt`). On 2026-12-15 the crash left nothing behind: not in the journal, the black box or
+  pstore. Device package `pkgrel 70`. Tested by `scripts/test-sentinel`, and on the phone: the log was read from
+  `/dev/kmsg` (729 lines, 0.03 s) and a test file reached Telegram. Not yet tested during a real stall.
 - UFS clock scaling is off (`90-hanoip-ufs.rules`, device package `pkgrel 69`). On 2026-12-07 every write stalled
   before reaching the disk while the UFS clock-scaling worker was blocked, until `hanoip-sentinel` crashed the kernel
   after 90 s. The sentinel's storage report now also says whether the UFS clock scales (`ufs_clkscale=`). Built and
-  tested without the phone (`scripts/test-sentinel`); not on the phone yet.
+  tested without the phone (`scripts/test-sentinel`) (#52). Since 2026-12-15 the same rule is on the phone by hand,
+  in `/etc/udev/rules.d/`: `clkscale_enable` reads 0 and the UFS clocks run at their top rate.
 
 ## [1.1.0] - 2026-12-06
 

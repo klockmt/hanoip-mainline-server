@@ -326,7 +326,9 @@ screen. The kernel log is still written; follow it over SSH.
   `90-hanoip-sentinel.conf` sets `kernel.panic=10`, so the phone reboots, and a panic keeps the RAM log. From pkgrel 68, after
   30 s stuck and again before the crash it sends the storage's state (in flight on `sdb`, `loop0` and the root, CX
   level, UFS clock and runtime PM, UFS error counters, I/O pressure, blocked tasks) to the kernel log and to Telegram,
-  over a connection loaded beforehand (no disk, no DNS). Its memory is
+  over a connection loaded beforehand (no disk, no DNS). From pkgrel 70 each report is followed by the kernel log as a
+  file (`hanoip-kernel-stuck-*.txt`, `hanoip-kernel-crash-*.txt`), read from `/dev/kmsg` after a sysrq `w`, so the
+  blocked tasks' stacks leave the phone before the crash (#53). Its memory is
   locked and that path runs no program from the disk. The same daemon asks AdGuard for a name on `127.0.0.1`, reads
   sshd's banner (every 30 s: each probe logs a `[preauth]` line) and asks tailscaled's local API for its state; three
   bad checks restart that service and tell Telegram, and if AdGuard or sshd are still down 3 minutes after the first
@@ -452,4 +454,5 @@ phone where the image had none hides that directory in every later image. `--fix
     A hard lockup panics. Since pkgrel 67 a hung task panics too (`kernel.hung_task_panic=1`), with the timeout raised to
     240 s (`90-hanoip-sentinel.conf`) so a NAS disk spinning up does not; until then a hung task only warned.
   - `hanoip-sentinel`'s reason line (`hanoip-sentinel: stuck for ...`) and the blocked tasks it lists (sysrq `w`) go to
-    the kernel log just before it crashes the kernel, so they are in pstore after the reboot if the panic kept it.
+    the kernel log just before it crashes the kernel. pstore kept none of it on 2026-12-15; from pkgrel 70 the same log
+    reaches Telegram as a file before the crash.

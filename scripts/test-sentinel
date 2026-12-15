@@ -114,7 +114,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        open(sys.argv[1], "a").write(self.path + " " + body + "\n")
+        open(sys.argv[1], "a").write(self.path + " " + body.replace("\r\n", "\\n").replace("\n", "\\n") + "\n")  # one request per line
         self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
 s = http.server.HTTPServer(("127.0.0.1", 0), H); open(sys.argv[2], "w").write(str(s.server_port)); s.serve_forever()
 EOF
@@ -133,7 +133,7 @@ except OSError: pass
 EOF
 n=$!
 wait $r; wait $n || true
-case $(cat "$dir/sysrq") in wc*) ;; *) fail "a stalled write did not crash the kernel (sysrq: '$(cat "$dir/sysrq")')" ;; esac
+case $(cat "$dir/sysrq") in *wc*) ;; *) fail "a stalled write did not crash the kernel (sysrq: '$(cat "$dir/sysrq")')" ;; esac
 grep -q 'hanoip-sentinel: stuck for' "$dir/kmsg" || fail "the reason was not written to the kernel log"
 grep -qx READY=1 "$dir/notes" || fail "the stall run never told systemd it was ready"
 first=$(grep -n WATCHDOG=1 "$dir/notes" | wc -l)
@@ -145,7 +145,23 @@ grep -qF "$want" "$dir/kmsg" || fail "the storage state is not '$want': $(grep -
 [ "$(grep -c '^/bot123:fake/sendMessage ' "$dir/tg" 2>/dev/null)" = 2 ] || fail "Telegram did not get exactly the two reports: $(cat "$dir/tg" 2>/dev/null)"
 grep -q '"chat_id": "42"' "$dir/tg" 2>/dev/null || fail "the report did not go to the owner"
 grep -qF 'D=jbd2/dm-1-8' "$dir/tg" 2>/dev/null || fail "the Telegram report lacks the blocked tasks"
+# The kernel log as a file, with each report (issue #53): on 2026-12-15 the crash left nothing on disk or in pstore,
+# so the blocked tasks' stacks (sysrq w, asked before each report) must leave the phone before the crash.
+[ "$(grep -c '^/bot123:fake/sendDocument ' "$dir/tg" 2>/dev/null)" = 2 ] || fail "Telegram did not get the kernel log twice: $(cut -c1-120 "$dir/tg" 2>/dev/null)"
+grep '^/bot123:fake/sendDocument ' "$dir/tg" | grep -q 'filename="hanoip-kernel-' || fail "the kernel log was not sent as a named file"
+grep '^/bot123:fake/sendDocument ' "$dir/tg" | grep -qF 'hanoip-sentinel: crashing the kernel after' \
+	|| fail "the last kernel log file lacks the final report"
+case $(cat "$dir/sysrq") in wwwc*) ;; *) fail "sysrq w was not asked before each report (sysrq: '$(cat "$dir/sysrq")')" ;; esac
 exec 3<>"$dir/stuck"; exec 3>&-  # free the blocked writer thread
+
+# /dev/kmsg records ("prio,seq,usec,flags;text" plus " KEY=value" lines) become dmesg-style lines.
+printf '6,1,1500000,-;sysrq: Show Blocked State\n SUBSYSTEM=x\n3,2,2250001,c;task:kworker/u32:3 state:D\n' > "$dir/kmsg-records"
+got=$(HANOIP_KMSG="$dir/kmsg-records" python3 -c '
+import runpy, sys
+sys.stdout.write(runpy.run_path(sys.argv[1], run_name="sentinel")["kernel_log"]())' "$script")
+want='[    1.500000] sysrq: Show Blocked State
+[    2.250001] task:kworker/u32:3 state:D'
+[ "$got" = "$want" ] || fail "kernel log records read as '$got', not '$want'"
 
 u=$pkg/hanoip-sentinel.service
 for l in 'Type=notify' 'ExecStart=/usr/bin/hanoip-sentinel' 'WatchdogSec=1min' 'Restart=always' 'OOMScoreAdjust=-1000' 'WantedBy=multi-user.target'; do
