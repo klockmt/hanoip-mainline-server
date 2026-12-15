@@ -551,3 +551,32 @@ old one (WCH `1a86:8095`, with the `1a86:5397` `cdc_ether` adapter and the NAS d
 **Not checked on `26111401`:** a boot with the Realtek dock (the owner uses it elsewhere), so the `pkgrel 57` fix for a
 port that is already host is proven by `scripts/test-duranium-boot` alone; the dock plugged into the running system;
 24 h without a restart (`scripts/check-uptime`), counted from the last of the ten reboots.
+
+## Image `26121502` (`pkgrel 70`) and a rebuilt build host (2026-12-15)
+
+- **Why.** On 2026-12-15 at about 09:18 UTC the UFS stall of 2026-12-07 came back on `26120506` and the sentinel
+  crashed the kernel; the fix (`pkgrel 69`, clock scaling off) had not reached an image (#52). Its crash log was lost
+  (#53), so `pkgrel 70` sends the kernel log to Telegram with each report.
+- **Build host.** The PC was reinstalled on 2026-12-11 and the pmbootstrap venv, its work folder, `duranium-build` and
+  the vendor firmware collection were not kept. Rebuilt: pmbootstrap 3.12.1 from its source tree, the old
+  `pmbootstrap_v3.cfg`, `pmbootstrap init` with its saved answers, `duranium-build` pinned at `282659c` (the last commit
+  before image `26120506`), and the firmware copied from the running phone (hashes equal on both sides) into a new
+  directory given through `HANOIP_COLLECTION_DIR`. The kernel package (`7.3-r2`) was rebuilt from the same sources; it
+  is not byte-identical to the one it replaces. Host packages needed: `podman`, `qemu-user-static-binfmt`,
+  `multipath-tools` (`kpartx`), `tmux`. `pmbootstrap shutdown` unregisters `qemu-aarch64`: `systemctl restart
+  systemd-binfmt` brings it back before mkosi runs.
+- **Alpine edge on 2026-12-15.** Three workarounds, none in this repo:
+  - `libxml2` moved to 2.15.4 with a new soname on 2026-12-14 and `librsvg`, `libnbd` and `libvirt` still want
+    `libxml2.so.2`. The default tools tree's `runtime` profile (qemu) pulls them: build with
+    `--tools-tree-profile=misc --tools-tree-profile=package-manager`. The `dev-tools` sysext pulls libvirt: build only
+    the base with `--dependency= --dependency=base` (the phone gets no sysext).
+  - `apk-tools` 3.0.12 (2026-12-10) caps `--cache-max-age` at `UINT_MAX/60` and the mkosi container (`28~devel`)
+    passes 999999999. A local image with the same tag replaces the value with 71582788; `podman pull` of the tag undoes it.
+- **Checked inside the image** (erofs extracted in a container): `pkgrel` 70, the sentinel equal to the repo's, the
+  UFS rule, modules `7.3.0-sm7150`, 70 vendor firmware files, 49 `hanoip-*` units.
+- **Delivery.** Direct tailnet link; no `rsync` on the phone, so `cat` over ssh appending from the size already there.
+  Three hashes equal, `systemd-sysupdate update` installed it, `26120506` is kept as the protected fallback.
+- **Boot.** `IMAGE_VERSION=26121502`, `running`, nothing failed, slot `_b` marked successful, `clkscale_enable` 0 from
+  the rule in `/usr` (the copy put in `/etc/udev/rules.d/` that morning was removed). The UFS stats count one Logical
+  Unit Reset 2 minutes after boot, so that count comes from the boot, not from a stall.
+

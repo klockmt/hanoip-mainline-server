@@ -23,8 +23,8 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - UFS clock scaling is off (`90-hanoip-ufs.rules`, device package `pkgrel 69`). On 2026-12-07 every write stalled
   before reaching the disk while the UFS clock-scaling worker was blocked, until `hanoip-sentinel` crashed the kernel
   after 90 s. The sentinel's storage report now also says whether the UFS clock scales (`ufs_clkscale=`). Built and
-  tested without the phone (`scripts/test-sentinel`) (#52). Since 2026-12-15 the same rule is on the phone by hand,
-  in `/etc/udev/rules.d/`: `clkscale_enable` reads 0 and the UFS clocks run at their top rate.
+  tested without the phone (`scripts/test-sentinel`) (#52). On the phone since 2026-12-15 in image `26121502`
+  (device `pkgrel 70`): `clkscale_enable` reads 0 and the UFS clocks run at their top rate.
 
 ## [1.1.0] - 2026-12-06
 
