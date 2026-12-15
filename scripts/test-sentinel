@@ -162,6 +162,12 @@ sys.stdout.write(runpy.run_path(sys.argv[1], run_name="sentinel")["kernel_log"](
 want='[    1.500000] sysrq: Show Blocked State
 [    2.250001] task:kworker/u32:3 state:D'
 [ "$got" = "$want" ] || fail "kernel log records read as '$got', not '$want'"
+# A log that never ends (the kernel writing faster than the read, as on the phone on 2026-12-15 with 400 KB in a
+# 128 KB ring): the read stops by itself and keeps the newest part, instead of timing out with nothing.
+got=$(HANOIP_KMSG=/dev/zero python3 -c '
+import runpy, sys
+print(len(runpy.run_path(sys.argv[1], run_name="sentinel")["kernel_log"](1 << 20)))' "$script")
+[ "$got" -gt 0 ] && [ "$got" -le $((1 << 20)) ] || fail "an endless kernel log read gave $got bytes, not 1..1048576"
 
 u=$pkg/hanoip-sentinel.service
 for l in 'Type=notify' 'ExecStart=/usr/bin/hanoip-sentinel' 'WatchdogSec=1min' 'Restart=always' 'OOMScoreAdjust=-1000' 'WantedBy=multi-user.target'; do

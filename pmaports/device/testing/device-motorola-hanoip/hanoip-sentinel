@@ -175,15 +175,17 @@ class Telegram:
 
 
 def kernel_log(limit=4 << 20):
-    """The kernel's log ring from /dev/kmsg (memory only), dmesg-style: '[secs] text' per record, at most limit bytes."""
+    """The kernel's log ring from /dev/kmsg (memory only), dmesg-style: '[secs] text' per record, the newest limit bytes.
+    Reads for 3 s at most: a kernel that keeps logging (400 KB went through the 128 KB ring while it was read on the
+    phone, 2026-12-15) never lets the read reach the end, and a timeout would send nothing."""
     def go():
-        lines = []
+        lines, size, end = [], 0, time.monotonic() + 3
         try:
             fd = os.open(KMSG, os.O_RDONLY | os.O_NONBLOCK)
         except OSError:
             return ""
         try:
-            while True:
+            while time.monotonic() < end:
                 try:
                     rec = os.read(fd, 8192)
                 except BlockingIOError:
@@ -192,7 +194,11 @@ def kernel_log(limit=4 << 20):
                     continue  # that record was overwritten while reading
                 if not rec:
                     break
-                lines.extend(kmsg_lines(rec.decode(errors="replace")))
+                for line in kmsg_lines(rec.decode(errors="replace")):
+                    lines.append(line)
+                    size += len(line) + 1
+                while size > limit and lines:
+                    size -= len(lines.pop(0)) + 1
         finally:
             os.close(fd)
         return "\n".join(lines)[-limit:]
