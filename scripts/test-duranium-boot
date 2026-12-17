@@ -66,7 +66,7 @@ usbrole() { # usbrole yes|no UDC_STATE: the role is device, the Type-C partner i
 	: > "$calls"
 	return 0
 }
-roleenv() { HANOIP_ROLE=$role HANOIP_TYPEC_DIR=$typec HANOIP_UDC_DIR=$udcs HANOIP_CONFIGFS=$cfgr HANOIP_WAIT=2 HANOIP_ONCE=1 "$@"; }
+roleenv() { HANOIP_ROLE=$role HANOIP_TYPEC_DIR=$typec HANOIP_UDC_DIR=$udcs HANOIP_CONFIGFS=$cfgr HANOIP_STATE=$tmp/rolestate HANOIP_WAIT=2 HANOIP_POLL=2 HANOIP_ONCE=1 "$@"; }
 usbrole yes "not attached"
 roleenv sh "$d/hanoip-usb-role" boot || fail "the USB role script failed at boot"
 [ "$(cat "$role")" = host ] || fail "a hub on the cable with no PC enumerating the gadget did not get the host role at boot (no Ethernet, no disk)"
@@ -93,6 +93,43 @@ roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while 
 echo host > "$role"; mkdir -p "$typec/port0-partner"
 roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
 [ "$(cat "$role")" = host ] || fail "the watch gave the device role back while the hub was still on the cable"
+# A power dip on the hub (a fan switched on, 2026-12-17) made TCPM drop the host role while the hub stayed on the cable: the
+# port came back as a sink seeing a charger (DCP), nothing set the host role again, and Ethernet was gone until a replug.
+# The watch now does what the boot does: no PC configures the gadget within the wait, so it reconnects the Type-C port.
+rm -rf "$tmp/rolestate"; usbrole yes "not attached"; echo host > "$role"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+echo device > "$role"; : > "$calls"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+grep -q 'host role lost with the partner still on the cable' "$calls" && [ "$(cat "$role")" = host ] && [ "$(cat "$typec/port0/port_type")" = dual ] ||
+	{ cat "$calls" >&2; fail "the host role was lost under the hub and the watch did not reconnect the Type-C port (no Ethernet until a replug)"; }
+# A PC that configures the gadget after the hub is never taken to the host role.
+rm -rf "$tmp/rolestate"; usbrole yes "not attached"; echo host > "$role"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+usbrole yes configured
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+[ "$(cat "$role")" = device ] && ! grep -q 'reconnecting' "$calls" || fail "a PC on the cable (gadget configured) was taken to the host role by the watch"
+# A partner that never had the host role (a charger since boot: the boot already tried once) is left alone.
+rm -rf "$tmp/rolestate"; usbrole yes "not attached"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+! grep -q 'reconnecting' "$calls" || fail "the watch reconnected the Type-C port for a partner that never had the host role"
+# The hub unplugged for good, then a charger: the host role of the old hub is forgotten.
+rm -rf "$tmp/rolestate"; usbrole yes "not attached"; echo host > "$role"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+usbrole no "not attached"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+usbrole yes "not attached"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+! grep -q 'reconnecting' "$calls" || fail "the watch reconnected the Type-C port for a charger plugged in after the hub was gone"
+# A hub that keeps dropping the host role: at most three reconnections an hour.
+rm -rf "$tmp/rolestate"; mkdir -p "$tmp/rolestate"; now=$(date +%s)
+printf '%s\n%s\n%s\n' "$now" "$now" "$now" > "$tmp/rolestate/attempts"
+usbrole yes "not attached"; echo host > "$role"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+echo device > "$role"; : > "$calls"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+grep -q 'leaving it to a person' "$calls" && [ "$(cat "$role")" = device ] || fail "a fourth reconnection within the hour ran"
+rm -rf "$tmp/rolestate"
 # While the port has the host role the gadget has no UDC: it must step aside, not wait for one and fail the boot.
 echo host > "$role"
 HANOIP_ROLE=$role HANOIP_WAIT=0 HANOIP_CONFIGFS=$tmp/cfg3 HANOIP_UDC_DIR=$tmp/udc HANOIP_NETDIR=$tmp/net sh "$d/hanoip-usb-gadget" || fail "the gadget failed while the port has the host role (it must step aside)"
@@ -296,7 +333,7 @@ cat > "$bin/sleep" <<EOF2
 n=\$(cat "$tmp/uptime"); echo \$((n + 100)) > "$tmp/uptime"
 if [ -n "\${FAKE_BACK:-}" ] && grep -qF "\$FAKE_BACK" "$calls"; then
 	mkdir -p "$rc/usb/1-1" "$rc/labels"
-	echo 1a86 > "$rc/usb/1-1/idVendor"; echo 8095 > "$rc/usb/1-1/idProduct"
+	echo 35d6 > "$rc/usb/1-1/idVendor"; echo 2510 > "$rc/usb/1-1/idProduct"; echo 09 > "$rc/usb/1-1/bDeviceClass"
 	: > "$rc/labels/hd-a"; : > "$rc/labels/hd-b"
 fi
 EOF2
@@ -316,9 +353,9 @@ reset() { # the port in the host role, nothing on the cable, both NAS partitions
 	: > "$calls"
 }
 set_partner() { if [ "$1" = on ]; then mkdir -p "$rc/typec/port0-partner"; else rm -rf "$rc/typec/port0-partner"; fi; }
-set_hub() { # the hub (1a86:8095) and both NAS partitions
+set_hub() { # a hub (any make: class 09 on the root port; 2026-12-17 a Bridgesil 35d6:2510 replaced the 1a86:8095) and both NAS partitions
 	if [ "$1" = on ]; then
-		mkdir -p "$rc/usb/1-1" "$rc/labels"; echo 1a86 > "$rc/usb/1-1/idVendor"; echo 8095 > "$rc/usb/1-1/idProduct"
+		mkdir -p "$rc/usb/1-1" "$rc/labels"; echo 35d6 > "$rc/usb/1-1/idVendor"; echo 2510 > "$rc/usb/1-1/idProduct"; echo 09 > "$rc/usb/1-1/bDeviceClass"
 		: > "$rc/labels/hd-a"; : > "$rc/labels/hd-b"
 	else
 		rm -rf "$rc/usb/1-1" "$rc/labels"; mkdir -p "$rc/labels"
