@@ -10,6 +10,13 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+### Changed
+- The kernel ticks at a server rate (#51): `HZ=250` instead of the phone's 1000, and lazy preemption
+  (`PREEMPT_LAZY`) instead of full; `PREEMPT_DYNAMIC` lets `preempt=full` on the command line bring the old model
+  back without a rebuild. On 7.3 arm64 offers no `PREEMPT_VOLUNTARY`. Kernel `pkgrel 3`. Tested by
+  `scripts/test-mainline-kernel-package` and a merge of the config with `olddefconfig`; not yet built or run on the
+  phone.
+
 ### Fixed
 - The kernel log of a stuck disk now reaches Telegram (#53). After each of its two reports (30 s stuck, and just
   before it crashes the kernel), `hanoip-sentinel` asks the kernel for the blocked tasks' stacks (sysrq `w`) and
