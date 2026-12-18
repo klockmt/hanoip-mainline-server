@@ -11,7 +11,7 @@ Duranium is the running server: image `26111401` (device package `pkgrel 57`, ke
 the fallback, delivered with `systemd-sysupdate`. Everything below is the plan and the dated log of how it got there;
 where an older section says "not built" or "still open", the later sections and [`STATUS.md`](STATUS.md) hold. The most
 recent are "Where it stands (2026-11-12)", "Update 26111103", "Update 26111201", "USB host at 480 Mbit/s with two hubs"
-and "Image `26111401`". Still to do: Samba and Syncthing from a real client (#27), the new U-Boot in `boot_a`, and the
+and "Image `26111401`". Removed on 2026-12-18: Samba, Syncthing and the NAS disk (see the last section). Still to do: the new U-Boot in `boot_a`, and the
 tests that break a boot on purpose beyond the ones already run.
 
 ## What the user decided
@@ -615,3 +615,17 @@ port that is already host is proven by `scripts/test-duranium-boot` alone; the d
   at run time.
 - **Not checked on `26121801`:** the hub dropping again with the new image (the fix was seen only from `/run`); 24 h
   without a restart; the cost of the wake-up limit on the big cores in heat and battery.
+
+## Samba, Syncthing and the NAS disk removed (2026-12-18)
+
+The server no longer runs Samba or Syncthing, and the phone no longer mounts the NAS disk. Removed from the source:
+
+- the units `smb.service` and `syncthing.service`, the firewall file `03_hanoip-samba.nft`, the mount units `mnt-hd\x2da` and `mnt-hd\x2db`, and their preset and package entries;
+- the users `hdshare` and `syncthing` in `hanoip-sysusers.conf` (`adguardhome` stays);
+- the NAS and Samba fields of the dashboard (`hanoip-dashboard` and its page);
+- the Samba and Syncthing steps of `scripts/restore-server`, including the owner fix of Syncthing's folder;
+- the Samba and NAS checks in the tests.
+
+Kept on purpose: the hub recovery (`hanoip-usb-recover`), which still brings back the USB hub that carries the Ethernet and now stops and unmounts nothing; the 240 s hung-task timeout, whose value was not changed without a test on the phone; btrfs in the kernel config.
+
+Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidian` on `hd-a`, the `cloud` share on `hd-b`) stays on it. The phone runs image `26121801` with the old units until a new image is built and delivered; building and delivering are separate steps, and delivering needs the user's word. Issue #27 (Samba and Syncthing from a client) stays open until the user decides.

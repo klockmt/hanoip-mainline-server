@@ -1,5 +1,5 @@
 [Unit]
-Description=Recover the NAS disk when the USB hub under the Type-C port drops (issue #28)
+Description=Recover the USB hub under the Type-C port when it drops (issue #28)
 Documentation=man:systemd.service(5)
 DefaultDependencies=no
 After=hanoip-usb-role.service

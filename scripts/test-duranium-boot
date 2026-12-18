@@ -223,39 +223,26 @@ echo "$pk" | grep -q 'qbootctl.service' || fail "qbootctl.service (marks the slo
 ! grep -v '^[[:space:]]*#' scripts/duranium-image | grep -q 'usr/lib/confexts' || fail "scripts/duranium-image writes under usr/lib/confexts: /etc files go in \$x/etc"
 sed -n '/^mainline()/,/^}/p' "$apk" | sed -n '/depends="/,/"/p' | grep -q '\$pkgname-modem' || fail "the mainline subpackage does not pull in the modem subpackage (the binaries of its units)"
 
-# --- the server's services on systemd (the 4.14 ran them under OpenRC; Alpine ships no units for these three) ---
-# source:destination in the package. A mount unit is named after its path, so the dash of "hd-a" is spelled \x2d.
-for pair in 'adguardhome.service:etc/systemd/system/adguardhome.service' 'smb.service:etc/systemd/system/smb.service' \
-	'syncthing.service:etc/systemd/system/syncthing.service' 'hanoip-mnt-hd-a.mount:etc/systemd/system/mnt-hd\x2da.mount' \
-	'hanoip-mnt-hd-b.mount:etc/systemd/system/mnt-hd\x2db.mount' 'hanoip-sysusers.conf:usr/lib/sysusers.d/20-hanoip-services.conf'; do
+# --- the server's services on systemd (the 4.14 ran them under OpenRC; Alpine ships no unit for AdGuard) ---
+# source:destination in the package.
+for pair in 'adguardhome.service:etc/systemd/system/adguardhome.service' 'hanoip-sysusers.conf:usr/lib/sysusers.d/20-hanoip-services.conf'; do
 	src=${pair%%:*} dest=${pair#*:}
 	[ -f "$d/$src" ] || fail "$src is missing"
 	grep -qx "	$src" "$apk" || fail "$src is not in source="
 	echo "$pk" | grep -qF "\"\$srcdir/$src\" \"\$pkgdir/$dest\"" || fail "package() does not install $src as $dest"
 	sed -n '/^mainline()/,/^}/p' "$apk" | grep -qF "$(printf '%s' "$dest" | sed 's/\\/\\\\/g')" || fail "mainline() does not move $dest"
 done
-for u in adguardhome.service smb.service syncthing.service 'mnt-hd\x2da.mount' 'mnt-hd\x2db.mount'; do
+for u in adguardhome.service; do
 	grep -qxF "enable $u" "$d/hanoip.preset" || fail "$u is not enabled by hanoip.preset"
 done
-# What a service must not do before its data is back, or while the disk is away: AdGuard would open its setup page on every
-# interface, Syncthing would invent a new device identity, and Samba or Syncthing would write into the bare mount point.
+# What AdGuard must not do before its data is back: it would open its setup page on every interface.
 grep -qx 'ConditionPathExists=/var/lib/adguardhome/AdGuardHome.yaml' "$d/adguardhome.service" || fail "adguardhome.service starts without its config"
-grep -qx 'ConditionPathExists=/var/lib/syncthing/.local/state/syncthing/config.xml' "$d/syncthing.service" || fail "syncthing.service starts without its identity"
-grep -qx 'RequiresMountsFor=/mnt/hd-a' "$d/syncthing.service" && grep -qx 'RequiresMountsFor=/mnt/hd-b' "$d/smb.service" || fail "Samba or Syncthing can run without its disk"
-grep -qx 'WantedBy=local-fs.target' "$d/hanoip-mnt-hd-a.mount" && ! grep -hv '^#' "$d"/hanoip-mnt-hd-[ab].mount | grep -q 'RequiredBy' || fail "a missing NAS disk would stop the boot (the mounts must be WantedBy, never RequiredBy)"
-# systemd orders a mount before local-fs.target unless it is nofail, and sshd starts after that target: with the disk away
-# SSH came 90 s late at every boot, the device's timeout (seen on the phone, 2026-11-11).
-for x in a b; do
-	grep -qx 'Options=compress=zstd,noatime,nofail' "$d/hanoip-mnt-hd-$x.mount" || fail "hanoip-mnt-hd-$x.mount is not nofail: a missing NAS disk holds sshd for 90 s"
-done
-# hdshare keeps the ID the 4.14 gave it: the NAS disk's share belongs to 1000, so the login user cannot be. syncthing and adguardhome
-# must not ask for the 4.14's numbers (105 and 106): in the image those are chrony and dnsmasq, made by Alpine's package scripts
-# (seen on the running image, 2026-11-09), and a fixed ID that is taken makes systemd-sysusers fail.
-grep -qF 'u hdshare 1000:1000 ' "$d/hanoip-sysusers.conf" || fail "hdshare is not 1000"
-for l in 'u syncthing - ' 'u adguardhome - '; do
+# adguardhome must not ask for the 4.14's number (106): in the image that one is dnsmasq's (seen on the running image, 2026-11-09),
+# and a fixed ID that is taken makes systemd-sysusers fail.
+for l in 'u adguardhome - '; do
 	grep -qF "$l" "$d/hanoip-sysusers.conf" || fail "hanoip-sysusers.conf: '$l' (an ID the image chooses) is missing"
 done
-! grep -v '^#' "$d/hanoip-sysusers.conf" | grep -q -E '^u (syncthing|adguardhome) [0-9]' || fail "syncthing or adguardhome asks for a fixed ID, which the image may already use"
+! grep -v '^#' "$d/hanoip-sysusers.conf" | grep -q -E '^u adguardhome [0-9]' || fail "adguardhome asks for a fixed ID, which the image may already use"
 
 # Heat protection and the LED run as units on Duranium; the bot too (it stays off until its secrets are restored). Stopping the
 # heat protection must lift what it did: the paused charge and the CPU cap.
@@ -273,7 +260,7 @@ grep -q 'ExecStopPost=.*hanoip-thermal.hot.*scaling_max_freq' "$d/hanoip-thermal
 # Everything the 4.14 server's world had that is not part of the base image, and the two tools asked for on top (fastfetch,
 # lstopo: the second is in hwloc-tools). The OpenRC pieces (postmarketos-base*, mkinitfs, apk-tools, *-openrc) stay out.
 deps=$(sed -n '/^mainline()/,/^}/p' "$apk" | sed -n '/depends="/,/"/p')
-for p in adguardhome samba-server samba-common-tools syncthing btop btrfs-progs btrfs-progs-extra debootstrap doas fastfetch gcompat \
+for p in adguardhome btop btrfs-progs btrfs-progs-extra debootstrap doas fastfetch gcompat \
 	hwloc-tools iperf3 libdrm-tests libstdc++ memtester musl-utils openssl smartmontools stress-ng sudo-rs tar tzdata wget; do
 	echo "$deps" | grep -qw -- "$p" || fail "the mainline subpackage does not depend on $p (the 4.14 server had it)"
 done
@@ -313,8 +300,8 @@ grep -qx 'auth		include		base-auth' "$d/hanoip-pam-sudo" || fail "the sudo PAM s
 grep -qx "	hanoip-pam-sudo" "$apk" && echo "$pk" | grep -qF '"$srcdir/hanoip-pam-sudo" "$pkgdir/etc/pam.d/sudo"' || fail "package() does not install the sudo PAM service"
 sed -n '/^mainline()/,/^}/p' "$apk" | grep -qF 'etc/pam.d/sudo' || fail "mainline() does not move etc/pam.d/sudo"
 
-# hdshare (the Samba share's user) is 1000 and owns files on the NAS disk; the login user the image creates must not take that ID.
-grep -q "u %s 1001 " scripts/duranium-image && ! grep -q "u %s 1000 " scripts/duranium-image || fail "the login user is created as 1000, the ID of hdshare"
+# The login user keeps ID 1001 (scripts/duranium-image), not 1000: a change of its number would move its files.
+grep -q "u %s 1001 " scripts/duranium-image && ! grep -q "u %s 1000 " scripts/duranium-image || fail "the login user is created as 1000 instead of 1001"
 
 # hanoip-pd-mapper failed with "no pd maps available" on the first Duranium boots (the system stayed degraded): it reads the
 # *.jsn maps next to the remoteprocs' firmware, which the image did not carry.
@@ -345,48 +332,45 @@ for s in 10-hanoip-console 30-hanoip-cpufreq 40-hanoip-tailscale-dns; do
 done
 ! grep -v '^#' "$lu" | grep -q 'qbootctl' || fail "hanoip-local.service runs qbootctl, which marks the wrong slot on Duranium"
 
-# --- the USB recovery: the NAS disk comes back when the hub under the Type-C port drops (#28, docs/PITFALLS.md) ---
+# --- the USB recovery: the hub under the Type-C port comes back when it drops (#28, docs/PITFALLS.md) ---
 [ -f "$d/hanoip-usb-recover" ] || fail "hanoip-usb-recover is missing"
 sh -n "$d/hanoip-usb-recover" || fail "hanoip-usb-recover does not parse"
 # Every hardware path and state file comes from a HANOIP_* variable: a test run must never reach the PC's controller or mounts.
 ! grep -v '^[[:space:]]*#' "$d/hanoip-usb-recover" | grep -E '/(sys|proc|run|dev)/' | grep -v '/dev/null' | grep -qv ':-/' || fail "hanoip-usb-recover has a fixed path to the hardware or to its state"
 rc=$tmp/recover
 mkdir -p "$rc"
-# Stand-ins: umount, dmesg (the kernel log is a file the test writes). sleep also brings the hub and both NAS partitions back
+# Stand-ins: dmesg (the kernel log is a file the test writes). sleep also brings the hub back
 # once the script has logged the text in FAKE_BACK: the hub comes back during that wait.
-printf '#!/bin/sh\necho "umount $*" >> "%s"\n' "$calls" > "$bin/umount"
 printf '#!/bin/sh\ncat "%s"\n' "$rc/kmsg" > "$bin/dmesg"
 cat > "$bin/sleep" <<EOF2
 #!/bin/sh
 n=\$(cat "$tmp/uptime"); echo \$((n + 100)) > "$tmp/uptime"
 if [ -n "\${FAKE_BACK:-}" ] && grep -qF "\$FAKE_BACK" "$calls"; then
-	mkdir -p "$rc/usb/1-1" "$rc/labels"
+	mkdir -p "$rc/usb/1-1"
 	echo 35d6 > "$rc/usb/1-1/idVendor"; echo 2510 > "$rc/usb/1-1/idProduct"; echo 09 > "$rc/usb/1-1/bDeviceClass"
-	: > "$rc/labels/hd-a"; : > "$rc/labels/hd-b"
 fi
 EOF2
 chmod +x "$bin"/*
 recover() { # recover FAKE_BACK ARGS...: the script with its stand-ins, one look (HANOIP_ONCE)
 	fb=$1; shift
 	env FAKE_BACK="$fb" HANOIP_ROLE=$rc/role HANOIP_TYPEC_DIR=$rc/typec HANOIP_USBDEV_DIR=$rc/usb HANOIP_XHCI_DIR=$rc/xhci \
-		HANOIP_PORT_DIR=$rc/port HANOIP_LABELS=$rc/labels HANOIP_MOUNTS=$rc/mounts HANOIP_STATE=$rc/state \
+		HANOIP_PORT_DIR=$rc/port HANOIP_STATE=$rc/state \
 		HANOIP_WAIT=2 HANOIP_MAX=3 HANOIP_ONCE=1 sh "$d/hanoip-usb-recover" "$@"
 }
-reset() { # the port in the host role, nothing on the cable, both NAS partitions gone, the NAS mounted read-write
-	rm -rf "$rc/usb" "$rc/labels" "$rc/typec" "$rc/state" "$rc/xhci" "$rc/port"
-	mkdir -p "$rc/usb" "$rc/labels" "$rc/typec" "$rc/xhci" "$rc/port"
+reset() { # the port in the host role, nothing on the cable, the hub gone
+	rm -rf "$rc/usb" "$rc/typec" "$rc/state" "$rc/xhci" "$rc/port"
+	mkdir -p "$rc/usb" "$rc/typec" "$rc/xhci" "$rc/port"
 	echo host > "$rc/role"; echo 0 > "$rc/port/disable"; : > "$rc/xhci/unbind"; : > "$rc/xhci/bind"
 	mkdir -p "$rc/typec/port0"; echo '[dual] source sink' > "$rc/typec/port0/port_type"
-	: > "$rc/kmsg"; printf '/dev/sdb /mnt/hd-a btrfs rw,relatime 0 0\n' > "$rc/mounts"
+	: > "$rc/kmsg"
 	: > "$calls"
 }
 set_partner() { if [ "$1" = on ]; then mkdir -p "$rc/typec/port0-partner"; else rm -rf "$rc/typec/port0-partner"; fi; }
-set_hub() { # a hub (any make: class 09 on the root port; 2026-12-17 a Bridgesil 35d6:2510 replaced the 1a86:8095) and both NAS partitions
+set_hub() { # a hub (any make: class 09 on the root port; 2026-12-17 a Bridgesil 35d6:2510 replaced the 1a86:8095)
 	if [ "$1" = on ]; then
-		mkdir -p "$rc/usb/1-1" "$rc/labels"; echo 35d6 > "$rc/usb/1-1/idVendor"; echo 2510 > "$rc/usb/1-1/idProduct"; echo 09 > "$rc/usb/1-1/bDeviceClass"
-		: > "$rc/labels/hd-a"; : > "$rc/labels/hd-b"
+		mkdir -p "$rc/usb/1-1"; echo 35d6 > "$rc/usb/1-1/idVendor"; echo 2510 > "$rc/usb/1-1/idProduct"; echo 09 > "$rc/usb/1-1/bDeviceClass"
 	else
-		rm -rf "$rc/usb/1-1" "$rc/labels"; mkdir -p "$rc/labels"
+		rm -rf "$rc/usb/1-1"
 	fi
 }
 inorder() { # inorder PATTERN...: each pattern first appears in $calls after the one before it
@@ -404,20 +388,19 @@ recover "" now || fail "the USB recovery exited with an error with a PC on the c
 reset; set_partner off
 recover "" now || fail "the USB recovery exited with an error with no partner"
 [ ! -s "$calls" ] && [ ! -s "$rc/xhci/unbind" ] || fail "no partner on the cable, but the recovery acted"
-# A charger on the Type-C port (a partner, no hub, DCP) never starts the recovery: it would stop the NAS services for nothing.
+# A charger on the Type-C port (a partner, no hub, DCP) never starts the recovery: it would rebind the USB host for nothing.
 reset; set_partner on
 recover "" watch || fail "the USB watch exited with an error on a charger"
 recover "" watch || fail "the USB watch exited with an error on a charger"
-[ ! -s "$calls" ] || fail "a partner with no hub (a charger) started the recovery, which stops the NAS services"
+[ ! -s "$calls" ] || fail "a partner with no hub (a charger) started the recovery, which rebinds the USB host"
 # The hub seen with the partner on the cable, then gone with the partner still there: the steps in order, the hub not back.
 reset; set_partner on; set_hub on
 recover "" watch || fail "the USB watch exited with an error"
 [ ! -s "$calls" ] || fail "a hub on the cable started the recovery"
 set_hub off; : > "$calls"
 recover "" watch || fail "the USB watch exited with an error"
-inorder 'stopping smb and syncthing' 'umount -l /mnt/hd-a' 'rebinding xhci-hcd.1.auto' 'Type-C port source, then dual' 'role none, then host' 'port 1 off, then on' \
-	'systemctl start mnt-hd' 'systemctl start smb.service syncthing.service' \
-	|| { cat "$calls" >&2; fail "the recovery did not run its steps in order (stop, unmount, rebind, Type-C, role, port, mounts, services)"; }
+inorder 'rebinding xhci-hcd.1.auto' 'Type-C port source, then dual' 'role none, then host' 'port 1 off, then on' 'after the recovery: hub missing' \
+	|| { cat "$calls" >&2; fail "the recovery did not run its steps in order (rebind, Type-C, role, port)"; }
 [ "$(cat "$rc/typec/port0/port_type")" = dual ] || fail "the Type-C port was left in the source type after the recovery"
 grep -qx xhci-hcd.1.auto "$rc/xhci/unbind" && grep -qx xhci-hcd.1.auto "$rc/xhci/bind" || fail "the xHCI was not rebound"
 [ "$(cat "$rc/port/disable")" = 0 ] && [ "$(cat "$rc/role")" = host ] || fail "the port was left disabled or in another role"
@@ -425,42 +408,36 @@ grep -qx xhci-hcd.1.auto "$rc/xhci/unbind" && grep -qx xhci-hcd.1.auto "$rc/xhci
 reset; set_partner on; set_hub on; recover "" watch || fail "the USB watch exited with an error"
 set_hub off; : > "$calls"
 recover 'rebinding xhci-hcd.1.auto' watch || fail "the USB watch exited with an error"
-inorder 'rebinding xhci-hcd.1.auto' 'systemctl start smb.service syncthing.service' || { cat "$calls" >&2; fail "the services did not start after the rebind brought the hub back"; }
+inorder 'rebinding xhci-hcd.1.auto' 'after the recovery: hub back' || { cat "$calls" >&2; fail "the services did not start after the rebind brought the hub back"; }
 ! grep -q 'Type-C port source' "$calls" && ! grep -q 'role none' "$calls" && ! grep -q 'port 1 off' "$calls" || fail "the hub came back after the rebind, but the Type-C port, the role or the port was cycled anyway"
 # The hub back after the Type-C reconnection (what a replug does): the role and the port are left alone.
 reset; set_partner on; set_hub on; recover "" watch || fail "the USB watch exited with an error"
 set_hub off; : > "$calls"
 recover 'Type-C port source, then dual' watch || fail "the USB watch exited with an error"
-inorder 'Type-C port source, then dual' 'systemctl start smb.service syncthing.service' || { cat "$calls" >&2; fail "the services did not start after the Type-C reconnection brought the hub back"; }
+inorder 'Type-C port source, then dual' 'after the recovery: hub back' || { cat "$calls" >&2; fail "the services did not start after the Type-C reconnection brought the hub back"; }
 ! grep -q 'role none' "$calls" && ! grep -q 'port 1 off' "$calls" || fail "the hub came back after the Type-C reconnection, but the role or the port was cycled anyway"
 # The hub back after the role cycle: the port is left alone.
 reset; set_partner on; set_hub on; recover "" watch || fail "the USB watch exited with an error"
 set_hub off; : > "$calls"
 recover 'role none, then host' watch || fail "the USB watch exited with an error"
-inorder 'role none, then host' 'systemctl start smb.service syncthing.service' || { cat "$calls" >&2; fail "the services did not start after the role cycle brought the hub back"; }
+inorder 'role none, then host' 'after the recovery: hub back' || { cat "$calls" >&2; fail "the services did not start after the role cycle brought the hub back"; }
 ! grep -q 'port 1 off' "$calls" || fail "the hub came back after the role cycle, but the port was cycled anyway"
 # At most three attempts an hour: a fourth within the hour is refused, the attempts of two hours ago do not count.
 reset; set_partner on; set_hub off; mkdir -p "$rc/state"
 now=$(date +%s); printf '%s\n%s\n%s\n' "$now" "$now" "$now" > "$rc/state/attempts"
 recover "" now || fail "the USB recovery exited with an error at the limit"
-grep -q 'leaving it to a person' "$calls" && ! grep -q 'stopping smb' "$calls" || fail "a fourth attempt within the hour ran"
+grep -q 'leaving it to a person' "$calls" && ! grep -q 'rebinding xhci' "$calls" || fail "a fourth attempt within the hour ran"
 reset; set_partner on; set_hub off; mkdir -p "$rc/state"
 old=$((now - 7200)); printf '%s\n%s\n%s\n' "$old" "$old" "$old" > "$rc/state/attempts"
 recover "" now || fail "the USB recovery exited with an error"
-grep -q 'stopping smb' "$calls" || fail "the attempts of two hours ago still count against the limit"
+grep -q 'rebinding xhci' "$calls" || fail "the attempts of two hours ago still count against the limit"
 [ "$(awk 'END { print NR }' "$rc/state/attempts")" = 1 ] || fail "the attempts file keeps the attempts of two hours ago"
-# A NAS mount gone read-only with the hub still there: the mounts are cycled, the xHCI and the port are left alone.
-reset; set_partner on; set_hub on; recover "" watch || fail "the USB watch exited with an error"
-printf '/dev/sdb /mnt/hd-a btrfs ro,relatime 0 0\n' > "$rc/mounts"; : > "$calls"
-recover "" watch || fail "the USB watch exited with an error"
-inorder 'a NAS mount is read-only' 'umount -l /mnt/hd-a' 'the hub is still there' 'systemctl start mnt-hd' \
-	|| { cat "$calls" >&2; fail "a read-only NAS mount with the hub on the cable did not recover the mounts"; }
-[ ! -s "$rc/xhci/unbind" ] || fail "the hub was still there, but the xHCI was rebound (it takes the Ethernet down)"
 # "HC died" in the kernel log, a new one since the last look: the recovery runs too, and an unchanged log does nothing.
 reset; set_partner on; set_hub on; recover "" watch || fail "the USB watch exited with an error"
 echo 'xhci-hcd xhci-hcd.1.auto: HC died; cleaning up' > "$rc/kmsg"; : > "$calls"
 recover "" watch || fail "the USB watch exited with an error"
-inorder 'the xHCI died' 'the hub is still there' || { cat "$calls" >&2; fail "a new HC died in the kernel log did not start the recovery"; }
+grep -q 'the xHCI died (HC died in the kernel log): the hub is still there' "$calls" || { cat "$calls" >&2; fail "a new HC died in the kernel log did not reach the hub check"; }
+[ ! -s "$rc/xhci/unbind" ] || fail "the hub was still there, but the xHCI was rebound (it takes the Ethernet down)"
 : > "$calls"; recover "" watch || fail "the USB watch exited with an error"
 [ ! -s "$calls" ] || { cat "$calls" >&2; fail "the watch acted with nothing new in the kernel log and the hub on the cable"; }
 # The wiring: the preset enables the unit, the package installs and moves both files, and the unit runs the watch.
