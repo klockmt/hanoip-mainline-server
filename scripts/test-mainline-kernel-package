@@ -101,4 +101,9 @@ for o in CONFIG_SOFTLOCKUP_DETECTOR=y CONFIG_HARDLOCKUP_DETECTOR=y CONFIG_BOOTPA
 	grep -qx "$o" "$ml/server.config" || fail "server.config lacks $o"
 done
 if grep -q '^CONFIG_BOOTPARAM_HUNG_TASK_PANIC=[^0]' "$ml/server.config"; then fail "a hung task would panic the phone"; fi
+# Server tick and preemption (issue #51): HZ=250, not the phone's 1000; lazy preemption (arm64 on 7.3 offers no
+# VOLUNTARY or NONE), switchable with preempt= on the command line.
+for o in CONFIG_HZ_250=y CONFIG_HZ=250 CONFIG_PREEMPT_LAZY=y CONFIG_PREEMPT_DYNAMIC=y; do
+	grep -qx "$o" "$ml/server.config" || fail "server.config lacks $o (issue #51)"
+done
 echo "mainline kernel package: ok"
