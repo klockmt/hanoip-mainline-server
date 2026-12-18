@@ -11,6 +11,11 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ## [Unreleased]
 
 ### Changed
+- The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in
+  now and is the default queue. During a heavy transfer from the phone the DNS answers waited behind it in a
+  1000-packet queue and most were dropped (2819 of 4000 on 2026-12-17). Kernel `pkgrel 3`. Tested by
+  `scripts/test-mainline-kernel-package` and a merge of the config with `olddefconfig`; not yet built or run on the
+  phone.
 - DNS under load keeps its latency: with every CPU busy at 1000 queries/s the p99 is 6.6 ms instead of 37 ms (#55).
   The USB (xHCI) interrupt landed on a little core, behind the busy tasks. `hanoip-usb-role watch` now keeps it on
   CPU 6, a big core, looking it up by name on every look (the hub dropping and coming back registers it again), and
