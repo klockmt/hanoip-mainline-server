@@ -13,15 +13,17 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ### Changed
 - The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in
   now and is the default queue. During a heavy transfer from the phone the DNS answers waited behind it in a
-  1000-packet queue and most were dropped (2819 of 4000 on 2026-12-17). Kernel `pkgrel 3`. Tested by
-  `scripts/test-mainline-kernel-package` and a merge of the config with `olddefconfig`; not yet built or run on the
-  phone.
+  1000-packet queue and some were dropped (2819 of 4000 once, on 2026-12-17, with the hub dropping at the same time).
+  Kernel `pkgrel 3`, in image `26121801`. Tested by `scripts/test-mainline-kernel-package`, and on the phone, switching
+  the queue at run time during a 4 GB upload from the phone with 200 queries/s from a LAN PC (3 runs each):
+  p50 / p99 5.0 / 11.5 ms with `pfifo_fast`, 3.3 / 5.2 ms with `fq_codel`. No packet was lost in those six runs, so the
+  loss of 2026-12-17 is not shown to come from the queue.
 - DNS under load keeps its latency: with every CPU busy at 1000 queries/s the p99 is 6.6 ms instead of 37 ms (#55).
   The USB (xHCI) interrupt landed on a little core, behind the busy tasks. `hanoip-usb-role watch` now keeps it on
   CPU 6, a big core, looking it up by name on every look (the hub dropping and coming back registers it again), and
   limits the wake-up latency of the big cores 6 and 7 to 100 us: without the limit the pinned interrupt waited for
   the core to wake and the median at 50 queries/s went from 3.2 to 4.2 ms (3.1 with it). Device package `pkgrel 72`.
-  Tested by `scripts/test-duranium-boot`, and on the phone with the script run from `/run` (not yet in an image):
+  Tested by `scripts/test-duranium-boot`, and on the phone (first with the script run from `/run`, now in image `26121801`):
   medians of 3 runs of 20 s, cached names from a LAN PC, the phone cooled below 47 °C between runs. Idle at 50/s:
   p99 4.1 ms (4.8 before). The little cores still sleep deep; the cost of the limit on the big cores in heat and
   battery was not measured (the phone is on power, the charge limit holds it at 75-80 %).
@@ -34,9 +36,12 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   `scripts/test-adguard`, and measured on the phone from a LAN PC (medians of 3 runs of 20 s, load of cached names).
 - The kernel ticks at a server rate (#51): `HZ=250` instead of the phone's 1000, and lazy preemption
   (`PREEMPT_LAZY`) instead of full; `PREEMPT_DYNAMIC` lets `preempt=full` on the command line bring the old model
-  back without a rebuild. On 7.3 arm64 offers no `PREEMPT_VOLUNTARY`. Kernel `pkgrel 3`. Tested by
-  `scripts/test-mainline-kernel-package` and a merge of the config with `olddefconfig`; not yet built or run on the
-  phone.
+  back without a rebuild. On 7.3 arm64 offers no `PREEMPT_VOLUNTARY`. Kernel `pkgrel 3`, in image `26121801`. Tested by
+  `scripts/test-mainline-kernel-package`, and measured on the phone against HZ 1000: `stress-ng --cpu 8` 1300 to 1305
+  bogo ops/s (no change), context switches 696 k/s against 660 k/s (about 5 % more), idle timer interrupts 6 to 48
+  per second per CPU against 37 to 86. `preempt=lazy` and `preempt=full` (switched at run time) are equal within
+  noise. With all 8 CPUs saturated the DNS p99 rose from 6.6 to 9.1 ms, inside the noise of that case; idle and light
+  load did not change. HZ 100 was not measured (#51).
 
 ### Fixed
 - Ethernet comes back by itself when the hub loses the USB host role (#54). On 2026-12-17 a power dip on the hub (a fan
@@ -45,7 +50,8 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   20 s (at most 3 times an hour), and `hanoip-usb-recover` sees a hub of any make (it looked for the old hub's id).
   Device package `pkgrel 71`. Tested by `scripts/test-duranium-boot` and on the phone, with the new script run from
   `/run`: the host role dropped by hand came back after 29 s, with `eth0` at 480 Mbit/s, and two real drops of the
-  hub during a heavy transfer from the phone came back after about 50 s each, with no replug. Not yet in an image.
+  hub during a heavy transfer from the phone came back after about 50 s each, with no replug. In image `26121801`; a
+  new drop with that image was not seen yet.
   Why the hub drops under a heavy transfer is still open.
 - The kernel log of a stuck disk now reaches Telegram (#53). After each of its two reports (30 s stuck, and just
   before it crashes the kernel), `hanoip-sentinel` asks the kernel for the blocked tasks' stacks (sysrq `w`) and
