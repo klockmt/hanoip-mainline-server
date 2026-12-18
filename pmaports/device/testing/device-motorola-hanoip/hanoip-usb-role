@@ -4,9 +4,11 @@
 # Ethernet and no disk (docs/DURANIUM.md "USB role at boot", #28). `boot` gives the host role when a partner is present and
 # no PC has the gadget configured within the wait; `watch` gives the device role back once the partner is gone, so a PC
 # plugged in later reaches usb0 again, and gives the host role back when TCPM dropped it under a hub that stayed on the
-# cable (a power dip, 2026-12-17), at most $HANOIP_MAX times an hour. Paths and times can be moved with HANOIP_ROLE /
-# HANOIP_TYPEC_DIR / HANOIP_UDC_DIR / HANOIP_CONFIGFS / HANOIP_STATE / HANOIP_WAIT / HANOIP_POLL / HANOIP_MAX /
-# HANOIP_ONCE (the test does).
+# cable (a power dip, 2026-12-17), at most $HANOIP_MAX times an hour. `watch` also keeps the xHCI interrupt on CPU
+# $HANOIP_IRQ_CPU (6, a big core) and limits the wake-up latency of the big cores $HANOIP_QOS_CPUS (6 7) to
+# $HANOIP_QOS_US us (issue #55). Paths and times can be moved with HANOIP_ROLE / HANOIP_TYPEC_DIR / HANOIP_UDC_DIR /
+# HANOIP_CONFIGFS / HANOIP_STATE / HANOIP_INTERRUPTS / HANOIP_IRQ_DIR / HANOIP_CPU_DIR / HANOIP_WAIT / HANOIP_POLL /
+# HANOIP_MAX / HANOIP_ONCE (the test does).
 set -u
 role=${HANOIP_ROLE:-/sys/class/usb_role/a600000.usb-role-switch/role}
 typec=${HANOIP_TYPEC_DIR:-/sys/class/typec}
@@ -16,6 +18,12 @@ state=${HANOIP_STATE:-/run/hanoip-usb-role}
 wait=${HANOIP_WAIT:-20}
 poll=${HANOIP_POLL:-2}
 max=${HANOIP_MAX:-3}
+irqcpu=${HANOIP_IRQ_CPU:-6}
+interrupts=${HANOIP_INTERRUPTS:-/proc/interrupts}
+irqdir=${HANOIP_IRQ_DIR:-/proc/irq}
+cpudir=${HANOIP_CPU_DIR:-/sys/devices/system/cpu}
+qoscpus=${HANOIP_QOS_CPUS:-6 7}
+qosus=${HANOIP_QOS_US:-100}
 log() { logger -t hanoip-usb-role "$*" || true; }
 partner() { [ -e "$typec/port0-partner" ]; }
 configured() { grep -qx configured "$udcdir"/*/state 2>/dev/null; }
@@ -74,10 +82,28 @@ look() { # one look; had (the host role seen with this partner), lost and gone (
 		lost=0; gone=$((gone + poll)); [ "$gone" -lt "$wait" ] || had=0
 	fi
 }
+pin_irq() { # the xHCI interrupt on one big core: with every core busy a packet waited behind a task on a little one
+	# (2026-12-18, issue #54: the DNS p99 under full load went from 37 ms to 8 ms). Looked up by name on every look: the
+	# hub dropping and coming back registers the interrupt again, and it only exists while the port has the host role.
+	n=$(awk '/xhci-hcd/ { sub(":", "", $1); print $1; exit }' "$interrupts" 2>/dev/null)
+	[ -n "$n" ] || return 0
+	f=$irqdir/$n/smp_affinity_list
+	[ "$(cat "$f" 2>/dev/null)" != "$irqcpu" ] || return 0
+	if echo "$irqcpu" > "$f" 2>/dev/null; then log "xHCI interrupt $n on CPU $irqcpu"; fi
+}
+keep_big_cores_awake() { # a wake-up limit of 100 us on the big cores: they sleep in the light state only. The pinned interrupt
+	# waited for CPU 6 to wake (issue #55: 50 queries/s, p50 4.2 ms against 3.1 ms). The little cores keep sleeping deep.
+	for c in $qoscpus; do
+		f=$cpudir/cpu$c/power/pm_qos_resume_latency_us
+		[ -w "$f" ] && echo "$qosus" > "$f" 2>/dev/null || true
+	done
+}
 watch() {
 	mkdir -p "$state"
+	keep_big_cores_awake
 	{ [ -r "$state/watch" ] && read -r had lost gone < "$state/watch"; } || { had=0; lost=0; gone=0; }
 	while :; do
+		pin_irq
 		look
 		echo "$had $lost $gone" > "$state/watch"
 		[ -n "${HANOIP_ONCE:-}" ] && return 0

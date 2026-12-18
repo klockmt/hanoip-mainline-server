@@ -66,7 +66,7 @@ usbrole() { # usbrole yes|no UDC_STATE: the role is device, the Type-C partner i
 	: > "$calls"
 	return 0
 }
-roleenv() { HANOIP_ROLE=$role HANOIP_TYPEC_DIR=$typec HANOIP_UDC_DIR=$udcs HANOIP_CONFIGFS=$cfgr HANOIP_STATE=$tmp/rolestate HANOIP_WAIT=2 HANOIP_POLL=2 HANOIP_ONCE=1 "$@"; }
+roleenv() { HANOIP_ROLE=$role HANOIP_TYPEC_DIR=$typec HANOIP_UDC_DIR=$udcs HANOIP_CONFIGFS=$cfgr HANOIP_STATE=$tmp/rolestate HANOIP_INTERRUPTS=$tmp/interrupts HANOIP_IRQ_DIR=$tmp/irq HANOIP_CPU_DIR=$tmp/cpu HANOIP_WAIT=2 HANOIP_POLL=2 HANOIP_ONCE=1 "$@"; }
 usbrole yes "not attached"
 roleenv sh "$d/hanoip-usb-role" boot || fail "the USB role script failed at boot"
 [ "$(cat "$role")" = host ] || fail "a hub on the cable with no PC enumerating the gadget did not get the host role at boot (no Ethernet, no disk)"
@@ -129,6 +129,34 @@ roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while 
 echo device > "$role"; : > "$calls"
 roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
 grep -q 'leaving it to a person' "$calls" && [ "$(cat "$role")" = device ] || fail "a fourth reconnection within the hour ran"
+rm -rf "$tmp/rolestate"
+# The xHCI interrupt is pinned to CPU 6, a big core: with every core busy a packet waited behind a task on a little one
+# (2026-12-18: the DNS p99 under full load went from 37 ms to 8 ms). It is re-pinned on every look, since the hub dropping
+# and coming back registers the interrupt again.
+printf '  11:  1 2  GICv3  19 Level  arch_timer\n 154:  0 0  GICv3 165 Level  xhci-hcd:usb1\n' > "$tmp/interrupts"
+mkdir -p "$tmp/irq/154" "$tmp/irq/11"; echo 0-7 > "$tmp/irq/154/smp_affinity_list"; echo 0-7 > "$tmp/irq/11/smp_affinity_list"
+usbrole no "not attached"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+[ "$(cat "$tmp/irq/154/smp_affinity_list")" = 6 ] || fail "the xHCI interrupt was not pinned to CPU 6"
+[ "$(cat "$tmp/irq/11/smp_affinity_list")" = 0-7 ] || fail "another interrupt was moved along with the xHCI's"
+[ "$(grep -c 'xHCI interrupt 154' "$calls")" = 1 ] || fail "the pin of the xHCI interrupt was not logged once"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+[ "$(grep -c 'xHCI interrupt 154' "$calls")" = 1 ] || fail "an interrupt already on CPU 6 was written and logged again"
+echo 0-7 > "$tmp/irq/154/smp_affinity_list"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+[ "$(cat "$tmp/irq/154/smp_affinity_list")" = 6 ] || fail "the xHCI interrupt was not pinned again after it was registered anew"
+printf '  11:  1 2  GICv3  19 Level  arch_timer\n' > "$tmp/interrupts"; echo 0-7 > "$tmp/irq/154/smp_affinity_list"
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed with no xHCI interrupt (the port in the device role)"
+[ "$(cat "$tmp/irq/154/smp_affinity_list")" = 0-7 ] || fail "an interrupt was pinned with no xHCI line in the interrupts list"
+rm -rf "$tmp/rolestate"
+# The big cores 6 and 7 get a wake-up latency limit of 100 us, so they sleep only in the light state: on CPU 6 the pinned
+# interrupt waited for the core to wake (50 queries/s, p50 4.2 ms against 3.1 ms with the limit). The other cores sleep.
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed with no CPU directory"
+for c in 0 6 7; do mkdir -p "$tmp/cpu/cpu$c/power"; echo 0 > "$tmp/cpu/cpu$c/power/pm_qos_resume_latency_us"; done
+roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
+[ "$(cat "$tmp/cpu/cpu6/power/pm_qos_resume_latency_us")" = 100 ] && [ "$(cat "$tmp/cpu/cpu7/power/pm_qos_resume_latency_us")" = 100 ] ||
+	fail "the big cores got no wake-up latency limit"
+[ "$(cat "$tmp/cpu/cpu0/power/pm_qos_resume_latency_us")" = 0 ] || fail "a little core got the wake-up latency limit (it only costs heat there)"
 rm -rf "$tmp/rolestate"
 # While the port has the host role the gadget has no UDC: it must step aside, not wait for one and fail the boot.
 echo host > "$role"

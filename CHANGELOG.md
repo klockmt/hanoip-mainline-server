@@ -11,6 +11,15 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ## [Unreleased]
 
 ### Changed
+- DNS under load keeps its latency: with every CPU busy at 1000 queries/s the p99 is 6.6 ms instead of 37 ms (#55).
+  The USB (xHCI) interrupt landed on a little core, behind the busy tasks. `hanoip-usb-role watch` now keeps it on
+  CPU 6, a big core, looking it up by name on every look (the hub dropping and coming back registers it again), and
+  limits the wake-up latency of the big cores 6 and 7 to 100 us: without the limit the pinned interrupt waited for
+  the core to wake and the median at 50 queries/s went from 3.2 to 4.2 ms (3.1 with it). Device package `pkgrel 72`.
+  Tested by `scripts/test-duranium-boot`, and on the phone with the script run from `/run` (not yet in an image):
+  medians of 3 runs of 20 s, cached names from a LAN PC, the phone cooled below 47 °C between runs. Idle at 50/s:
+  p99 4.1 ms (4.8 before). The little cores still sleep deep; the cost of the limit on the big cores in heat and
+  battery was not measured (the phone is on power, the charge limit holds it at 75-80 %).
 - AdGuard answers cached names with a p99 of 4.7 ms instead of 14.4 ms at 1000 queries/s (#55). The query log was
   written in one go every 1000 entries and the other queries waited for it: `size_memory` is now 100 (p99 14.9, 7.0,
   4.8 ms at 1000, 300, 100; 4.2 with the log off; 29 at 3000), the same bytes reach the flash (about 300 per query).
