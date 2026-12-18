@@ -11,6 +11,14 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ## [Unreleased]
 
 ### Fixed
+- Ethernet comes back by itself when the hub loses the USB host role (#54). On 2026-12-17 a power dip on the hub (a fan
+  switched on) dropped the host role while the hub stayed on the cable, and Ethernet, the tailnet and AdGuard stayed
+  gone until a replug. `hanoip-usb-role watch` now reconnects the Type-C port when no PC takes the gadget within
+  20 s (at most 3 times an hour), and `hanoip-usb-recover` sees a hub of any make (it looked for the old hub's id).
+  Device package `pkgrel 71`. Tested by `scripts/test-duranium-boot` and on the phone, with the new script run from
+  `/run`: the host role dropped by hand came back after 29 s, with `eth0` at 480 Mbit/s, and two real drops of the
+  hub during a heavy transfer from the phone came back after about 50 s each, with no replug. Not yet in an image.
+  Why the hub drops under a heavy transfer is still open.
 - The kernel log of a stuck disk now reaches Telegram (#53). After each of its two reports (30 s stuck, and just
   before it crashes the kernel), `hanoip-sentinel` asks the kernel for the blocked tasks' stacks (sysrq `w`) and
   sends the kernel log, read from memory (`/dev/kmsg`), as a file (`hanoip-kernel-stuck-*.txt`,
