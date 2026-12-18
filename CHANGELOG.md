@@ -74,7 +74,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ### Removed
 - Samba, Syncthing and the NAS disk mounts. The services, their firewall rule, the mount units, the `hdshare` and `syncthing`
   users, the dashboard's NAS and Samba fields and the restore steps for them are gone from the device package and the scripts.
-  The disk and its data were not touched. The phone runs image `26121801` until a new image is delivered. Issue #27 stays open.
+  Device package `pkgrel 73`. The disk and its data were not touched. The phone runs image `26121801` until a new image is delivered. Issue #27 stays open.
 
 ## [1.1.0] - 2026-12-06
 
