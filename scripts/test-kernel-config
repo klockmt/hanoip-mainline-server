@@ -23,8 +23,8 @@ want NFT_SET_RBTREE y "nftables sets"
 want NFT_SET_BITMAP y "nftables sets"
 # Each missing firmware file waited 60 s, so every boot took ~3 min.
 want FW_LOADER_USER_HELPER_FALLBACK n "boot waits 60 s per missing firmware"
-# The NAS disk is btrfs (issue #19); without it the kernel cannot mount the disk at all.
-want BTRFS_FS y "the NAS disk is btrfs"
+# btrfs was the NAS disk's filesystem (issue #19); the kernel keeps it so the config does not change without a kernel build.
+want BTRFS_FS y "btrfs stays built in"
 want BTRFS_FS_POSIX_ACL y "btrfs ACLs"
 # This tree has timespec64 inode times and fs/btrfs does not, so BTRFS_FS=y alone does not build.
 grep -q '^\s*0009-.*btrfs.*\.patch' pmaports/device/downstream/linux-motorola-hanoip/APKBUILD ||

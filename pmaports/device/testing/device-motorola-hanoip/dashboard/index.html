@@ -335,7 +335,6 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		<div class="row-pills">
 			<span class="pill" data-pill="wifi" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span>
 			<span class="pill" data-pill="ts" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span>
-			<span class="pill" data-pill="samba" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span>
 		</div>
 		<figure class="chart" data-chart="net" role="img" aria-label="Rede"><svg class="spark" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" focusable="false"><line class="base" x1="0" x2="300" y1="40" y2="40"/><path class="area"/><path class="line"/><path class="area2"/><path class="line2"/></svg><span class="dot" hidden></span></figure>
 		<p class="cap" data-cap="net">coletando…</p>
@@ -374,7 +373,6 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		<h2 id="h-servicos">Serviços</h2>
 		<p class="cap" data-k="slow.svc" hidden></p>
 		<div class="svc-row"><span>sshd</span><span class="pill" data-pill="sshd" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></div>
-		<div class="svc-row"><span>Samba</span><span class="pill" data-pill="samba2" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></div>
 		<div class="svc-row"><span>Bot do Telegram</span><span class="pill" data-pill="bot" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></div>
 		<dl class="kv">
 			<div><dt>No ar</dt><dd data-k="svc.sum">n/a</dd></div>
@@ -385,22 +383,11 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 
 	<section class="t" style="--i:11;--pw:2;--mw:4;--dw:6" aria-labelledby="h-armaz">
 		<h2 id="h-armaz">Armazenamento</h2>
-		<div class="row-pills"><span class="pill" data-pill="nas" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></div>
-		<div class="chart-block">
-			<p class="cap">NAS (btrfs), aviso a partir de 85 %</p>
-			<div class="bar" data-bar="nas" role="meter" aria-label="NAS" aria-valuemin="0" aria-valuemax="100"></div>
-			<p class="sm" data-k="nas.use">n/a</p>
-		</div>
 		<div class="chart-block">
 			<p class="cap">Interno</p>
 			<div class="bar" data-bar="rom" role="meter" aria-label="Armazenamento interno" aria-valuemin="0" aria-valuemax="100"></div>
 			<p class="sm" data-k="rom.use">n/a</p>
 		</div>
-		<dl class="kv">
-			<div><dt>Último scrub</dt><dd data-k="scrub.state">n/a</dd></div>
-			<div><dt>Scrub terminou em</dt><dd data-k="scrub.fin">n/a</dd></div>
-			<div><dt>Erros no scrub</dt><dd><span class="pill" data-pill="scrub" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
-		</dl>
 	</section>
 
 	<section class="t" style="--i:12;--pw:1;--mw:2;--dw:3" aria-labelledby="h-sistema">
@@ -1033,27 +1020,15 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		putNote('zram.val', fGb(zs), isNum(zu) ? 'usado ' + fGb(zu) : 'uso não medido pelo kernel');
 
 		// Storage
-		var mounted = get(d, 'storage.nas.mounted');
-		pill('nas', mounted === true ? 'ok' : mounted === false ? 'off' : 'na',
-			mounted === true ? 'montado' : mounted === false ? 'não montado' : NA);
-		var np = get(d, 'storage.nas.used_pct');
-		bar('nas', np, np >= 85 ? 'warn' : 'ok', fUse(np, null, null));
-		put('nas.use', fUse(np, get(d, 'storage.nas.used_gb'), get(d, 'storage.nas.total_gb')));
 		var rpct = get(d, 'metrics.rom.used_pct');
 		bar('rom', rpct, rpct >= 85 ? 'warn' : 'ok', fUse(rpct, null, null));
 		put('rom.use', fUse(rpct, get(d, 'metrics.rom.used_gb'), get(d, 'metrics.rom.total_gb')));
-		put('scrub.state', fText(get(d, 'storage.scrub.state')));
-		put('scrub.fin', fTime(get(d, 'storage.scrub.finished_at')));
-		var errs = get(d, 'storage.scrub.errors');
-		pill('scrub', errs === 0 ? 'ok' : isNum(errs) ? 'bad' : 'na',
-			errs === 0 ? 'nenhum' : isNum(errs) ? F0.format(errs) + ' erros' : NA);
 
 		// Network
-		var wu = get(d, 'network.wifi.up'), eu = get(d, 'network.ethernet.up'), tu = get(d, 'network.tailscale.up'), sa = get(d, 'network.samba_tailnet.active');
+		var wu = get(d, 'network.wifi.up'), eu = get(d, 'network.ethernet.up'), tu = get(d, 'network.tailscale.up');
 		var wf = wifiPill(wu, eu);
 		pill('wifi', wf.state, wf.text);
 		pill('ts', tu === true ? 'ok' : tu === false ? 'bad' : 'na', tu === true ? 'Tailscale no ar' : tu === false ? 'Tailscale fora' : 'Tailscale n/a');
-		pill('samba', sa === true ? 'ok' : sa === false ? 'off' : 'na', sa === true ? 'Samba no tailnet' : sa === false ? 'Samba fora do tailnet' : 'Samba n/a');
 		put('wifi.ssid', fText(get(d, 'network.wifi.ssid')));
 		put('net.iface', fText(get(d, 'metrics.net.iface')));
 		var rx = get(d, 'metrics.net.rx_kbit'), tx = get(d, 'metrics.net.tx_kbit');
@@ -1069,11 +1044,10 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		lastSlowAt = isNum(slowAt) ? slowAt : null;
 
 		// Services
-		var sv = { sshd: get(d, 'services.sshd'), samba: get(d, 'services.samba'), bot: get(d, 'services.bot') };
+		var sv = { sshd: get(d, 'services.sshd'), bot: get(d, 'services.bot') };
 		var known = 0, upn = 0;
 		['sshd', 'bot'].forEach(function (n) { pill(n, svcState(sv[n]), svcText(sv[n])); });
-		pill('samba2', svcState(sv.samba), svcText(sv.samba));
-		['sshd', 'samba', 'bot'].forEach(function (n) { var s = svcState(sv[n]); if (s !== 'na') known++; if (s === 'ok') upn++; });
+		['sshd', 'bot'].forEach(function (n) { var s = svcState(sv[n]); if (s !== 'na') known++; if (s === 'ok') upn++; });
 		put('svc.sum', known ? upn + ' de ' + known + ' ativos' : NA);
 		var cr = get(d, 'services.containers.running'), cn = get(d, 'services.containers.names');
 		put('svc.cont', isNum(cr) ? F0.format(cr) + ' em execução' : NA);

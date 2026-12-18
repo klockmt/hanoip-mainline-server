@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks hanoip-dashboard without the phone: the JSON contract (names, types and the values read from fake /proc, /sys,
-# journal, nmcli, ip, tailscale, systemctl, ss, btrfs and hanoip-status), the metrics parsed from the status text (4.14,
+# journal, nmcli, ip, tailscale, systemctl, ss and hanoip-status), the metrics parsed from the status text (4.14,
 # mainline with n/a, nulls, garbage), the null of every unreadable field, the two routes
 # and the refused methods, the 4 s slow TTL (one run for two tabs, none before a request) and the address it binds to.
 # Section 6 checks the live figures (the fast part, deltas, the 0.9 s cache, the background slow refresh). Section 7
@@ -33,8 +33,8 @@ export TEST_DIR=$dir
 export HANOIP_DASHBOARD_STATE=$dir/unset-state HANOIP_BOOT_ENTRIES=$dir/unset-boot HANOIP_BOT_HEARTBEAT=$dir/unset-heartbeat \
 	HANOIP_BACKUP_STAMP=$dir/unset-stamp HANOIP_OS_RELEASE=$dir/unset-os-release HANOIP_ML_CHARGE_SCRIPT=$dir/unset-ml-charge \
 	HANOIP_ADGUARD_URL=file://$dir/unset-adguard HANOIP_WATCHDOG_STATE=$dir/unset-count
-bin=$dir/bin proc=$dir/proc sys=$dir/sys share=$dir/share nas=$dir/nas
-mkdir -p "$bin" "$proc" "$sys/block/zram0" "$sys/class/watchdog/watchdog0" "$sys/class/net/eth0" "$share" "$nas"
+bin=$dir/bin proc=$dir/proc sys=$dir/sys share=$dir/share
+mkdir -p "$bin" "$proc" "$sys/block/zram0" "$sys/class/watchdog/watchdog0" "$sys/class/net/eth0" "$share"
 
 # Fake commands: the same names the script calls, with fixed answers.
 cat > "$bin/journalctl" <<'EOF'
@@ -80,10 +80,6 @@ EOF
 cat > "$bin/ss" <<'EOF'
 #!/bin/sh
 printf '%s\n' 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*' 'LISTEN 0 128 127.0.0.1:3000 0.0.0.0:*'
-EOF
-cat > "$bin/btrfs" <<'EOF'
-#!/bin/sh
-case "$*" in "scrub status "*) cat "$TEST_DIR/scrub" ;; esac
 EOF
 cat > "$bin/hanoip-status" <<'EOF'
 #!/bin/sh
@@ -157,7 +153,7 @@ chmod +x "$bin/hanoip-status-fixture"
 # status_cmd (empty: the two-line fake) picks the hanoip-status the run reads.
 collect() {
 	env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
-		HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_NAS_DIR="$nas" HANOIP_STATUS_CMD="${status_cmd:-$bin/hanoip-status}" \
+		HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_STATUS_CMD="${status_cmd:-$bin/hanoip-status}" \
 		HANOIP_WATCHDOG_STATE="$dir/no-count" HANOIP_DASHBOARD_STATE="$dir/state-collect" HANOIP_BOOT_ENTRIES="$dir/boot-entries.json" \
 		HANOIP_OS_RELEASE="$dir/os-release" HANOIP_ADGUARD_URL="file://$dir/adguard.json" "$py" "$script" --data
 }
@@ -168,9 +164,9 @@ check "$dir/full.json" "list(d) == ['at', 'slow_at', 'status_text', 'metrics', '
 check "$dir/full.json" "d['status_text'] == 'Server - 0.9 ms\nCPU - 3 %'" "status_text is the hanoip-status output"
 check "$dir/full.json" "{k: v for k, v in d['system'].items() if k != 'inodes_used_pct'} == {'uptime_s': 12345, 'reboots': 2, 'oom_kills': 2, 'ram': {'used_pct': 25, 'used_gb': 1.91, 'total_gb': 7.63}, 'zram': {'size_gb': 5.2, 'used_gb': 0.0}, 'pressure': {'cpu_some_60': 2.5, 'memory_some_10': 0.5, 'memory_full_10': 2.0, 'io_some_10': 3.0, 'io_full_10': 1.25}, 'load': {'avg_1': 0.6, 'cores': 4, 'per_core_1': 0.15}, 'tainted': {'value': 4096, 'warn': False, 'out_of_tree': True}, 'cooling': {'devices': 4, 'active': 2}, 'time': {'offset_ms': 1.699, 'ntp_sync': True}}" "system"
 check "$dir/full.json" "d['boot'] == {'slot': 'b', 'slot_successful': True, 'rollback': {'bad_entries': 0, 'entries': 3}}" "boot"
-check "$dir/full.json" "d['storage'] == {'nas': {'mounted': False, 'used_pct': None, 'used_gb': None, 'total_gb': None}, 'scrub': None, 'flash': {'type': 'ufs', 'eol': 1, 'life_a': 4, 'life_b': 4}, 'backup': {'age_s': None, 'interval_s': None}}" "storage with the NAS disk away, the flash and no backup"
-check "$dir/full.json" "{k: v for k, v in d['network'].items() if k != 'dns'} == {'wifi': {'up': True, 'ssid': 'example:net', 'signal_dbm': -67, 'tx_retries': 5, 'tx_failed': 1, 'bitrate_mbps': 866.7}, 'ethernet': {'up': False}, 'tailscale': {'up': True, 'peers': {'direct': 1, 'relayed': 1, 'offline': 1}}, 'samba_tailnet': {'active': False}, 'errors': {'iface': None, 'rx_errors': None, 'rx_dropped': None, 'tx_errors': None, 'tx_dropped': None, 'delta_5min': None}}" "network"
-check "$dir/full.json" "d['services'] == {'sshd': 'active', 'samba': 'inactive', 'bot': 'active', 'containers': {'running': 1, 'names': ['web', 'old']}, 'failed': {'count': 1, 'names': ['bad-unit.service']}, 'adguard': {'queries': 1000, 'blocked_pct': 25.0, 'avg_ms': 12.3}, 'bot_heartbeat': {'age_s': None}}" "services"
+check "$dir/full.json" "d['storage'] == {'flash': {'type': 'ufs', 'eol': 1, 'life_a': 4, 'life_b': 4}, 'backup': {'age_s': None, 'interval_s': None}}" "storage: the flash and no backup"
+check "$dir/full.json" "{k: v for k, v in d['network'].items() if k != 'dns'} == {'wifi': {'up': True, 'ssid': 'example:net', 'signal_dbm': -67, 'tx_retries': 5, 'tx_failed': 1, 'bitrate_mbps': 866.7}, 'ethernet': {'up': False}, 'tailscale': {'up': True, 'peers': {'direct': 1, 'relayed': 1, 'offline': 1}}, 'errors': {'iface': None, 'rx_errors': None, 'rx_dropped': None, 'tx_errors': None, 'tx_dropped': None, 'delta_5min': None}}" "network"
+check "$dir/full.json" "d['services'] == {'sshd': 'active', 'bot': 'active', 'containers': {'running': 1, 'names': ['web', 'old']}, 'failed': {'count': 1, 'names': ['bad-unit.service']}, 'adguard': {'queries': 1000, 'blocked_pct': 25.0, 'avg_ms': 12.3}, 'bot_heartbeat': {'age_s': None}}" "services"
 check "$dir/full.json" "d['watchdog'] == {'last_feed_s_ago': 5, 'resets': None}" "watchdog"
 check "$dir/full.json" "d['version'] == {'kernel': __import__('os').uname().release, 'pkgrel': '53', 'image': '26112803', 'sysupdate': {'last_check_ok': True, 'last_check_at': 1764345600}}" "version"
 echo "contract: ok"
@@ -194,7 +190,7 @@ echo "figures: ok"
 printf '1\n' > "$sys/class/net/eth0/carrier"
 export TEST_WLAN_STATE=unavailable TEST_ETH_ADDR=1 TEST_ETH_ROUTE=1
 collect > "$dir/eth-up.json"
-check "$dir/eth-up.json" "{k: v for k, v in d['network'].items() if k != 'dns'} == {'wifi': {'up': False, 'ssid': None, 'signal_dbm': None, 'tx_retries': None, 'tx_failed': None, 'bitrate_mbps': None}, 'ethernet': {'up': True}, 'tailscale': {'up': True, 'peers': {'direct': 1, 'relayed': 1, 'offline': 1}}, 'samba_tailnet': {'active': False}, 'errors': {'iface': None, 'rx_errors': None, 'rx_dropped': None, 'tx_errors': None, 'tx_dropped': None, 'delta_5min': None}}" "Wi-Fi off with Ethernet up"
+check "$dir/eth-up.json" "{k: v for k, v in d['network'].items() if k != 'dns'} == {'wifi': {'up': False, 'ssid': None, 'signal_dbm': None, 'tx_retries': None, 'tx_failed': None, 'bitrate_mbps': None}, 'ethernet': {'up': True}, 'tailscale': {'up': True, 'peers': {'direct': 1, 'relayed': 1, 'offline': 1}}, 'errors': {'iface': None, 'rx_errors': None, 'rx_dropped': None, 'tx_errors': None, 'tx_dropped': None, 'delta_5min': None}}" "Wi-Fi off with Ethernet up"
 unset TEST_ETH_ADDR
 collect > "$dir/eth-noaddr.json"
 check "$dir/eth-noaddr.json" "d['network']['ethernet'] == {'up': False}" "no IPv4 address on eth0 is not up"
@@ -214,18 +210,6 @@ unset TEST_WLAN_STATE TEST_ETH_ADDR TEST_ETH_ROUTE TEST_ETH_IP_FAIL
 printf '0\n' > "$sys/class/net/eth0/carrier"
 echo "ethernet rule: ok"
 
-# 2. A mounted NAS disk: usage from statvfs, the scrub from btrfs (a scrub still running has no finish time).
-printf 'x %s btrfs rw 0 0\n' "$nas" > "$proc/mounts"
-printf '%s\n' 'UUID:             00000000-0000-0000-0000-000000000000' 'Scrub started:    Tue Nov  3 10:00:00 2026' \
-	'Status:           running' 'Duration:         0:02:31' 'Error summary:    csum=2 read=1' > "$dir/scrub"
-collect > "$dir/nas.json"
-check "$dir/nas.json" "d['storage']['nas']['mounted'] is True and isinstance(d['storage']['nas']['total_gb'], float) and d['storage']['nas']['used_pct'] in range(101)" "NAS usage when mounted"
-check "$dir/nas.json" "d['storage']['scrub'] == {'state': 'running', 'finished_at': None, 'errors': 3}" "scrub while running"
-printf '%s\n' 'Scrub started:    Tue Nov  3 10:00:00 2026' 'Status:           finished' 'Duration:         0:02:31' \
-	'Error summary:    no errors found' > "$dir/scrub"
-collect > "$dir/scrub.json"
-check "$dir/scrub.json" "d['storage']['scrub']['state'] == 'finished' and d['storage']['scrub']['errors'] == 0" "finished scrub"
-check "$dir/scrub.json" "d['storage']['scrub']['finished_at'] - __import__('time').mktime(__import__('time').strptime('Tue Nov 3 10:00:00 2026', '%a %b %d %H:%M:%S %Y')) == 151" "finish time = start + duration"
 echo "storage: ok"
 : > "$proc/mounts"
 
@@ -287,13 +271,13 @@ echo "metrics: ok"
 
 # 3. Nothing readable: every field the contract allows to be null is null; only the time and the kernel are not.
 env PATH="$dir/empty" HANOIP_PROC_DIR="$dir/none" HANOIP_SYS_DIR="$dir/none" HANOIP_SHARE_DIR="$dir/none" \
-	HANOIP_DT_ABL_ARGS="$dir/none" HANOIP_NAS_DIR="$dir/none" HANOIP_STATUS_CMD="$dir/none" \
+	HANOIP_DT_ABL_ARGS="$dir/none" HANOIP_STATUS_CMD="$dir/none" \
 	HANOIP_WATCHDOG_STATE="$dir/none" "$py" "$script" --data > "$dir/empty.json"
 check "$dir/empty.json" "d['status_text'] is None and all(v is None for g in d['metrics'].values() for v in (g.values() if isinstance(g, dict) else [g])) and d['at'] > 0 and d['slow_at'] > 0 and d['version']['kernel'] == __import__('os').uname().release" "time and kernel only; no status text, every metric null"
 check "$dir/empty.json" "{k: v for k, v in d['system'].items() if k != 'inodes_used_pct'} == {'uptime_s': None, 'reboots': None, 'oom_kills': None, 'ram': {'used_pct': None, 'used_gb': None, 'total_gb': None}, 'zram': {'size_gb': None, 'used_gb': None}, 'pressure': {'cpu_some_60': None, 'memory_some_10': None, 'memory_full_10': None, 'io_some_10': None, 'io_full_10': None}, 'load': {'avg_1': None, 'cores': None, 'per_core_1': None}, 'tainted': {'value': None, 'warn': None, 'out_of_tree': None}, 'cooling': {'devices': None, 'active': None}, 'time': {'offset_ms': None, 'ntp_sync': None}}" "unreadable system fields are null"
-check "$dir/empty.json" "d['boot'] == {'slot': None, 'slot_successful': None, 'rollback': {'bad_entries': None, 'entries': None}} and d['storage'] == {'nas': None, 'scrub': None, 'flash': {'type': None, 'eol': None, 'life_a': None, 'life_b': None}, 'backup': {'age_s': None, 'interval_s': None}}" "unreadable boot and storage are null"
-check "$dir/empty.json" "{k: v for k, v in d['network'].items() if k != 'dns'} == {'wifi': {'up': None, 'ssid': None, 'signal_dbm': None, 'tx_retries': None, 'tx_failed': None, 'bitrate_mbps': None}, 'ethernet': {'up': None}, 'tailscale': {'up': None, 'peers': {'direct': None, 'relayed': None, 'offline': None}}, 'samba_tailnet': {'active': None}, 'errors': {'iface': None, 'rx_errors': None, 'rx_dropped': None, 'tx_errors': None, 'tx_dropped': None, 'delta_5min': None}} and d['network']['dns'] == {'ms': None, 'name': 'kernel.org'}" "unreadable network is null"
-check "$dir/empty.json" "d['services'] == {'sshd': None, 'samba': None, 'bot': None, 'containers': None, 'failed': {'count': None, 'names': []}, 'adguard': {'queries': None, 'blocked_pct': None, 'avg_ms': None}, 'bot_heartbeat': {'age_s': None}} and d['watchdog'] == {'last_feed_s_ago': None, 'resets': None}" "unreadable services and watchdog are null"
+check "$dir/empty.json" "d['boot'] == {'slot': None, 'slot_successful': None, 'rollback': {'bad_entries': None, 'entries': None}} and d['storage'] == {'flash': {'type': None, 'eol': None, 'life_a': None, 'life_b': None}, 'backup': {'age_s': None, 'interval_s': None}}" "unreadable boot and storage are null"
+check "$dir/empty.json" "{k: v for k, v in d['network'].items() if k != 'dns'} == {'wifi': {'up': None, 'ssid': None, 'signal_dbm': None, 'tx_retries': None, 'tx_failed': None, 'bitrate_mbps': None}, 'ethernet': {'up': None}, 'tailscale': {'up': None, 'peers': {'direct': None, 'relayed': None, 'offline': None}}, 'errors': {'iface': None, 'rx_errors': None, 'rx_dropped': None, 'tx_errors': None, 'tx_dropped': None, 'delta_5min': None}} and d['network']['dns'] == {'ms': None, 'name': 'kernel.org'}" "unreadable network is null"
+check "$dir/empty.json" "d['services'] == {'sshd': None, 'bot': None, 'containers': None, 'failed': {'count': None, 'names': []}, 'adguard': {'queries': None, 'blocked_pct': None, 'avg_ms': None}, 'bot_heartbeat': {'age_s': None}} and d['watchdog'] == {'last_feed_s_ago': None, 'resets': None}" "unreadable services and watchdog are null"
 check "$dir/empty.json" "d['version']['pkgrel'] is None and d['version']['image'] is None and d['version']['sysupdate'] == {'last_check_ok': None, 'last_check_at': None}" "pkgrel, image and sysupdate without their files are null"
 echo "nulls: ok"
 
@@ -301,7 +285,7 @@ echo "nulls: ok"
 rm -f "$dir/runs"
 port=18080
 env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
-	HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_NAS_DIR="$nas" HANOIP_STATUS_CMD="$bin/hanoip-status" \
+	HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_STATUS_CMD="$bin/hanoip-status" \
 	HANOIP_WATCHDOG_STATE="$dir/no-count" HANOIP_DASHBOARD_BIND=127.0.0.1 HANOIP_DASHBOARD_PORT=$port HANOIP_DASHBOARD_TTL=4 \
 	HANOIP_DASHBOARD_STATE="$dir/state-srv" \
 	HANOIP_DASHBOARD_PAGE="$dir/index.html" "$py" "$script" 2> "$dir/serve.log" &
@@ -359,7 +343,7 @@ printf '#!/bin/sh\nsleep 2\necho "Server - 0.9 ms"\n' > "$slowst"
 chmod +x "$slowst"
 port3=18083
 env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
-	HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_NAS_DIR="$nas" HANOIP_STATUS_CMD="$slowst" \
+	HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_STATUS_CMD="$slowst" \
 	HANOIP_WATCHDOG_STATE="$dir/no-count" HANOIP_DASHBOARD_BIND=127.0.0.1 HANOIP_DASHBOARD_PORT=$port3 HANOIP_DASHBOARD_TTL=1 \
 	HANOIP_DASHBOARD_PAGE="$dir/index.html" "$py" "$script" 2> "$dir/slow.log" &
 pid=$!

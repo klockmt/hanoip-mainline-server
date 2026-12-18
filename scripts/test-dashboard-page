@@ -20,9 +20,8 @@ proto=$(grep -cE '(src|href)=["'\'']?//|url\(["'\'']?//' "$page" || true)
 for f in system.uptime_s system.reboots system.oom_kills system.ram system.zram \
 	used_pct used_gb total_gb size_gb \
 	boot.slot boot.slot_successful \
-	storage.nas storage.nas.mounted storage.scrub.state storage.scrub.finished_at storage.scrub.errors \
-	network.wifi.up network.wifi.ssid network.ethernet.up network.tailscale.up network.samba_tailnet.active \
-	services.sshd services.samba services.bot services.containers.running services.containers.names \
+	network.wifi.up network.wifi.ssid network.ethernet.up network.tailscale.up \
+	services.sshd services.bot services.containers.running services.containers.names \
 	watchdog.last_feed_s_ago watchdog.resets version.kernel version.pkgrel status_text slow_at \
 	metrics.cpu.used_pct metrics.cpu.mhz_min metrics.cpu.mhz_max metrics.cpu.temp_c \
 	metrics.gpu.used_pct metrics.gpu.mhz metrics.gpu.temp_c metrics.gpu.on metrics.ram_temp_c \

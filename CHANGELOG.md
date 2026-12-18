@@ -68,6 +68,14 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   tested without the phone (`scripts/test-sentinel`) (#52). On the phone since 2026-12-15 in image `26121502`
   (device `pkgrel 70`): `clkscale_enable` reads 0 and the UFS clocks run at their top rate.
 
+- `hanoip-usb-recover` recovers only the USB hub under the Type-C port, which carries the Ethernet (#28). It no longer
+  stops or unmounts anything, and it waits for the hub alone.
+
+### Removed
+- Samba, Syncthing and the NAS disk mounts. The services, their firewall rule, the mount units, the `hdshare` and `syncthing`
+  users, the dashboard's NAS and Samba fields and the restore steps for them are gone from the device package and the scripts.
+  The disk and its data were not touched. The phone runs image `26121801` until a new image is delivered. Issue #27 stays open.
+
 ## [1.1.0] - 2026-12-06
 
 The server keeps itself up. A hang of the disk or of AdGuard, sshd or tailscaled now brings the phone back by itself,
