@@ -106,4 +106,9 @@ if grep -q '^CONFIG_BOOTPARAM_HUNG_TASK_PANIC=[^0]' "$ml/server.config"; then fa
 for o in CONFIG_HZ_250=y CONFIG_HZ=250 CONFIG_PREEMPT_LAZY=y CONFIG_PREEMPT_DYNAMIC=y; do
 	grep -qx "$o" "$ml/server.config" || fail "server.config lacks $o (issue #51)"
 done
+# fq_codel as the default queue (issue #55): the hub's Ethernet had pfifo_fast and a 1000-packet queue, and a heavy transfer
+# from the phone left DNS answers waiting behind it (2819 of 4000 lost on 2026-12-17). The kernel had no fq_codel at all.
+for o in CONFIG_NET_SCH_FQ_CODEL=y CONFIG_NET_SCH_DEFAULT=y CONFIG_DEFAULT_FQ_CODEL=y 'CONFIG_DEFAULT_NET_SCH="fq_codel"'; do
+	grep -qxF "$o" "$ml/server.config" || fail "server.config lacks $o (issue #55)"
+done
 echo "mainline kernel package: ok"
