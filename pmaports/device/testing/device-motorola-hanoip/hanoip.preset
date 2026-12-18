@@ -8,12 +8,8 @@ enable hanoip-ethernet-wifi.service
 enable hanoip-local.service
 enable hanoip-charge.service
 enable hanoip-modem.service
-# The services the 4.14 server ran. Each one waits for its restored data (a Condition in the unit) or for its disk.
+# The service the 4.14 server ran. It waits for its restored data (a Condition in the unit).
 enable adguardhome.service
-enable smb.service
-enable syncthing.service
-enable mnt-hd\x2da.mount
-enable mnt-hd\x2db.mount
 enable hanoip-thermal.service
 enable hanoip-led.service
 enable hanoip-bot.service

@@ -450,6 +450,17 @@ medians of 3 runs, the phone cooled below 47 °C between runs, a run left out wh
   the hub dropping at the same time; that loss was not reproduced, so it is not shown to come from the queue).
 - The hub dropped twice on 2026-12-17 during a heavy upload from the phone (issue #54) and not in the six runs of
   2026-12-18. What makes it drop is not known.
+- **Power and throughput on image `26121801`** (issue #51, 2026-12-18, one run each, so no spread). Power is what the cable
+  gives the phone (`hanoip-pm6150-monitor-charger` voltage x current, a sample a second); the battery is in bypass at the
+  75-80 % limit, so that is the whole phone. Idle 1.30 W (peak 2.28); 8 CPUs busy 4.63 W (peak 5.59); AdGuard at 1000 q/s
+  1.55 W. `iperf3` over Tailscale (the PC and the phone are on the same LAN, so the path is direct): phone to PC 236
+  Mbit/s with 113 retransmits and 1.83 W; PC to phone 303 Mbit/s with 46 retransmits and 3.03 W. There is no HZ 1000
+  figure for any of these, so nothing here says what the 250 Hz tick saved or cost. The hub and the adapter run at 480
+  Mbit/s (USB 2): 303 may be the link's ceiling and not Tailscale's. A raw `iperf3` over the LAN would tell, but the PC's
+  firewall rejects port 5201 from the LAN and it was not opened for the test, so the ceiling was not separated.
+  The first power numbers of that run were printed 1000 times too large (the script summed microwatts and called them
+  watts); the ones above are corrected. `/sys/class/power_supply/qcom_qg/current_now` reads 0: the battery does not
+  move current in bypass, which is expected, not a missing file.
 - Not done: DoH instead of DoT (median 25 against 31 ms on cache misses, 8 queries each, no case above 100 ms in either),
-  CPU priority and uclamp for AdGuard, a `bulk.slice` for Samba and Syncthing (the NAS disk was not mounted), `notrack`
-  for UDP 53 (it touches the firewall).
+  CPU priority and uclamp for AdGuard, `notrack` for UDP 53 (it touches the firewall), HZ 100. Samba and Syncthing were
+  dropped from this work (the user stopped using them; another session handles them).
