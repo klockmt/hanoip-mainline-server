@@ -68,15 +68,27 @@ dns:
   port: 53
   cache_size: 4194304
   cache_optimistic: false
+  cache_optimistic_max_age: 12h
   ratelimit: 20
   ratelimit_subnet_len_ipv4: 24
   ratelimit_whitelist: []
   upstream_dns:
   - 1.1.1.1
+querylog:
+  interval: 90d
+  size_memory: 1000
+  enabled: true
+statistics:
+  interval: 1d
+  enabled: true
 EOF
 PATH="$tmp/bin:$PATH" sh "$tmp/yaml.sh" > "$tmp/yaml.out" 2>&1 || { cat "$tmp/yaml.out" >&2; fail "the YAML step failed on the fixture"; }
 grep -q '^  cache_size: 33554432$' "$y" || fail "cache_size is not 32 MiB"
 grep -q '^  cache_optimistic: true$' "$y" || fail "cache_optimistic is not true"
+grep -q '^  cache_optimistic_max_age: 2d$' "$y" || fail "cache_optimistic_max_age is not 2d (48 h) (a name used once a day would miss the cache)"
+grep -q '^  interval: 7d$' "$y" || fail "the query log keeps more than 7 days (it renames, never trims: 90d left up to 180 days, 400 MB, on the phone's flash)"
+grep -q '^  size_memory: 100$' "$y" || fail "the query log batch is not 100 entries (at 1000 every flush held the other queries back: p99 14.9 ms against 4.8)"
+grep -q '^  interval: 1d$' "$y" || fail "the statistics interval was changed along with the query log's"
 grep -q '^  ratelimit: 0$' "$y" || fail "ratelimit is not 0 (every client asks AdGuard directly, docs/HOMELAB.md)"
 if grep -q '/[0-9]' "$y"; then fail "the YAML holds a CIDR, which AdGuard refuses in ratelimit_whitelist"; fi
 
