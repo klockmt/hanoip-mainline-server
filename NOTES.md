@@ -410,3 +410,46 @@ Continues "USB 3 on the server, the next checks (2026-11-27, issue #42)". The fa
   0xa6a6a6a6 read.
 - **Not done.** A behavioural test for patch 0200. The pitfalls row for the NCM symptom (row 30) names patch 0200 and the 
   kernel-package check; that check verifies the patch text and does not reproduce the stall. The tests above are still open.
+
+## DNS latency, the 250 Hz tick and fq_codel (2026-12-17 to 2026-12-18, issues #51, #54, #55)
+
+How it was measured: an open-loop load of cached names (50 names, round robin) from a LAN PC to AdGuard, 20 s a run,
+medians of 3 runs, the phone cooled below 47 °C between runs, a run left out when `eth0` dropped. CPU load is
+`stress-ng --cpu 8`. Numbers are milliseconds. The PC compiled nothing during a run.
+
+| Settings | 50 q/s idle p50 / p99 | 1000 q/s idle p99 | 1000 q/s, 8 CPUs busy p50 / p99 / p99.9 |
+|---|---|---|---|
+| Before: HZ 1000, full preemption, log batch 1000, pfifo_fast | 3.19 / 4.76 | 14.4 | 3.01 / 37.2 / 61.5 |
+| PM QoS 100 us on every CPU | 2.66 / 4.09 | 15.0 | 2.99 / 36.3 / 57.8 |
+| xHCI interrupt on CPU 6 alone | 3.89 / 5.62 | 14.1 | 2.39 / 7.8 / 19.3 |
+| xHCI interrupt on CPU 6 and PM QoS on CPUs 6, 7 | 2.72 / 4.07 | 13.6 | 2.26 / 9.9 / 58.1 |
+| Log batch (`size_memory`) 100, interrupt on CPU 6 | 4.16 / 5.78 | 4.71 | 2.17 / 6.81 / 21.0 |
+| Same, plus PM QoS on CPUs 6, 7 (HZ 1000) | 3.10 / 4.10 | 4.03 | 2.15 / 6.55 / 16.8 |
+| Image `26121801` (HZ 250, `preempt=lazy`) | 3.12 / 4.08 | 3.95 | 2.62 / 9.13 / 21.1 |
+| Image `26121801`, `preempt=full` (run-time switch) | 3.14 / 4.25 | 3.85 | 2.58 / 8.33 / 20.4 |
+
+- The query log is written in one go every `size_memory` entries and the other queries wait for it. At 1000 q/s idle the
+  p99 was 29, 14.9, 7.0, 4.8 ms at 3000, 1000, 300, 100 entries and 4.2 with the log off. The bytes to the flash did not
+  change (5.9 MB for 20000 queries at 100 and at 1000).
+- The 14 to 24 ms spikes were not the CPUs sleeping: PM QoS on every CPU left the 1000 q/s p99 at 15.0.
+- With every CPU busy, the interrupt on a little core waited behind the busy tasks (p99 37 ms); on CPU 6 it was 7.8 ms.
+  Alone it made the idle median worse (3.2 to 4.2 ms at 50 q/s): the pinned interrupt waits for a sleeping core. The
+  100 us wake-up limit on CPUs 6 and 7 brings it back to 3.1.
+- Under full load the p99 of settings that only differ in the log batch or the wake-up limit moved by up to 3 ms
+  (6.55 to 9.9): treat differences under about 2 ms there as noise. The 9.1 ms of the 250 Hz image is inside that
+  band, so the cost of HZ 250 under saturation is small and not firmly measured.
+- **HZ 250 against 1000** (issue #51), same phone: `stress-ng --cpu 8` 1300, 1305, 1304 bogo ops/s against 1304, 1298,
+  1297 (no change, noise 0.5 %); `stress-ng --switch 8` 696 k and 695 k against 660 k (about 5 % more, noise 1 %); idle
+  arch_timer 6 to 48 per second per CPU against 37 to 86. Cost: only with all 8 CPUs saturated the DNS p99 rose from
+  6.6 to 9.1 ms and the p50 from 2.15 to 2.62 ms; idle and light load did not change. `preempt=lazy` and `preempt=full`
+  were equal within noise, so the preemption model does not matter here and the default (lazy) stays. HZ 100 was not
+  measured.
+- **fq_codel** (issue #55), 200 q/s while the phone uploads 4 GB to the PC, 3 runs each, switched at run time with
+  `tc qdisc replace`: pfifo_fast p50 / p90 / p99 / p99.9 = 5.0 / 7.9 / 11.5 / 13.0, fq_codel 3.3 / 4.1 / 5.2 / 7.5.
+  No packet was lost in these six runs (2819 of 4000 were lost once in the first, unsteady runs on 2026-12-17, with
+  the hub dropping at the same time; that loss was not reproduced, so it is not shown to come from the queue).
+- The hub dropped twice on 2026-12-17 during a heavy upload from the phone (issue #54) and not in the six runs of
+  2026-12-18. What makes it drop is not known.
+- Not done: DoH instead of DoT (median 25 against 31 ms on cache misses, 8 queries each, no case above 100 ms in either),
+  CPU priority and uclamp for AdGuard, a `bulk.slice` for Samba and Syncthing (the NAS disk was not mounted), `notrack`
+  for UDP 53 (it touches the firewall).
