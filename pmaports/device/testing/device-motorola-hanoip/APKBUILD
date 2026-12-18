@@ -49,7 +49,6 @@ source="
 	hanoip-qgd.initd
 	hanoip-qrtr-ns.initd
 	hanoip-rmtfs.initd
-	hanoip-samba.nft
 	hanoip-adguard.nft
 	hanoip-adguard-cable.service
 	hanoip-adguard-admin.socket
@@ -136,10 +135,6 @@ source="
 	hanoip-ufs.rules
 	hanoip-local.service
 	adguardhome.service
-	smb.service
-	syncthing.service
-	hanoip-mnt-hd-a.mount
-	hanoip-mnt-hd-b.mount
 	hanoip-sysusers.conf
 	hanoip-thermal.service
 	hanoip-led.service
@@ -194,7 +189,6 @@ package() {
 	install -Dm755 "$srcdir/hanoip-qgd.initd" "$pkgdir/etc/init.d/hanoip-qgd"
 	install -Dm644 "$srcdir/hanoip-ssh.nft" "$pkgdir/etc/nftables.d/02_hanoip-ssh.nft"
 	install -Dm644 "$srcdir/hanoip-adguard.nft" "$pkgdir/etc/nftables.d/54_hanoip-adguard.nft"
-	install -Dm644 "$srcdir/hanoip-samba.nft" "$pkgdir/etc/nftables.d/03_hanoip-samba.nft"
 	install -Dm644 "$srcdir/hanoip-sshd.conf" "$pkgdir/etc/ssh/sshd_config.d/60-hanoip-keys-only.conf"
 	install -Dm755 "$srcdir/hanoip-status" "$pkgdir/usr/bin/hanoip-status"
 	install -Dm644 "$srcdir/hanoip-tailscale.nft" "$pkgdir/etc/nftables.d/52_hanoip-tailscale.nft"
@@ -282,7 +276,7 @@ package() {
 	# rules file of the same name hides pmOS's rule (a mask link in /etc is removed by mkosi's preset-all).
 	install -Dm644 /dev/null "$pkgdir/etc/udev/rules.d/90-bootmac-bluetooth.rules"
 
-	# The services of the 4.14 server on systemd (Alpine ships only OpenRC scripts): their users keep the old IDs, the NAS disk mounts on its own
+	# The service of the 4.14 server on systemd (Alpine ships only OpenRC scripts): its user keeps the image's ID (sysusers)
 	install -Dm644 "$srcdir/adguardhome.service" "$pkgdir/etc/systemd/system/adguardhome.service"
 	install -Dm644 "$srcdir/hanoip-adguard-cable.service" "$pkgdir/etc/systemd/system/hanoip-adguard-cable.service"
 	install -Dm644 "$srcdir/hanoip-adguard-admin.socket" "$pkgdir/etc/systemd/system/hanoip-adguard-admin.socket"
@@ -294,10 +288,6 @@ package() {
 	install -Dm644 "$srcdir/hanoip-dns-guard.timer" "$pkgdir/etc/systemd/system/hanoip-dns-guard.timer"
 	install -Dm644 "$srcdir/hanoip-dns-warm" "$pkgdir/etc/hanoip/hanoip-dns-warm"
 	install -Dm644 "$srcdir/hanoip-dns-warm.service" "$pkgdir/etc/systemd/system/hanoip-dns-warm.service"
-	install -Dm644 "$srcdir/smb.service" "$pkgdir/etc/systemd/system/smb.service"
-	install -Dm644 "$srcdir/syncthing.service" "$pkgdir/etc/systemd/system/syncthing.service"
-	install -Dm644 "$srcdir/hanoip-mnt-hd-a.mount" "$pkgdir/etc/systemd/system/mnt-hd\x2da.mount"
-	install -Dm644 "$srcdir/hanoip-mnt-hd-b.mount" "$pkgdir/etc/systemd/system/mnt-hd\x2db.mount"
 	install -Dm644 "$srcdir/hanoip-sysusers.conf" "$pkgdir/usr/lib/sysusers.d/20-hanoip-services.conf"
 
 	# Heat protection and the power LED, as units (the scripts are shared with the 4.14 package)
@@ -355,9 +345,6 @@ mainline() {
 		$pkgname
 		$pkgname-modem
 		adguardhome
-		samba-server
-		samba-common-tools
-		syncthing
 		btop
 		btrfs-progs
 		btrfs-progs-extra
@@ -406,7 +393,7 @@ mainline() {
 		etc/systemd/system/hanoip-local.service \
 		usr/lib/systemd/system-preset etc/systemd/system/qbootctl.service etc/udev/rules.d/90-bootmac-bluetooth.rules \
 		etc/hanoip/hanoip-dns-guard etc/hanoip/hanoip-dns-warm etc/systemd/system/hanoip-dns-guard.service etc/systemd/system/hanoip-dns-guard.timer etc/systemd/system/hanoip-dns-warm.service \
-		etc/systemd/system/adguardhome.service etc/systemd/system/hanoip-adguard-cable.service etc/systemd/system/hanoip-adguard-admin.socket etc/systemd/system/hanoip-adguard-admin.service etc/systemd/system/smb.service etc/systemd/system/syncthing.service etc/systemd/system/mnt-hd\\x2da.mount etc/systemd/system/mnt-hd\\x2db.mount usr/lib/sysusers.d/20-hanoip-services.conf \
+		etc/systemd/system/adguardhome.service etc/systemd/system/hanoip-adguard-cable.service etc/systemd/system/hanoip-adguard-admin.socket etc/systemd/system/hanoip-adguard-admin.service usr/lib/sysusers.d/20-hanoip-services.conf \
 		etc/systemd/system/hanoip-thermal.service etc/systemd/system/hanoip-led.service \
 		etc/systemd/journald.conf.d/90-hanoip.conf etc/tmpfiles.d/hanoip-rtc.conf etc/systemd/resolved.conf.d/10-hanoip.conf etc/systemd/coredump.conf.d/10-hanoip.conf etc/systemd/system/hanoip-screen-off.service \
 		etc/pam.d/sudo
@@ -431,7 +418,6 @@ f08301d2d0b6d4e2488fc257d627a99f84c69c6af387f07aa343d64f25e3328c109d8a3a09f2b9a7
 088ef67651ebb1673a87184c690f25109e1f4693cf10c9c70d478e7f45c96ccaa6509f1191d9171e085fe6e8a9d74cdddfeb9275c504e3f9df19e1261713d3be  hanoip-qgd.initd
 79896969a29b0fe7f65bf07eb94f78202d3728096c0254e58d8b2e55bc8bbc746dca8c2ac94ed45e3de0726142a4588796ce8cf21ac77cfa58d4a0c0a0ac41ae  hanoip-qrtr-ns.initd
 d053952c44b67385f7adc7153df5bd95e970956a839380192a8c1d2bc4254be479711ac1833a150490b3c47f2ec3fdccf138f4757cf3b7d80a7643b3190e0f4e  hanoip-rmtfs.initd
-808985c9506b74278ce7ab595e51db4aaacabefbfeefbf867efc8909b5847fc76ae6c819619463038925226a3cc7882290594960a7332bf1129a9ae463f91b21  hanoip-samba.nft
 1a50091d177c983a50cf7301b1d022547d918cf6a055dbf81ca7a44acea88ebe2518338a578f6830a9bf209549856cfc9f7e8ef2fca625612ab9d7bf02b00abd  hanoip-adguard.nft
 82e52fe1bfd8443478257d4a951bcccc53b638c184fafc21f014ad753539b4867a9f976083acfe887d4804a37c18afafdab24d468475817839ebe9b53511643e  hanoip-adguard-cable.service
 0b919bc8399fc40ec66da840f8fca63b574159b50c57ea00a449c90ee17e7a61df75a0752c570f3a049b6d0f4d42d3086790ec69a0f245d480f4186f9b202f3c  hanoip-adguard-admin.socket
@@ -457,8 +443,8 @@ f2b7787554884dcc204745d1779bfab3e0ac64e0b8d86d4bb93e6cd9b41e859ffddec076beceb5bc
 36f542f20a916324dd8395303e3fce0baa65182df81f7703c9fc6e754fb2ca7a745388cbd4f86cb3e43a50d77a29414b3e846d1a1eb7e8d67bc8e1bba188a164  hanoip-blackbox.service
 edd603ad7b129aba631cfbf17bad7d250c05115ab7a323b86b242fdb673822a7fc922a9eb0d7ca09d36151cc54ef22d833f702f0e7ea9552411e521564fc00e3  hanoip-sentinel
 1a740fb2e04351b8d0136647804739253e0e0db866f4a9666d947b261195fa18f5d80ff1725b3e148b2317842c95f3a586d57ae1bcd7a481dd90f3904e96e734  hanoip-sentinel.service
-56266031dc97b230e732ceecc3241231fee922d84362e7131448097ae25f405e2a5263d60c4f447a45a27851c59cbbf2ef472ddc861044212a16ed87f37fd03c  hanoip-sentinel.conf
-eaecbc7dfda836b9abad7d69abe310b2c237874ae57ab0558e8740aee44663b112ae75804260cb37d84cee07dcf801ce4c3f2999bf8b903011d5e713ce7c8625  hanoip-dashboard
+87a8e049f674df72c57264257165ac976cb078a5eef3486db0ad3a316ce5a8014e2bd2fddce25e6fc52fa5dca06abcf524f5aa3169523bdbb371dbb82ae47932  hanoip-sentinel.conf
+d89c8161ae507a301418977d7e74c6f3866853f271efd7a9650def2f41ee3e8c446e981eba811721cf02cbf938b3591f28c02d92c24a6986800da2462d34b060  hanoip-dashboard
 633788b5dac04f7d7cd287fc6c1cac28eecc42fae6f5670386582c40287737de5980f9c75aefb1ddcab2043de22e908baa6975cf36e4ab16f4db8b379d0ea0f5  hanoip-dashboard.service
 6f615e1603f9090067e49fb94d2e326ecb2ea4f608b1616a8437fdc420d7d0e39098f451b66a7c15b889a027bb459ce0635feb4451832bf3d628da71c6261487  hanoip-boot-entries
 52b6d84c83ff54f9393a9ff66fc54c59c4beaaa94072b864d539fd39f6566240041b325fd926aa9612eaae4d84548f124786d8b5a2d943e43153200845d4c7fd  hanoip-boot-entries.service
@@ -507,9 +493,9 @@ ca85d44d47dfbf71723236f0ddc0d655da6d513584db3ab4b35ccfe98530ee796689bc88c2d59956
 173193bdf075e742e77892f3ed08bab107d796369a984220ae2004c041cac89a1b223e2059422fdf32e7adfae36c01fc34d1a066139b945a02ec15a8d14b2a7f  hanoip-usb-role
 28df7e803002f9dae2ec6cc54b1050e549e340346518af6366bf7f58bcc4f3ce9020edcd791c5df800198716bcc2a2c7431540c6d055526473642826089430d4  hanoip-usb-role.service
 b0bf18d5039d61e5479202ba56670d10cc3d81685a3d19b7690327fcbd7e2062792a389bfbad60a018a66d80a7d05750d6404e9f1852adbf7902c4ac1dbdd511  hanoip-usb-role-watch.service
-94d5f4cedb67a63df4ce0ba38ccb08c50edb10b50765231950d8fe600173a175b635da1fdea4166a8978d6c247f0ad26717c10d85e714af56260f1a07bf20ea4  hanoip-usb-recover
-fb545cc61ac690aac8b9065587f3dc5d8e7b938c3ad2820c26e0430ac8f168660be375acf90c252d3febd5c3efb535f6cf48b1641e6be7edc43393c01b425f63  hanoip-usb-recover.service
-f5f7720abb33e495b052c4a7201e3aa58decfc380e7f5b05ebf8f23b9c87bba417647caed114648e2090df629d6602e6cbdb909ba55380b748816fb7f6f4ff10  hanoip.preset
+fa97eb75b7ad03db47e786cd3ed17b6de5b21d08f9e3c56ac1194e1d608467c34742fec7ce5e754520573fdb83fc6ca60feb7370c3136ae6e98394381470d2de  hanoip-usb-recover
+25ac21de9a1deb9312966fe377d064bb1fd958d498c60470a906d25b78da47dabe3612ab6cf975816c4f8ced53db214e24737c47e9fd6970da29dcf66fb6d437  hanoip-usb-recover.service
+f329cc26f66281d32cc182252698ac51bec8201f2adcb7833a35151b3c8b27c5b37a856a43d721549e241596fb240b415fc364127b8d7e13954d0ea23af76561  hanoip.preset
 a7d7f15455264025e1d9d411af7f733ea2d3bace44d3920e3d328b3596bf454494e2e11c83231836f317773b6d7c24517cd7335f305d619f649dcf75621692b0  hanoip-health
 f7a55fa78f777b6bd8f59faed0370ce2a4147db68e41f93136c13384ccee61b9121c3fb02edc2f4515f5ccd18fc5150bd51426ba629e3becd9efbab92fc7a192  hanoip-health.service
 0b2c775e319d7ef348689fab38568468c33b1474ac4f478c0ec889ed102e2e8bcc7f20ee6752d820a761202157196b83a9dd1e6df10419a86fda4756d9143161  hanoip-ethernet-wifi
@@ -518,11 +504,7 @@ b3af8fcafa4ee7724bc536d7c64f83b5725375ccae55a23638cae85b73d7c9d50e2d97d571ec0b8e
 55171f72a0fb62042d62e096230619378927fc8aeb769350be315fd644495cf13a4340ade68ae2878eb2c9c91dc513c904c4fd60251c846fd2187bdbe41afd56  hanoip-ufs.rules
 9a4ca1d97abaec198ef830542b92f5c17ab675223aae363b42e922bc7dd3a0db64939e419dbf2cdbf8f2784273b7da74585665c828c2ea6b38b3869bc5889c92  hanoip-local.service
 e8b7ee04edbc67e19c2936a8971f05b217488e6f72f5498afc942d9e3db04a126670c9a989182e32bec9aac26936f5014472538ea4b2279f6b9e2472afd37a09  adguardhome.service
-46369919006d0b53419468cf48035eefa53411c63d1e418a80217c5dd81150d746710b4773a93c502540aaefc162d96e369cd341348def86f51cdcad2eb13abb  smb.service
-e30f6431ad38b980b3a78b5f2e3b1a353a2221c181da8a37fe5027643c1a5c736acc153faf269b3ad07a9c9eeabfa29e87513851896f953f1bde826646281028  syncthing.service
-02ebc0ec2287dd2efeab8a2dc8abe61064cf813734157d4e7019b611f1b1bda250abbafaf3d9cb99beae691c9f4b49d3287a8d1dabf52f0c30ffebe95464cc2b  hanoip-mnt-hd-a.mount
-920a0bc78577956eb5d2e422c54e6e1496b8266da2293c091ce12d1cc540cdcd22e590bfe5d12470a9cb7ec8067919f53326372c8fed567f6c0b57926d570796  hanoip-mnt-hd-b.mount
-34460edfad3916ce361bbbad3ac19fe0c907ee84170d097568395be01f0e07319f33c323dc770e90f0fd0b280e1d031a02afb4cc9cf22fa77e871a5255186d54  hanoip-sysusers.conf
+e78c7b4b3e5441d3acb5f261cd53a4241069b112093e79dffa0ca2e1acd8022a7e71f07aeb10cabb102e058c906fcaddae1d8fc2ee18382b0bdc46208f5c6038  hanoip-sysusers.conf
 aa62ddba3548bbd2bf4643197818ab93acc75b5e2cfa96c40b3d9e7ea747c0baee71b4e922b231d68f6988b05dbdff6a2d0d4c67917181e0eda6caa3457fbec2  hanoip-thermal.service
 644a0fccd9530f924b2aa49697a47576052daaf9ec4365afc6a8d9732f5c18df6e637dd0811067a100bcbb814718494177d348da8afd3395f6ac36f8c4d77775  hanoip-led.service
 0b7aed045d6eecc6f84d5bc2af08ccb46f4e3c0b4691c87345d1f90f3c114c2b3bb887bcea6dd9c4a98ed2363866c8335dc0ad47c0bdcf3a9180209e207b6c04  hanoip-journald.conf

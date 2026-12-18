@@ -206,8 +206,8 @@ Three things broke on the way and have tests (`scripts/test-mainline-root`): the
 `fsg_a` and `fsg_b`, identical here), the modem does not start by itself (the ADSP does), and chrony started before the
 Wi-Fi had no source, which left the clock in 1974 and Tailscale logged out.
 
-Not there yet: the server's own services (AdGuard Home, Samba, Syncthing, the Telegram bot, `hanoip-status`), the USB
-host for the NAS disk, and a boot that does not need the PC.
+Not there yet: the server's own services (AdGuard Home, the Telegram bot, `hanoip-status`), and a boot that does not need
+the PC.
 
 ## 7d. 2026-11-08: U-Boot in `boot_a` boots the mainline root
 
@@ -253,7 +253,7 @@ kernel cannot mount an ext4 whose orphan file holds inodes), and chrony's `rtcsy
 write about 30 times a second.
 
 Still open:
-- The mainline root is not the server yet: AdGuard Home, Samba, Syncthing, the Telegram bot and `hanoip-status` run
+- The mainline root is not the server yet: AdGuard Home, the Telegram bot and `hanoip-status` run
   only on the 4.14, so slot b is active again.
 - The cause of the S1 stall. It did not happen in S2 to S4; the deadline now reboots it and leaves a log.
 - LUN 0 (16 MB) answers slowly under mainline: its partitions show up 27 s into the boot, and stage 1 finds super at
