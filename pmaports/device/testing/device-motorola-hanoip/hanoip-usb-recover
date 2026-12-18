@@ -22,11 +22,9 @@ poll=${HANOIP_POLL:-5}
 
 log() { logger -t hanoip-usb-recover "$*" || true; }
 partner() { [ -e "$typec/port0-partner" ]; }
-hub() { # the hub (1a86:8095) is enumerated on the bus
-	for d in "$usbdev"/*; do
-		[ "$(cat "$d/idVendor" 2>/dev/null)" = 1a86 ] && [ "$(cat "$d/idProduct" 2>/dev/null)" = 8095 ] && return 0
-	done
-	return 1
+hub() { # a hub (class 09) is enumerated on the root port; any make: on 2026-12-17 a Bridgesil 35d6:2510 had replaced the
+	# 1a86:8095 this looked for, so a lost hub was never seen
+	[ "$(cat "$usbdev/1-1/bDeviceClass" 2>/dev/null)" = 09 ]
 }
 back() { # the hub and both NAS partitions are there, within $wait seconds
 	i=0
