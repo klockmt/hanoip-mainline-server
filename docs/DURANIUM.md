@@ -580,3 +580,38 @@ port that is already host is proven by `scripts/test-duranium-boot` alone; the d
   the rule in `/usr` (the copy put in `/etc/udev/rules.d/` that morning was removed). The UFS stats count one Logical
   Unit Reset 2 minutes after boot, so that count comes from the boot, not from a stall.
 
+
+## Image `26121801` (`pkgrel 72`, kernel `7.3-r3`) and the build through `sudo-answer` (2026-12-18)
+
+- **Why.** The DNS latency work (issues #51, #54, #55): `HZ=250` and lazy preemption, `fq_codel` as the default queue (the
+  kernel had none), the host role of the USB port restored after the hub drops it, the xHCI interrupt kept on CPU 6 with
+  a 100 us wake-up limit on the big cores. The numbers are in `NOTES.md`.
+- **Build, with the agent and the user's sudo through `sudo-answer`.** pmbootstrap calls plain `sudo`, so a `sudo` that
+  runs `sudo -A` was put first in `PATH` for the run, with `SUDO_ASKPASS` and no `DISPLAY` (the askpass then waits on its
+  pipe). Three things that cost a rebuild:
+  - pmbootstrap reads `$PMAPORTS_DIR`, which is a **copy** of `pmaports/device`: run `scripts/setup-pmaports` first, or
+    the build uses the files of the last copy (the kernel package there was from 2026-11-29).
+  - pmbootstrap mixes stderr into the output it parses as JSON (`sudo losetup --json --list`): the askpass notice
+    ("sudo is waiting: run sudo-answer") broke it with `Expecting value: line 1 column 1`. The askpass used here
+    prints nothing on stderr.
+  - A password prompt that waits longer than `ASKPASS_TIMEOUT` (300 s by default) fails the command: set it to 1800.
+- **Firmware.** `.env` still pointed at the collection that the PC reinstall of 2026-12-11 removed;
+  `HANOIP_COLLECTION_DIR` was given on the command line (the copy from the phone of 2026-12-15, 70 files).
+- **Image.** `scripts/duranium-image --image-version=26121801 --tools-tree-profile=misc --tools-tree-profile=package-manager
+  --dependency= --dependency=base`, 128 s, with the same two Alpine edge workarounds as `26121502`. The
+  `Could not rename ... located on different devices, falling back to copying` lines are harmless.
+- **Checked inside the image** (erofs extracted in a container): the `hanoip-usb-role`, `hanoip-usb-recover`,
+  `hanoip-sentinel`, `hanoip-dns-guard`, `hanoip-dns-warm`, `hanoip-health` and `hanoip-ml-slot` files equal to the repo's;
+  `vmlinuz` with the same hash as the `7.3-r3` package, `sch_fq_codel` in `modules.builtin`; 49 `hanoip-*` units, 70
+  firmware files, the preset enabling `hanoip-usb-role` and `hanoip-usb-recover`. The kernel's embedded config could not
+  be read from outside: `HZ`, lazy preemption and the queue were read on the phone.
+- **Delivery.** `zstd -12` of the two `usr` files, a resumable copy (append from the size already there) over the tailnet
+  in 23 s, three SHA-256 equal on both sides, `systemd-sysupdate update`; `26121502` is kept as the protected fallback.
+  The user approved the write and the reboot.
+- **Boot.** `IMAGE_VERSION=26121801`, `running`, nothing failed, the host role with the hub and `eth0` at 480 Mbit/s,
+  `/proc/config.gz`: `CONFIG_HZ=250`, `PREEMPT_LAZY`, `PREEMPT_DYNAMIC`, `NET_SCH_FQ_CODEL`, `DEFAULT_NET_SCH="fq_codel"`;
+  `eth0` on `fq_codel`; the xHCI interrupt on CPU 6 and 100 us on CPUs 6 and 7 from the package, AdGuard on
+  `size_memory: 100`, a 7 day log, `cache_optimistic_max_age: 2d`. `/sys/kernel/debug/sched/preempt` switches the model
+  at run time.
+- **Not checked on `26121801`:** the hub dropping again with the new image (the fix was seen only from `/run`); 24 h
+  without a restart; the cost of the wake-up limit on the big cores in heat and battery.
