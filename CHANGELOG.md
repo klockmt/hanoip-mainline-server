@@ -10,6 +10,15 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+### Changed
+- AdGuard answers cached names with a p99 of 4.7 ms instead of 14.4 ms at 1000 queries/s (#55). The query log was
+  written in one go every 1000 entries and the other queries waited for it: `size_memory` is now 100 (p99 14.9, 7.0,
+  4.8 ms at 1000, 300, 100; 4.2 with the log off; 29 at 3000), the same bytes reach the flash (about 300 per query).
+  The log's `interval` is 7d instead of 90d: it only renames its file when the interval ends and keeps the old one, so
+  90d meant up to 180 days and 400 MB on the flash. `cache_optimistic_max_age` is 48 h (`2d`, as AdGuard writes it
+  back), so a name used once a day answers from the cache. Set by `scripts/adguard-install` (the YAML step), tested by
+  `scripts/test-adguard`, and measured on the phone from a LAN PC (medians of 3 runs of 20 s, load of cached names).
+
 ### Fixed
 - Ethernet comes back by itself when the hub loses the USB host role (#54). On 2026-12-17 a power dip on the hub (a fan
   switched on) dropped the host role while the hub stayed on the cable, and Ethernet, the tailnet and AdGuard stayed

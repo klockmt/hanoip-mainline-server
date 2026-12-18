@@ -66,14 +66,24 @@ y=/var/lib/adguardhome/AdGuardHome.yaml
 new=$y.new
 [ -f "$y" ] || { echo "no $y: restore the server config first" >&2; exit 1; }
 umask 077
-# Only three keys change. Each changed line is printed to stderr (old -> new); a layout it does not know stops the step.
+# Only five keys change. Each changed line is printed to stderr (old -> new); a layout it does not know stops the step.
 # ratelimit 0, not a whitelist: every client asks AdGuard directly, so a per-/24 limit would be shared by the whole house.
 awk '
 /^[[:space:]]*cache_size:/ { seen_cs = 1; before = $0; sub(/:.*/, ": 33554432"); if ($0 != before) print "  " before " -> " $0 > "/dev/stderr" }
 /^[[:space:]]*cache_optimistic:/ { seen_co = 1; before = $0; sub(/:.*/, ": true"); if ($0 != before) print "  " before " -> " $0 > "/dev/stderr" }
 /^[[:space:]]*ratelimit:/ { seen_rl = 1; before = $0; sub(/:.*/, ": 0"); if ($0 != before) print "  " before " -> " $0 > "/dev/stderr" }
+# 48 h, written as AdGuard writes it back (2d; 48h would be rewritten on every run): a name used once a day answers from the cache (an expired answer, refreshed behind it) instead of waiting for DoT.
+/^[[:space:]]*cache_optimistic_max_age:/ { seen_ma = 1; before = $0; sub(/:.*/, ": 2d"); if ($0 != before) print "  " before " -> " $0 > "/dev/stderr" }
+# The query log renames its file at the interval and keeps the old one: 90d left up to 180 days, 400 MB, on the flash.
+# Only the query log interval: the statistics have their own, under another section.
+/^[a-z_]+:/ { section = $1 }
+section == "querylog:" && /^[[:space:]]*interval:/ { seen_ql = 1; before = $0; sub(/:.*/, ": 7d"); if ($0 != before) print "  " before " -> " $0 > "/dev/stderr" }
+# 100 entries per batch: the log is written in one go every size_memory entries and the other queries wait for it (1000
+# q/s on the phone: p99 14.9 ms at 1000, 7.0 at 300, 4.8 at 100, 4.2 with the log off, 29 at 3000). The same bytes reach
+# the flash (about 300 per query, measured at 100 and at 1000).
+section == "querylog:" && /^[[:space:]]*size_memory:/ { seen_sm = 1; before = $0; sub(/:.*/, ": 100"); if ($0 != before) print "  " before " -> " $0 > "/dev/stderr" }
 { print }
-END { if (!seen_cs || !seen_co || !seen_rl) exit 3 }
+END { if (!seen_cs || !seen_co || !seen_rl || !seen_ma || !seen_ql || !seen_sm) exit 3 }
 ' "$y" > "$new" ||{ rm -f "$new"; echo "AdGuard YAML: unexpected layout, nothing changed" >&2; exit 1; }
 if cmp -s "$y" "$new"; then rm -f "$new"; echo "AdGuard YAML: already set"; exit 0; fi
 # The cable unit goes first: it restarts adguardhome every 5 s while eth0 has the DNS address.
