@@ -464,3 +464,60 @@ medians of 3 runs, the phone cooled below 47 °C between runs, a run left out wh
 - Not done: DoH instead of DoT (median 25 against 31 ms on cache misses, 8 queries each, no case above 100 ms in either),
   CPU priority and uclamp for AdGuard, `notrack` for UDP 53 (it touches the firewall), HZ 100. Samba and Syncthing were
   dropped from this work (the user stopped using them; another session handles them).
+
+## ext4 against f2fs on the UFS, and ext4's `lazytime` and `discard` (2026-12-18, issue #33)
+Run on the phone (Duranium, image `26121802`, kernel 7.3, I/O scheduler `mq-deadline`) with `scripts/bench-fs-ufs`: each
+arm is a fresh filesystem on a loop device (direct I/O) over a 3 GiB file in the root's `/var/tmp`, so no partition and
+not `userdata` was written. fio 3.43 (`psync`, one thread, 4K blocks, 256 MiB per job, 20 s per timed job), then 2000
+files of 4 KiB each with `fsync`, and 3000 SQLite commits. 5 rounds per arm, the order rotated each round, results as
+median (min-max). Utilization was 8 to 13 %, the f2fs garbage collector never ran (`GC calls: 0`), and the root's own ext4
+carried everything, so the loop layer is the same for every arm. The first run (ext4, and f2fs with its default mount
+options) and the second (five arms, interleaved) are separate: the ext4 baseline moved by 6.2 % at most between them (randwrite 4K direct: 1885 then 1768 IOPS).
+
+Run 1: ext4 `rw,noatime`; f2fs `rw,noatime` plus what the kernel adds (`lazytime`, `discard`, `background_gc=on`, ...).
+
+| Test | ext4 | f2fs |
+|---|---|---|
+| randwrite 4K direct (IOPS) | 1885 (1522-2087) | 2372 (2106-2471) x1.26 |
+| randwrite 4K, `fsync` after each (IOPS) | 128 (124-141) | 247 (225-288) x1.92 |
+| seqwrite 1M direct (MB/s) | 99.6 (97.3-104.4) | 121.3 (115.9-126.0) x1.22 |
+| randread 4K direct (IOPS) | 2283 (2167-2300) | 2170 (2151-2502) x0.95 |
+| create 2000 files + `fsync` (s) | 19.4 (18.0-20.4) | 10.7 (9.9-11.1) x0.55 |
+| SQLite 3000 commits (s) | 65.9 (52.2-68.5) | 49.2 (45.7-50.1) x0.75 |
+
+Run 2: the ext4 variants and f2fs with `nodiscard,nolazytime`.
+
+| Test | ext4 | ext4 `lazytime` | ext4 `discard` | ext4 `lazytime,discard` | f2fs `nodiscard,nolazytime` |
+|---|---|---|---|---|---|
+| randwrite 4K direct (IOPS) | 1768 | 1705 x0.96 | 1820 x1.03 | 1748 x0.99 | 2243 x1.27 |
+| randwrite 4K, `fsync` after each (IOPS) | 127 | 125 x0.98 | 127 x1.00 | 128 x1.01 | 265 x2.09 |
+| seqwrite 1M direct (MB/s) | 98.9 | 99.8 x1.01 | 98.9 x1.00 | 98.4 x1.00 | 115.6 x1.17 |
+| randread 4K direct (IOPS) | 2323 | 2219 x0.96 | 2245 x0.97 | 2369 x1.02 | 2237 x0.96 |
+| create 2000 files + `fsync` (s) | 19.5 | 19.5 x1.00 | 19.5 x1.00 | 18.5 x0.95 | 10.3 x0.53 |
+| SQLite 3000 commits (s) | 68.4 | 64.8 x0.95 | 65.2 x0.95 | 61.6 x0.90 | 49.4 x0.72 |
+
+What the numbers say:
+- f2fs is ahead of ext4 on every write test: 1.2 to 1.3x on random and sequential writes, 1.9 to 2.1x with an `fsync`
+  after each write, half the time for small files with `fsync`, 0.72 to 0.75x the time for SQLite commits. The ranges of
+  the two do not overlap in those tests. Reads are even (0.95 to 0.96x, ranges overlapping).
+- The advantage does not come from the options f2fs mounts with by default: with `nodiscard,nolazytime` it is the same
+  (x1.27, x2.09, x1.17, x0.53, x0.72).
+- `lazytime` and `discard` change nothing measurable on ext4 here: every ratio is within 0.90 to 1.07 and the ranges
+  overlap. SQLite moves the most (0.90 to 0.95x) but its own range is 54 to 71 s; do not read that as a gain.
+
+Not checked, and it matters:
+- **Aging.** f2fs's weak point (garbage collection at 50 to 90 % full) was not reached. Utilization stayed at 8 to 13 %.
+- **Unclean power-off** (issue #17). Not run: each round reboots the server, which needs the user's word.
+- **`discard` on the real UFS.** Here a discard only punches a hole in the backing file of the loop device, so this run does
+  not measure the UFS unmap cost; `discard` against the real device needs a spare region or `userdata`, which needs the
+  user's approval. The same holds for f2fs's own `discard`.
+- One thread, `psync`, 4 KiB: no queue depth, no parallel writers, no mixed workload. The `fsync` figures are the latency of
+  the filesystem's commit path, not the UFS's.
+- Switching the server root would mean changing the `systemd-repart` definition and the initramfs of the Duranium image, not
+  `super-root-init`: the writable root is made by `systemd-repart`, and `scripts/mainline-make-root` only builds the
+  development root in `super`.
+- Both runs happened on the server with the UFS clock scaling off and the #52 observation under way; the sentinel reported
+  nothing during either run.
+
+fio is not in the image. `scripts/bench-fs-ufs push` sends a static aarch64 build (recipe in the script's header) to
+`/var/tmp/fsbench`, which is deleted by hand when the work ends.
