@@ -1,0 +1,55 @@
+#!/bin/sh
+# Compares filesystems (and mount options) on the phone's UFS by measurement (issue #33). Everything happens inside
+# files in the root's /var/tmp/fsbench, on loop devices: no partition and not userdata is written.
+# usage: bench-fs-ufs push                 send fio and the device scripts (1 MB/s, as the USB link needs)
+#        bench-fs-ufs run ARM...           start the runs as a systemd unit on the phone (survives the ssh session)
+#        bench-fs-ufs status               is it running, and the last lines of its log
+#        bench-fs-ufs report [BASELINE]    fetch the results and print the Markdown table
+# ARM is ext4 or f2fs, then mount options after a colon, e.g. ext4:lazytime,discard f2fs:nodiscard,nolazytime.
+# Env: BENCH_REPS (default 5), BENCH_SIZE_MIB (256), BENCH_RUNTIME_S (20), DRY_RUN=1 prints the plan only.
+# HANOIP_FIO_BIN (in .env) is a static aarch64 fio: from the fio-3.43 tag, `./configure --cc=aarch64-linux-gnu-gcc
+# --build-static --disable-native --disable-shm`, then delete the LIBNFS lines of config-host.mak and config-host.h.
+set -eu
+here=$(dirname "$0")
+. "$here/env.sh"
+dir=/var/tmp/fsbench
+reps=${BENCH_REPS:-5}; size=${BENCH_SIZE_MIB:-256}; rt=${BENCH_RUNTIME_S:-20}
+run() { if [ -n "${DRY_RUN:-}" ]; then printf '+ %s\n' "$*"; else "$@"; fi; }
+
+push_file() { # push_file LOCAL REMOTE MODE: copied at 1 MB/s, the checksum read back from the phone
+	run sh -c "pv -L 1m < '$1' | '$here/hanoip-ssh' 'cat > $2 && chmod $3 $2'"
+}
+
+push() {
+	[ -n "${HANOIP_FIO_BIN:-}" ] || { echo "HANOIP_FIO_BIN is not set in .env (a static aarch64 fio)" >&2; exit 1; }
+	[ -n "${DRY_RUN:-}" ] || [ -x "$HANOIP_FIO_BIN" ] || { echo "HANOIP_FIO_BIN='$HANOIP_FIO_BIN' is not an executable file" >&2; exit 1; }
+	run "$here/hanoip-ssh" "mkdir -p $dir"
+	push_file "$HANOIP_FIO_BIN" "$dir/fio" 755
+	push_file "$here/bench-fs-ufs-device" "$dir/bench-fs-ufs-device" 755
+	push_file "$here/bench-fs-ufs-small" "$dir/bench-fs-ufs-small" 755
+}
+
+start() {
+	[ $# -ge 1 ] || { echo "usage: $0 run ARM... (got no arm)" >&2; exit 2; }
+	run "$here/hanoip-sudo" "systemd-run --unit=fsbench --collect -p StandardOutput=file:$dir/log -p StandardError=file:$dir/log sh $dir/bench-fs-ufs-device $reps $size $rt $*"
+}
+
+status() {
+	run "$here/hanoip-ssh" "systemctl is-active fsbench; tail -3 $dir/log"
+}
+
+report() {
+	tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+	if [ -n "${DRY_RUN:-}" ]; then echo "+ hanoip-ssh 'tar -C $dir/results -cf - .' | tar -xf - -C $tmp; bench-fs-ufs-report $tmp ${1:-ext4}"; return; fi
+	"$here/hanoip-ssh" "tar -C $dir/results -cf - ." | tar -xf - -C "$tmp"
+	python3 "$here/bench-fs-ufs-report" "$tmp" "${1:-ext4}"
+}
+
+cmd=${1:-}; [ $# -eq 0 ] || shift
+case $cmd in
+push) push ;;
+run) start "$@" ;;
+status) status ;;
+report) report "$@" ;;
+*) echo "usage: $0 push | run ARM... | status | report [BASELINE] (got '$cmd')" >&2; exit 2 ;;
+esac

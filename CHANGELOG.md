@@ -10,6 +10,14 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+### Added
+- `scripts/bench-fs-ufs` compares filesystems and mount options on the phone's UFS by measurement (#33): fio 4K random
+  and sequential writes (direct, and with `fsync` after every write), 4K random reads, 2000 small files with `fsync`
+  and 3000 SQLite commits. Each arm (`ext4`, `f2fs`, or `ext4:lazytime,discard` for mount options) is a fresh
+  filesystem on a loop device over a file in the root, so no partition and not `userdata` is written; the arm order
+  rotates each round. It needs a static aarch64 `fio` (`HANOIP_FIO_BIN` in `.env`) and sends files at 1 MB/s.
+  `DRY_RUN=1` prints the plan. Tested without the phone by `scripts/test-bench-fs-ufs`, and run on the phone.
+
 ### Changed
 - The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in
   now and is the default queue. During a heavy transfer from the phone the DNS answers waited behind it in a

@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Summarises the results of scripts/bench-fs-ufs (issue #33) as a Markdown table, on the PC.
+
+Each cell is "median (min-max)", and for every arm but the baseline the ratio to the baseline's median.
+usage: bench-fs-ufs-report RESULTS_DIR [BASELINE_ARM]    e.g. bench-fs-ufs-report results ext4
+"""
+import json
+import statistics
+import sys
+from pathlib import Path
+from typing import Callable, Dict, List
+
+Reader = Callable[[Path], float]
+
+
+def fio_value(job: str, megabytes: bool) -> Reader:
+    def read(run_dir: Path) -> float:
+        jobs = json.loads((run_dir / f"{job}.json").read_text())["jobs"][0]
+        side = jobs["read"] if jobs["read"]["io_bytes"] else jobs["write"]
+        return side["bw"] / 1024 if megabytes else side["iops"]
+    return read
+
+
+def small_value(key: str) -> Reader:
+    return lambda run_dir: json.loads((run_dir / "small.json").read_text())[key]
+
+
+METRICS: Dict[str, Reader] = {
+    "randwrite 4K direct (IOPS)": fio_value("randwrite-direct", False),
+    "randwrite 4K fsync each (IOPS)": fio_value("randwrite-fsync", False),
+    "seqwrite 1M direct (MB/s)": fio_value("seqwrite", True),
+    "randread 4K direct (IOPS)": fio_value("randread-direct", False),
+    "create 2000 files + fsync (s)": small_value("create_2000_files_fsync_s"),
+    "delete 2000 files (s)": small_value("delete_2000_files_s"),
+    "SQLite 3000 commits (s)": small_value("sqlite_3000_commits_s"),
+}
+
+
+def arms_in(results: Path) -> Dict[str, List[Path]]:
+    """Group run directories 'LABEL-REP' by LABEL; a name without a numeric REP is a mistake."""
+    arms: Dict[str, List[Path]] = {}
+    for run_dir in sorted(p for p in results.iterdir() if p.is_dir()):
+        label, _, rep = run_dir.name.rpartition("-")
+        if not label or not rep.isdigit():
+            raise SystemExit(f"{run_dir}: expected a name like ext4-3 or f2fs-nodiscard-1, got '{run_dir.name}'")
+        arms.setdefault(label, []).append(run_dir)
+    return arms
+
+
+def cell(values: List[float], base: float) -> str:
+    median = statistics.median(values)
+    ratio = "" if base == 0 else f" x{median / base:.2f}"
+    return f"{median:.1f} ({min(values):.1f}-{max(values):.1f}){ratio}"
+
+
+def table(arms: Dict[str, List[Path]], baseline: str) -> str:
+    labels = [baseline] + sorted(a for a in arms if a != baseline)
+    lines = ["| Test | " + " | ".join(f"{a} (n={len(arms[a])})" for a in labels) + " |",
+             "|---|" + "---|" * len(labels)]
+    for name, read in METRICS.items():
+        series = {a: [read(d) for d in arms[a]] for a in labels}
+        base = statistics.median(series[baseline])
+        cells = [cell(series[a], base if a != baseline else 0) for a in labels]
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def main(argv: List[str]) -> None:
+    if not 2 <= len(argv) <= 3:
+        raise SystemExit(f"usage: {argv[0]} RESULTS_DIR [BASELINE_ARM] (got {len(argv) - 1} arguments)")
+    arms = arms_in(Path(argv[1]))
+    baseline = argv[2] if len(argv) == 3 else "ext4"
+    if baseline not in arms:
+        raise SystemExit(f"baseline arm '{baseline}' has no runs in {argv[1]}; arms found: {sorted(arms)}")
+    print(table(arms, baseline))
+
+
+main(sys.argv)
