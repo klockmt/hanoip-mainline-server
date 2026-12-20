@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Fills a mounted filesystem to a level and churns it, for the aging runs of scripts/bench-fs-ufs (issue #33).
+
+usage: bench-fs-ufs-age MOUNTPOINT LEVEL_PERCENT    prints one JSON object (seconds spent, final use in percent)
+The churn is what ages a filesystem: delete 40 % of all the files at random, refill to the level with files of other
+sizes, then overwrite 25 % of all the blocks at random. f2fs has to garbage-collect after that, and ext4's free space is
+scattered. Run it again with a higher level on the same mount to age it further (it churns the older files too).
+"""
+import errno
+import json
+import os
+import random
+import sys
+import time
+from typing import Dict, List, Protocol, Tuple
+
+BLOCK = 4096
+MIB = 1 << 20
+FILL_SIZES = [4 * MIB]
+REFILL_SIZES = [256 * 1024, MIB, 6 * MIB]
+DELETE_FRACTION = 0.4
+OVERWRITE_FRACTION = 0.25
+SEED = 33
+
+
+class Volume(Protocol):
+    def used_percent(self) -> float: ...
+
+
+class StatvfsVolume:
+    def __init__(self, mount: str) -> None:
+        self.mount = mount
+
+    def used_percent(self) -> float:
+        stats = os.statvfs(self.mount)
+        return 100.0 * (stats.f_blocks - stats.f_bfree) / stats.f_blocks
+
+
+def write_file(path: str, size: int) -> None:
+    chunk = b"A" * MIB
+    with open(path, "wb") as handle:
+        for done in range(0, size, MIB):
+            handle.write(chunk[: min(MIB, size - done)])
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def fill(volume: Volume, root: str, level: int, rng: random.Random, sizes: List[int], tag: str) -> Tuple[List[str], bool]:
+    """Write files until the volume is at LEVEL percent; True in the second value means the disk ran out first."""
+    made: List[str] = []
+    while volume.used_percent() < level:
+        path = f"{root}/{tag}{len(made)}"
+        try:
+            write_file(path, rng.choice(sizes))
+        except OSError as err:
+            if err.errno != errno.ENOSPC:
+                raise
+            if os.path.exists(path):  # a full disk can refuse the file before it exists
+                os.unlink(path)
+            return made, True
+        made.append(path)
+    return made, False
+
+
+def delete_some(paths: List[str], rng: random.Random) -> List[str]:
+    doomed = set(rng.sample(paths, int(len(paths) * DELETE_FRACTION)))
+    for path in doomed:
+        os.unlink(path)
+    return [p for p in paths if p not in doomed]
+
+
+def overwrite_blocks(paths: List[str], rng: random.Random) -> bool:
+    """Overwrite a quarter of all blocks at random; True when the disk ran out of space doing it."""
+    blocks: Dict[str, int] = {p: max(os.path.getsize(p) // BLOCK, 1) for p in paths}
+    for _ in range(int(sum(blocks.values()) * OVERWRITE_FRACTION)):
+        path = rng.choice(paths)
+        try:
+            fd = os.open(path, os.O_WRONLY)
+            os.pwrite(fd, b"B" * BLOCK, rng.randrange(blocks[path]) * BLOCK)
+            os.close(fd)
+        except OSError as err:
+            if err.errno != errno.ENOSPC:
+                raise
+            return True
+    os.sync()
+    return False
+
+
+def age(volume: Volume, root: str, level: int) -> Dict[str, object]:
+    rng = random.Random(SEED + level)
+    os.makedirs(root, exist_ok=True)
+    existing = sorted(os.path.join(root, name) for name in os.listdir(root))  # the churn reaches every file, not just new ones
+    start = time.monotonic()
+    added, full_a = fill(volume, root, level, rng, FILL_SIZES, f"{level}a-")
+    mid = time.monotonic()
+    kept = delete_some(existing + added, rng)
+    second, full_b = fill(volume, root, level, rng, REFILL_SIZES, f"{level}b-")
+    full_c = overwrite_blocks(kept + second, rng)
+    return {"level": level, "fill_s": round(mid - start, 1), "churn_s": round(time.monotonic() - mid, 1),
+            "used_percent": round(volume.used_percent(), 1), "enospc": full_a or full_b or full_c}
+
+
+def main(argv: List[str]) -> None:
+    if len(argv) != 3 or not argv[2].isdigit() or not 1 <= int(argv[2]) <= 95:
+        raise SystemExit(f"usage: {argv[0]} MOUNTPOINT LEVEL_PERCENT (1 to 95), got {argv[1:]}")
+    print(json.dumps(age(StatvfsVolume(argv[1]), f"{argv[1]}/age", int(argv[2]))))
+
+
+if __name__ == "__main__":
+    main(sys.argv)

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Checks scripts/bench-fs-ufs and its three helpers without the phone (issue #33): the driver's plan with DRY_RUN, the
-# arm rotation and the commands of the device script, the report's medians and ratios, and the small-file timings.
+# Checks scripts/bench-fs-ufs and its helpers without the phone (issue #33): the driver's plan with DRY_RUN, the arm
+# rotation and commands of the device script (benchmark, aging and power-loss modes), the report's medians and ratios,
+# the small-file timings, the aging logic and the power-loss records, both on a fake disk and a fake command runner.
 set -eu
 cd "$(dirname "$0")/.."
 repo=$(pwd)
@@ -9,7 +10,7 @@ trap 'rm -rf "$dir"' EXIT
 bad=0
 fail() { echo "FAIL: $*" >&2; bad=1; }
 
-# --- the driver: ssh, sudo and pv are named stand-ins that log any call; DRY_RUN must reach none of them
+# --- the driver: ssh and sudo are named stand-ins that log any call; DRY_RUN must reach none of them
 mkdir -p "$dir/scripts"
 cp scripts/env.sh scripts/bench-fs-ufs "$dir/scripts/"
 printf 'HANOIP_HOST=h\nHANOIP_USER=u\nHANOIP_SSH_KEY=k\nHANOIP_FIO_BIN=%s/fio\n' "$dir" > "$dir/.env"
@@ -20,12 +21,24 @@ plan() { (cd "$dir" && DRY_RUN=1 sh scripts/bench-fs-ufs "$@" 2>&1); }
 : > "$log"
 out=$(plan push) || fail "push exits non-zero with DRY_RUN=1"
 echo "$out" | grep -q "pv -L 1m" || fail "push does not throttle with pv -L 1m: $out"
+for f in bench-fs-ufs-device bench-fs-ufs-small bench-fs-ufs-age bench-fs-ufs-crash; do
+	echo "$out" | grep -q "< '[^']*/$f'" || fail "push does not send $f"
+done
 out=$(plan run ext4 f2fs:nodiscard,nolazytime) || fail "run exits non-zero with DRY_RUN=1"
 echo "$out" | grep -q "bench-fs-ufs-device 5 256 20 ext4 f2fs:nodiscard,nolazytime" || fail "run plan lacks the device call: $out"
+out=$(cd "$dir" && DRY_RUN=1 BENCH_AGE="50 80" BENCH_REPS=3 sh scripts/bench-fs-ufs run ext4 2>&1) || fail "aging run exits non-zero"
+echo "$out" | grep -q "env BENCH_AGE='50 80' sh .*bench-fs-ufs-device 3 256 20 ext4" || fail "aging levels do not reach the device: $out"
 plan status >/dev/null || fail "status exits non-zero with DRY_RUN=1"
-plan report lazy >/dev/null || fail "report exits non-zero with DRY_RUN=1"
+plan report lazy results-age50 | grep -q "results-age50" || fail "report ignores the results directory"
+plan crash-report >/dev/null || fail "crash-report exits non-zero with DRY_RUN=1"
+out=$(plan crash f2fs 2) || fail "crash exits non-zero with DRY_RUN=1"
+[ "$(echo "$out" | grep -c "prep f2fs")" = 2 ] || fail "crash does not prepare a filesystem for each trial: $out"
+echo "$out" | grep -q "recover f2fs 2 LAST_ACKED_NUMBER" || fail "crash does not recover trial 2: $out"
+echo "$out" | grep -q "cleanup" || fail "crash leaves its image behind"
 [ ! -s "$log" ] || fail "DRY_RUN reached the phone: $(head -1 "$log")"
 if plan run >/dev/null 2>&1; then fail "run with no arm did not fail"; fi
+if plan crash ext4 0 >/dev/null 2>&1; then fail "crash accepted 0 trials"; fi
+if plan crash ext4 >/dev/null 2>&1; then fail "crash accepted no trial count"; fi
 out=$(cd "$dir" && sed -i '/HANOIP_FIO_BIN/d' .env && sh scripts/bench-fs-ufs push 2>&1) && fail "push without HANOIP_FIO_BIN did not fail"
 echo "$out" | grep -q "HANOIP_FIO_BIN is not set" || fail "push without HANOIP_FIO_BIN gives no reason: $out"
 
@@ -41,8 +54,32 @@ echo "$out" | grep -q -- "-o noatime,lazytime,discard" || fail "mount options of
 echo "$out" | grep -q -- "-o noatime /" || fail "an arm with no options is not mounted with noatime alone"
 echo "$out" | grep -q "^+ fallocate -l 3G $dir/b/ext4.img" || fail "the image is not made inside BENCH_DIR"
 echo "$out" | grep -q "ALL-DONE" || fail "device script does not end with ALL-DONE"
+echo "$out" | grep -q "results-age" && fail "a plain run writes aging results"
+out=$(BENCH_AGE="50 90" DRY_RUN=1 BENCH_DIR="$dir/b" sh scripts/bench-fs-ufs-device 1 64 5 f2fs 2>&1) || fail "aging dry run exits non-zero: $out"
+for level in 50 90; do
+	echo "$out" | grep -q "bench-fs-ufs-age $dir/b/mnt $level > $dir/b/results-age$level/f2fs-1/age.json" || fail "aging level $level is not run: $out"
+	echo "$out" | grep -q "> $dir/b/results-age$level/f2fs-1/randwrite-direct.json" || fail "fio is not measured at level $level"
+done
+echo "$out" | grep -q "results/f2fs-1" && fail "an aging run writes plain results"
 if DRY_RUN=1 sh scripts/bench-fs-ufs-device 1 64 5 btrfs >"$dir/err" 2>&1; then fail "an unknown filesystem was accepted"; fi
 grep -q "unknown filesystem in arm 'btrfs'" "$dir/err" || fail "unknown filesystem gives no reason: $(cat "$dir/err")"
+out=$(DRY_RUN=1 BENCH_DIR="$dir/b" sh scripts/bench-fs-ufs-device prep ext4:lazytime 2>&1) || fail "prep exits non-zero: $out"
+echo "$out" | grep -q "mount -o noatime,lazytime /dev/loopN $dir/b/mnt" || fail "prep does not mount with the arm's options: $out"
+echo "$out" | grep -q "crash.img" || fail "prep does not use its own image"
+out=$(DRY_RUN=1 BENCH_DIR="$dir/b" sh scripts/bench-fs-ufs-device boom 2>&1) || fail "boom exits non-zero"
+echo "$out" | grep -q "echo b > /proc/sysrq-trigger" || fail "boom does not reset: $out"
+out=$(DRY_RUN=1 BENCH_DIR="$dir/b" sh scripts/bench-fs-ufs-device recover f2fs 3 120 2>&1) || fail "recover exits non-zero: $out"
+echo "$out" | grep -q "bench-fs-ufs-crash recover f2fs 3 /dev/loopN $dir/b/mnt noatime 120 | tee -a $dir/b/results-crash/f2fs.jsonl" || fail "recover plan is wrong: $out"
+if DRY_RUN=1 sh scripts/bench-fs-ufs-device prep btrfs >/dev/null 2>&1; then fail "prep accepted an unknown filesystem"; fi
+# a result must reach the disk before the next trial resets the phone: the fake sync records what was written by then
+mkdir -p "$dir/fakebin"
+printf '#!/bin/sh\necho /dev/loopF\n' > "$dir/fakebin/losetup"
+printf '#!/bin/sh\necho "{\\"trial\\": 1}"\n' > "$dir/fakebin/python3"
+printf '#!/bin/sh\ncat "%s/c/results-crash/ext4.jsonl" >> "%s/synced" 2>/dev/null\n' "$dir" "$dir" > "$dir/fakebin/sync"
+chmod +x "$dir/fakebin/"*
+PATH="$dir/fakebin:$PATH" BENCH_DIR="$dir/c" sh scripts/bench-fs-ufs-device recover ext4 1 10 >/dev/null 2>&1 || fail "recover with fake commands exits non-zero"
+grep -q '"trial": 1' "$dir/synced" 2>/dev/null || fail "recover does not sync its result to disk, the next reset loses it"
+if DRY_RUN=1 sh scripts/bench-fs-ufs-device recover ext4 1 >/dev/null 2>&1; then fail "recover accepted a missing LAST_ACKED"; fi
 
 # --- the report: fake results with known numbers, written by this test
 mk_fio() { # mk_fio FILE SIDE IOPS BW_KIB
@@ -76,6 +113,95 @@ mkdir -p "$dir/mnt"
 out=$(python3 scripts/bench-fs-ufs-small "$dir/mnt") || fail "bench-fs-ufs-small fails: $out"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert sorted(d)==["create_2000_files_fsync_s","delete_2000_files_s","sqlite_3000_commits_s"], d' "$out" || fail "small-file JSON has the wrong keys: $out"
 [ ! -e "$dir/mnt/small" ] || fail "bench-fs-ufs-small left its files behind"
+
+# --- aging and power-loss logic, on a fake disk and a fake command runner (no root, no mount)
+BENCH_TEST_DIR=$dir PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY' || bad=1
+import errno, importlib.machinery, importlib.util, io, os, sys, tempfile
+from typing import Callable, Dict, List
+
+def load(name: str, path: str):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+age = load("age", "scripts/bench-fs-ufs-age")
+crash = load("crash", "scripts/bench-fs-ufs-crash")
+failures: List[str] = []
+
+def expect(ok: bool, message: str) -> None:
+    if not ok:
+        failures.append(message)
+
+class FakeVolume:
+    """A disk of `capacity` bytes whose use is the size of the files under `root`."""
+    def __init__(self, root: str, capacity: int) -> None:
+        self.root, self.capacity = root, capacity
+    def used_percent(self) -> float:
+        total = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(self.root) for f in fs)
+        return 100.0 * total / self.capacity
+
+class FakeRunner:
+    """Records every command; `codes` maps a program name to its exit code (default 0)."""
+    def __init__(self, codes: Dict[str, int]) -> None:
+        self.codes, self.calls = codes, []
+    def __call__(self, command: List[str]) -> int:
+        self.calls.append(command)
+        return self.codes.get(command[0], 0)
+
+def fake_clock(*times: float) -> Callable[[], float]:
+    return iter(times).__next__
+
+tmp = os.environ["BENCH_TEST_DIR"]
+# aging: fill to 50, then 80, on a 64 MiB fake disk
+root = f"{tmp}/age"
+volume = FakeVolume(root, 64 * age.MIB)
+first = age.age(volume, root, 50)
+expect(first["used_percent"] >= 50 and first["used_percent"] < 62, f"level 50 ended at {first['used_percent']}")
+expect(first["enospc"] is False and sorted(first) == ["churn_s", "enospc", "fill_s", "level", "used_percent"], f"keys/enospc: {first}")
+older = set(os.listdir(root))
+second = age.age(volume, root, 80)
+expect(second["used_percent"] >= 80, f"level 80 ended at {second['used_percent']}")
+expect(any(n.startswith("80b-") for n in os.listdir(root)), "level 80 wrote no refill files")
+expect(len(older & set(os.listdir(root))) < len(older), "the churn of level 80 left every older file alone")
+paths = [f"{tmp}/d{i}" for i in range(10)]
+for p in paths:
+    open(p, "w").close()
+kept = age.delete_some(paths, __import__("random").Random(1))
+expect(len(kept) == 6 and sum(os.path.exists(p) for p in paths) == 6, f"delete_some kept {len(kept)} of 10")
+real_write = age.write_file
+def full_disk(path: str, size: int) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
+age.write_file = full_disk
+made, full = age.fill(FakeVolume(root, 10 ** 12), root, 50, __import__("random").Random(1), [age.MIB], "x-")
+age.write_file = real_write
+expect(full is True and made == [], f"a full disk is not reported: {made} {full}")
+# power loss: records, the check, the recovery and the summary
+mount = f"{tmp}/pl"
+os.makedirs(mount)
+out = io.StringIO()
+crash.write_records(mount, 5, out)
+expect(out.getvalue().split() == ["0", "1", "2", "3", "4"], f"promised numbers: {out.getvalue()!r}")
+expect(crash.check_records(mount, 4) == {"acked": 5, "missing": 0, "corrupt": 0, "extra": 0}, "a clean set is not clean")
+os.unlink(f"{mount}/rec/r00000002")
+open(f"{mount}/rec/r00000003", "wb").write(b"torn")
+open(f"{mount}/rec/r00000007", "wb").write(crash.record_bytes(7))
+expect(crash.check_records(mount, 4) == {"acked": 5, "missing": 1, "corrupt": 1, "extra": 1}, f"loss not counted: {crash.check_records(mount, 4)}")
+runner = FakeRunner({"e2fsck": 4})
+done = crash.recover("ext4:lazytime", 3, "/dev/loop9", mount, "noatime,lazytime", 4, runner, fake_clock(10.0, 11.25))
+expect(done["mounted"] is True and done["mount_s"] == 1.25 and done["missing"] == 1 and done["fsck_rc"] == 4 and done["arm"] == "ext4:lazytime" and done["trial"] == 3, f"recover: {done}")
+expect(runner.calls == [["mount", "-o", "noatime,lazytime", "/dev/loop9", mount], ["umount", mount], ["e2fsck", "-f", "-n", "/dev/loop9"]], f"commands: {runner.calls}")
+runner = FakeRunner({"mount": 32})
+done = crash.recover("f2fs", 1, "/dev/loop9", mount, "noatime", 9, runner, fake_clock(0.0, 0.5))
+expect(done["mounted"] is False and done["missing"] == 10 and done["acked"] == 10, f"unmountable volume: {done}")
+expect(runner.calls[-1] == ["fsck.f2fs", "-f", "--dry-run", "/dev/loop9"] and ["umount", mount] not in runner.calls, f"commands after a failed mount: {runner.calls}")
+rows = [{"arm": "ext4", "trial": t, "mounted": True, "mount_s": 0.5, "fsck_rc": 0, "acked": 100, "missing": m, "corrupt": 0, "extra": 0} for t, m in [(1, 0), (2, 0), (3, 2)]]
+table = crash.summarize(rows)
+expect("| ext4 | 3 | 3 | 3 | 1 | 2 / 300 | 0.50, 0.50 |" in table, f"summary: {table}")
+if failures:
+    print("\n".join("FAIL: " + f for f in failures), file=sys.stderr)
+    sys.exit(1)
+PY
 [ $bad -eq 0 ] && echo "bench-fs-ufs: ok"
 cd "$repo"
 exit $bad

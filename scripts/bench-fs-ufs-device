@@ -1,10 +1,14 @@
 #!/bin/sh
-# Phone side of scripts/bench-fs-ufs (issue #33). Runs as root. For each of REPS rounds, every ARM gets a fresh
-# filesystem on a file-backed loop device inside the root (never a partition), fio and small-file timings, then
-# the loop device and the image are removed. The arm order rotates each round so no arm always runs first.
-# usage: bench-fs-ufs-device REPS SIZE_MIB RUNTIME_S ARM...
-#   ARM is ext4 or f2fs, with mount options after a colon: ext4:lazytime,discard  f2fs:nodiscard,nolazytime
-# DRY_RUN=1 prints what it would run and changes nothing.
+# Phone side of scripts/bench-fs-ufs (issue #33). Runs as root. Every filesystem is on a file-backed loop device inside
+# the root (never a partition). DRY_RUN=1 prints what it would run and changes nothing.
+#
+# Benchmark: bench-fs-ufs-device REPS SIZE_MIB RUNTIME_S ARM...
+#   For each of REPS rounds every ARM gets a fresh filesystem, fio and small-file timings, then the loop device and the
+#   image are removed; the arm order rotates each round. With BENCH_AGE="50 80 90" each filesystem is also filled and
+#   churned to those levels (percent used) and measured at each, into results-age<LEVEL>.
+# Power-loss test, one trial at a time from the PC:
+#   bench-fs-ufs-device prep ARM | boom | recover ARM TRIAL LAST_ACKED | cleanup
+# ARM is ext4 or f2fs, with mount options after a colon: ext4:lazytime,discard  f2fs:nodiscard,nolazytime
 set -eu
 dir=${BENCH_DIR:-/var/tmp/fsbench}
 mnt=$dir/mnt
@@ -37,6 +41,12 @@ check_arms() { # refuse a wrong arm before any image is made
 	done
 }
 
+parse_arm() { # parse_arm ARM: sets arm, fs, opts, label, img
+	arm=$1; fs=${arm%%:*}; opts=noatime
+	[ "$fs" = "$arm" ] || opts=$opts,${arm#*:}
+	label=$(echo "$arm" | tr ':,' '--'); img=$dir/$fs.img
+}
+
 make_fs() {
 	case $fs in
 	ext4) run mkfs.ext4 -q -b 4096 -E nodiscard "$loop" ;;
@@ -59,14 +69,8 @@ record() { # what was mounted, how, and what the f2fs allocator did
 	[ "$fs" != f2fs ] || cp /sys/kernel/debug/f2fs/status "$out/f2fs-status.txt" 2>/dev/null || true
 }
 
-one_run() { # one_run ARM REP
-	arm=$1; rep=$2; fs=${arm%%:*}; opts=noatime
-	[ "$fs" = "$arm" ] || opts=$opts,${arm#*:}
-	out=$dir/results/$(echo "$arm" | tr ':,' '--')-$rep; img=$dir/$fs.img
-	run mkdir -p "$mnt" "$out"
-	run fallocate -l 3G "$img"
-	attach_loop; make_fs
-	run mount -o "$opts" "$loop" "$mnt"
+measure() { # measure OUT: every test on the mounted filesystem, results in OUT (which exists)
+	out=$1
 	fio_job randwrite-direct --rw=randwrite --direct=1 --time_based --runtime="$rt"
 	fio_job randwrite-fsync --rw=randwrite --direct=0 --fsync=1 --time_based --runtime="$rt"
 	fio_job seqwrite --rw=write --bs=1m --direct=1
@@ -74,17 +78,75 @@ one_run() { # one_run ARM REP
 	if [ -n "${DRY_RUN:-}" ]; then echo "+ bench-fs-ufs-small $mnt > $out/small.json"; else
 		python3 "$dir/bench-fs-ufs-small" "$mnt" > "$out/small.json"; fi
 	record
+	run rm -f "$mnt/j.0.0" "$mnt/t.db"
+}
+
+age_to() { # age_to LEVEL OUT: fill and churn the mounted filesystem, the figures in OUT/age.json
+	if [ -n "${DRY_RUN:-}" ]; then echo "+ bench-fs-ufs-age $mnt $1 > $2/age.json"; return; fi
+	python3 "$dir/bench-fs-ufs-age" "$mnt" "$1" > "$2/age.json"
+}
+
+one_run() { # one_run ARM REP
+	parse_arm "$1"; rep=$2
+	run mkdir -p "$mnt"
+	run fallocate -l 3G "$img"
+	attach_loop; make_fs
+	run mount -o "$opts" "$loop" "$mnt"
+	if [ -z "${BENCH_AGE:-}" ]; then
+		run mkdir -p "$dir/results/$label-$rep"; measure "$dir/results/$label-$rep"
+	else
+		for level in $BENCH_AGE; do
+			run mkdir -p "$dir/results-age$level/$label-$rep"
+			age_to "$level" "$dir/results-age$level/$label-$rep"
+			measure "$dir/results-age$level/$label-$rep"
+		done
+	fi
 	release
 	echo "done $arm $rep"
 }
 
-[ $# -ge 4 ] || fail "usage: $0 REPS SIZE_MIB RUNTIME_S ARM... (got $# arguments)"
-reps=$1; size=$2; rt=$3; shift 3
-check_arms "$@"
-trap release EXIT
-rep=1
-while [ "$rep" -le "$reps" ]; do
-	for arm in $(rotate_arms $((rep - 1)) "$@"); do one_run "$arm" "$rep"; done
-	rep=$((rep + 1))
-done
-echo ALL-DONE
+main_bench() {
+	[ $# -ge 4 ] || fail "usage: $0 REPS SIZE_MIB RUNTIME_S ARM... (got $# arguments)"
+	reps=$1; size=$2; rt=$3; shift 3
+	check_arms "$@"
+	trap release EXIT
+	rep=1
+	while [ "$rep" -le "$reps" ]; do
+		for arm in $(rotate_arms $((rep - 1)) "$@"); do one_run "$arm" "$rep"; done
+		rep=$((rep + 1))
+	done
+	echo ALL-DONE
+}
+
+crash_prep() { # crash_prep ARM: a fresh filesystem mounted at $mnt, left mounted for the writer
+	parse_arm "$1"; img=$dir/crash.img
+	run mkdir -p "$mnt"
+	[ -e "$img" ] && [ -z "${DRY_RUN:-}" ] || run fallocate -l 3G "$img"
+	attach_loop; make_fs
+	run mount -o "$opts" "$loop" "$mnt"
+	echo "prepared $arm on $loop"
+}
+
+crash_boom() { # reset at once: no sync, no unmount. The sysrq mask only lasts until the reboot.
+	if [ -n "${DRY_RUN:-}" ]; then echo "+ allow sysrq b; echo b > /proc/sysrq-trigger"; return; fi
+	echo $(($(cat /proc/sys/kernel/sysrq) | 128)) > /proc/sys/kernel/sysrq
+	echo b > /proc/sysrq-trigger
+}
+
+crash_recover() { # crash_recover ARM TRIAL LAST: mount, check the records, fsck; one JSON line, also kept in results-crash
+	parse_arm "$1"; img=$dir/crash.img
+	run mkdir -p "$mnt" "$dir/results-crash"
+	attach_loop
+	if [ -n "${DRY_RUN:-}" ]; then echo "+ bench-fs-ufs-crash recover $arm $2 $loop $mnt $opts $3 | tee -a $dir/results-crash/$label.jsonl"; else
+		python3 "$dir/bench-fs-ufs-crash" recover "$arm" "$2" "$loop" "$mnt" "$opts" "$3" | tee -a "$dir/results-crash/$label.jsonl"; fi
+	run sync # the next trial resets the phone within seconds: an unsynced result is lost (docs/PITFALLS.md)
+	[ -n "${DRY_RUN:-}" ] || losetup -d "$loop"
+}
+
+case ${1:-} in
+prep) [ $# -eq 2 ] || fail "usage: $0 prep ARM"; check_arms "$2"; crash_prep "$2" ;;
+boom) crash_boom ;;
+recover) [ $# -eq 4 ] || fail "usage: $0 recover ARM TRIAL LAST_ACKED (got $# arguments)"; check_arms "$2"; crash_recover "$2" "$3" "$4" ;;
+cleanup) run rm -f "$dir/crash.img" ;;
+*) main_bench "$@" ;;
+esac
