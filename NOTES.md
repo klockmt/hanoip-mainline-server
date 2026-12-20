@@ -635,3 +635,33 @@ sequential writer and one 4 KiB writer with `fsync` after each). 5 rounds per ar
 Limits: the load is far above what the server does; its sequential writer starved the `fsync` writer (1 to 2 IOPS), so
 this is mostly a test of buffered writeback; queries did not cross the network; no upstream and no blocklist; the
 filesystem is a loop file on the root (LUKS and ext4 under every arm). The server's own AdGuard was not queried.
+
+## zram algorithms, `-mtune` and the boot time (2026-12-20, issues #32, #38, #47)
+
+Image `26122001`, Linux 7.3.0. Nothing was flashed. Medians of 3 runs, `cpu0` is a Cortex-A55, `cpu6` a Cortex-A76.
+
+**zram** (#32). A spare zram device (the one in use was not touched), 256 MiB taken from a tar of `/usr/bin`, `lib`
+and `share`, `dd` with `oflag=direct` / `iflag=direct`, 1 MiB blocks, one stream:
+
+| algorithm | A55 write / read (MiB/s) | A76 write / read (MiB/s) | ratio |
+|---|---|---|---|
+| zstd 1 | 44 / 138 | 132 / 384 | 2.24x |
+| zstd 2 | 43 / 131 | 128 / 374 | 2.28x |
+| zstd 3 (in use) | 34 / 133 | 106 / 371 | 2.29x |
+| lz4 | 131 / 537 | 326 / 1141 | 1.81x |
+| lzo-rle | 139 / 519 | 329 / 954 | 1.81x |
+
+zstd 1 writes about 25 % faster than zstd 3 for 2 % less ratio; lz4 is 3 to 4 times faster and holds about 21 % less.
+The swap in use held 0 B with 2.4 GB free, so the default was not changed. Limits: files, not process memory; no
+memory-pressure run.
+
+**`-mtune=cortex-a76.cortex-a55`** (#38), userspace only: zstd 1.5.7 built twice with GCC 16.2, `-O2`, static, and
+`zstd -b<level> -i3` on 32 MiB of the same kind of sample. Compression changed by 0 to 0.8 %, decompression by 0.4 to
+2.8 % (the larger values on the A55). Level 3 on the A76 is not counted (cut output). The kernel was not measured:
+that needs a flash of each build.
+
+**Boot** (#47), one boot: 14.5 s firmware, 0.3 s loader, 1.2 s kernel, 6.3 s initrd, 28.6 s userspace, 50.9 s in
+all (about 2 min on 2026-11-28). `graphical.target` is reached 4.9 s into userspace; the rest of the 28.6 s is
+`hanoip-usb-role` (26 s), which does not hold the target. What fixed the old 92 s was not identified.
+`hanoip-dns-warm` (3 min) runs after boot. `hanoip-dashboard` fails and restarts 4 times until Tailscale has an
+address.
