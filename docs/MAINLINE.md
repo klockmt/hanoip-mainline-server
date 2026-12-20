@@ -332,8 +332,23 @@ upstream changes reach three files this image builds: `scsi.c` (a double count o
 beyond 2^28 blocks, far past this UFS), `fdt_support.c` (`bootm` adds `smbios3-entrypoint` to `/chosen`: the Alpine
 rescue boot only; Duranium boots through EFI) and `efi_capsule.c` (a refactor).
 
-**Not done yet:** the new image has not been started on the phone. The check is the RAM boot of section 7
-(`fastboot boot` of `out/u-boot-hanoip-server.img`, nothing flashed): it must reach Duranium as the current one does.
+**RAM boot on the phone (2026-12-20, nothing flashed):** `scripts/reboot-bootloader`, then `fastboot boot` of
+`out/u-boot-hanoip-server.img` (sha256 `c84c760f`) with slot b active and image `26122003`. SSH over USB answered
+27 s after `fastboot boot`. DMI reported `bios_vendor=U-Boot`, `bios_version=2026.01-dirty` (the build on `boot_b`
+reports `U-Boot Tauchgang` and `2026.01-rc3-gf8c04469e828-dirty`), so the new U-Boot was the one that booted.
+`hanoip-ml-abl-slot` gave `_b`, `/chosen/u-boot,abl-bootargs` carried `androidboot.slot_suffix=_b` and the
+ABL's `linux,hwrev` and `mmi,powerup_reason`. systemd used `qcom_wdt` (state `active`, timeout 20 s) and reported
+`running` with no failed unit. `hanoip-health` marked slot b successful. No UFS, RPMh or dwc3 error appeared in the
+kernel log. A plain `systemctl reboot` came back on the `boot_b` U-Boot.
+
+The PMIC thermistor nodes booted here for the first time (the `boot_b` build predates them, and the fork build of tree
+`4cdf5879` embeds the same DTB). `nvm-therm-adc` reads (31.6 °C), but `quiet_therm` fails (`Temperature check failed
+(-22)`, `temp` returns `EINVAL`). The DTB is the same as the fork build's, so the change of base did not cause it.
+
+Seen during the test and unrelated to U-Boot: on the USB cable, with no hub, Wi-Fi never connects. Both
+NetworkManager Wi-Fi profiles are bound to `connection.interface-name=wlan0`, but the interface is `wld0`. The boots
+earlier that day with the `boot_b` U-Boot show `wld0` too. `adguardhome` being stopped is by design: it runs only while
+`eth0` carries the LAN address (`HOMELAB.md`).
 
 ## 8. Commands used to reproduce (first attempt)
 ```
