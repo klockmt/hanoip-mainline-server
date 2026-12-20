@@ -5,11 +5,12 @@
                                               file and its directory entry were fsync'd, so the reader knows what was promised
   recover ARM TRIAL LOOPDEV MOUNT OPTS LAST   after the reset: mount (timed), check records 0..LAST, unmount, fsck; one JSON line
   summary FILE...                             on the PC: a Markdown table from the JSON lines of the runs
-ARM is ext4 or f2fs, optionally with mount options after a colon (ext4:lazytime).
+ARM is as in bench-fs-ufs-device: fs[+mkfs_feature][:mount,options][@scheduler].
 """
 import hashlib
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -67,7 +68,7 @@ def check_records(mount: str, last: int) -> Dict[str, int]:
 
 
 def recover(arm: str, trial: int, loop: str, mount: str, opts: str, last: int, run: Runner, clock: Callable[[], float]) -> Dict[str, object]:
-    fs = arm.split(":")[0]
+    fs = re.split(r"[+:@]", arm)[0]
     start = clock()
     mounted = run(["mount", "-o", opts, loop, mount]) == 0
     result: Dict[str, object] = {"arm": arm, "trial": trial, "mounted": mounted, "mount_s": round(clock() - start, 2)}

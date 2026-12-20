@@ -8,11 +8,15 @@
 #   churned to those levels (percent used) and measured at each, into results-age<LEVEL>.
 # Power-loss test, one trial at a time from the PC:
 #   bench-fs-ufs-device prep ARM | boom | recover ARM TRIAL LAST_ACKED | cleanup
-# ARM is ext4 or f2fs, with mount options after a colon: ext4:lazytime,discard  f2fs:nodiscard,nolazytime
+# ARM is fs[+mkfs_feature][:mount,options][@scheduler], e.g. ext4+fast_commit, f2fs:fsync_mode=strict, ext4@none.
+# @scheduler sets the I/O scheduler of the real disk (BENCH_SCHED_FILE, sdb) for that arm; the original one is put back
+# after each arm and on any exit.
 set -eu
 dir=${BENCH_DIR:-/var/tmp/fsbench}
 mnt=$dir/mnt
 loop=
+sched_file=${BENCH_SCHED_FILE:-/sys/block/sdb/queue/scheduler}
+sched_orig=
 run() { if [ -n "${DRY_RUN:-}" ]; then printf '+ %s\n' "$*"; else "$@"; fi; }
 fail() { echo "$*" >&2; exit 2; }
 
@@ -22,6 +26,17 @@ rotate_arms() {
 	while [ "$k" -gt 0 ]; do first=$1; shift; set -- "$@" "$first"; k=$((k - 1)); done
 	echo "$@"
 }
+
+set_sched() { # set_sched NAME: the I/O scheduler of the real disk under the loop device
+	if [ -n "${DRY_RUN:-}" ]; then echo "+ scheduler $1 > $sched_file"; return; fi
+	echo "$1" > "$sched_file"
+}
+
+restore_sched() {
+	[ -z "$sched_orig" ] || echo "$sched_orig" > "$sched_file"
+}
+
+finish() { release; restore_sched; }
 
 release() {
 	[ -z "${DRY_RUN:-}" ] || return 0
@@ -37,20 +52,24 @@ attach_loop() { # the image is on the root's ext4; direct-io keeps the page cach
 
 check_arms() { # refuse a wrong arm before any image is made
 	for a in "$@"; do
-		case ${a%%:*} in ext4 | f2fs) ;; *) fail "unknown filesystem in arm '$a' (expected ext4 or f2fs, optionally :mount,options)" ;; esac
+		case ${a%%[+:@]*} in ext4 | f2fs) ;; *) fail "unknown filesystem in arm '$a' (expected fs[+mkfs_feature][:mount,options][@scheduler], fs ext4 or f2fs)" ;; esac
 	done
 }
 
-parse_arm() { # parse_arm ARM: sets arm, fs, opts, label, img
-	arm=$1; fs=${arm%%:*}; opts=noatime
-	[ "$fs" = "$arm" ] || opts=$opts,${arm#*:}
-	label=$(echo "$arm" | tr ':,' '--'); img=$dir/$fs.img
+parse_arm() { # parse_arm ARM: sets arm, fs, feature, opts, sched, label, img
+	arm=$1; spec=${arm%%@*}; sched=; opts=noatime; feature=
+	[ "$spec" = "$arm" ] || sched=${arm#*@}
+	head=${spec%%:*}
+	[ "$head" = "$spec" ] || opts=$opts,${spec#*:}
+	fs=${head%%+*}
+	[ "$fs" = "$head" ] || feature=${head#*+}
+	label=$(echo "$arm" | tr ':,@' '---'); img=$dir/$fs.img
 }
 
 make_fs() {
 	case $fs in
-	ext4) run mkfs.ext4 -q -b 4096 -E nodiscard "$loop" ;;
-	f2fs) run mkfs.f2fs -q -f -t 0 "$loop" ;;
+	ext4) run mkfs.ext4 -q -b 4096 -E nodiscard ${feature:+-O "$feature"} "$loop" ;;
+	f2fs) run mkfs.f2fs -q -f -t 0 ${feature:+-O "$feature"} "$loop" ;;
 	esac
 }
 
@@ -64,16 +83,20 @@ fio_job() { # fio_job NAME FIO_ARGS...: one fio run, its JSON in $out/NAME.json
 record() { # what was mounted, how, and what the f2fs allocator did
 	if [ -n "${DRY_RUN:-}" ]; then echo "+ record mount, scheduler, df and f2fs status in $out"; return; fi
 	mount | grep " $mnt " > "$out/mount.txt"
-	cat /sys/block/sdb/queue/scheduler > "$out/scheduler.txt"
+	cat "$sched_file" > "$out/scheduler.txt"
 	df -k "$mnt" > "$out/df.txt"
 	[ "$fs" != f2fs ] || cp /sys/kernel/debug/f2fs/status "$out/f2fs-status.txt" 2>/dev/null || true
+	# whether fast commits really happened: the flag on disk alone does not show it
+	[ "$fs" != ext4 ] || cp "/proc/fs/ext4/${loop##*/}/fc_info" "$out/fc_info.txt" 2>/dev/null || true
 }
 
 measure() { # measure OUT: every test on the mounted filesystem, results in OUT (which exists)
 	out=$1
 	fio_job randwrite-direct --rw=randwrite --direct=1 --time_based --runtime="$rt"
 	fio_job randwrite-fsync --rw=randwrite --direct=0 --fsync=1 --time_based --runtime="$rt"
-	fio_job seqwrite --rw=write --bs=1m --direct=1
+	# 4 times the job size, in its own file: a job of one or two seconds measured little (issue #33)
+	fio_job seqwrite --rw=write --bs=1m --direct=1 --filename=seq --size="$((size * 4))m"
+	run rm -f "$mnt/seq"
 	fio_job randread-direct --rw=randread --direct=1 --time_based --runtime="$rt"
 	if [ -n "${DRY_RUN:-}" ]; then echo "+ bench-fs-ufs-small $mnt > $out/small.json"; else
 		python3 "$dir/bench-fs-ufs-small" "$mnt" > "$out/small.json"; fi
@@ -90,6 +113,7 @@ one_run() { # one_run ARM REP
 	parse_arm "$1"; rep=$2
 	run mkdir -p "$mnt"
 	run fallocate -l 3G "$img"
+	[ -z "$sched$sched_orig" ] || set_sched "${sched:-$sched_orig}"
 	attach_loop; make_fs
 	run mount -o "$opts" "$loop" "$mnt"
 	if [ -z "${BENCH_AGE:-}" ]; then
@@ -102,6 +126,7 @@ one_run() { # one_run ARM REP
 		done
 	fi
 	release
+	restore_sched
 	echo "done $arm $rep"
 }
 
@@ -109,7 +134,9 @@ main_bench() {
 	[ $# -ge 4 ] || fail "usage: $0 REPS SIZE_MIB RUNTIME_S ARM... (got $# arguments)"
 	reps=$1; size=$2; rt=$3; shift 3
 	check_arms "$@"
-	trap release EXIT
+	[ -n "${DRY_RUN:-}" ] || sched_orig=$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$sched_file" 2>/dev/null || true)
+	trap finish EXIT
+	trap 'exit 143' INT TERM HUP
 	rep=1
 	while [ "$rep" -le "$reps" ]; do
 		for arm in $(rotate_arms $((rep - 1)) "$@"); do one_run "$arm" "$rep"; done

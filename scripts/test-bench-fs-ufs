@@ -81,6 +81,32 @@ PATH="$dir/fakebin:$PATH" BENCH_DIR="$dir/c" sh scripts/bench-fs-ufs-device reco
 grep -q '"trial": 1' "$dir/synced" 2>/dev/null || fail "recover does not sync its result to disk, the next reset loses it"
 if DRY_RUN=1 sh scripts/bench-fs-ufs-device recover ext4 1 >/dev/null 2>&1; then fail "recover accepted a missing LAST_ACKED"; fi
 
+# --- tuning arms: fs[+mkfs_feature][:mount,options][@scheduler]
+out=$(DRY_RUN=1 BENCH_DIR="$dir/b" sh scripts/bench-fs-ufs-device 1 64 5 ext4+fast_commit f2fs:fsync_mode=strict ext4@none 2>&1) || fail "tuning arms are refused: $out"
+echo "$out" | grep -q "mkfs.ext4 -q -b 4096 -E nodiscard -O fast_commit /dev/loopN" || fail "the mkfs feature of an arm is lost: $out"
+echo "$out" | grep -q -- "-o noatime,fsync_mode=strict" || fail "the f2fs tuning option is lost"
+echo "$out" | grep -q "scheduler none" || fail "an @none arm does not set the scheduler: $out"
+echo "$out" | grep -q -- "--rw=write --bs=1m --direct=1 --filename=seq --size=256m" || fail "the sequential job is not 4 times the job size: $out"
+out=$(DRY_RUN=1 BENCH_DIR="$dir/b" sh scripts/bench-fs-ufs-device recover ext4+fast_commit 1 9 2>&1) || fail "recover refuses a tuned arm: $out"
+
+# the scheduler is set for its arm and put back, also when a run fails (fake commands, no root)
+fake_run() { # fake_run MKFS_EXIT ARM: one round of ARM with every system command faked
+	rm -rf "$dir/s"; mkdir -p "$dir/s" "$dir/sbin"; : > "$dir/seen"
+	echo "none [mq-deadline] kyber" > "$dir/sched"
+	printf '#!/bin/sh\necho /dev/loopF\n' > "$dir/sbin/losetup"
+	printf '#!/bin/sh\nexit %s\n' "$1" > "$dir/sbin/mkfs.ext4"
+	printf '#!/bin/sh\n[ $# -gt 0 ] || { echo "x on %s/s/mnt type ext4"; exit 0; }\ncat "%s/sched" >> "%s/seen"\n' "$dir" "$dir" "$dir" > "$dir/sbin/mount"
+	for c in umount fallocate python3 df; do printf '#!/bin/sh\nexit 0\n' > "$dir/sbin/$c"; done
+	printf '#!/bin/sh\necho "{}"\n' > "$dir/s/fio"
+	chmod +x "$dir/sbin/"* "$dir/s/fio"
+	PATH="$dir/sbin:$PATH" BENCH_DIR="$dir/s" BENCH_SCHED_FILE="$dir/sched" sh scripts/bench-fs-ufs-device 1 1 1 "$2" >/dev/null 2>&1
+}
+fake_run 0 ext4@none || fail "a fake run of ext4@none fails"
+[ "$(cat "$dir/seen")" = none ] || fail "the arm was not mounted under its scheduler: $(cat "$dir/seen")"
+[ "$(cat "$dir/sched")" = mq-deadline ] || fail "the scheduler is left as '$(cat "$dir/sched")' after the run"
+if fake_run 1 ext4@none; then fail "a failing mkfs did not stop the run"; fi
+[ "$(cat "$dir/sched")" = mq-deadline ] || fail "the scheduler is not put back after a failed run: '$(cat "$dir/sched")'"
+
 # --- the report: fake results with known numbers, written by this test
 mk_fio() { # mk_fio FILE SIDE IOPS BW_KIB
 	mkdir -p "$(dirname "$1")"
@@ -195,6 +221,9 @@ runner = FakeRunner({"mount": 32})
 done = crash.recover("f2fs", 1, "/dev/loop9", mount, "noatime", 9, runner, fake_clock(0.0, 0.5))
 expect(done["mounted"] is False and done["missing"] == 10 and done["acked"] == 10, f"unmountable volume: {done}")
 expect(runner.calls[-1] == ["fsck.f2fs", "-f", "--dry-run", "/dev/loop9"] and ["umount", mount] not in runner.calls, f"commands after a failed mount: {runner.calls}")
+runner = FakeRunner({})
+crash.recover("ext4+fast_commit@none", 1, "/dev/loop9", mount, "noatime", 0, runner, fake_clock(0.0, 0.1))
+expect(runner.calls[-1][0] == "e2fsck", f"a tuned ext4 arm is checked with {runner.calls[-1]}")
 rows = [{"arm": "ext4", "trial": t, "mounted": True, "mount_s": 0.5, "fsck_rc": 0, "acked": 100, "missing": m, "corrupt": 0, "extra": 0} for t, m in [(1, 0), (2, 0), (3, 2)]]
 table = crash.summarize(rows)
 expect("| ext4 | 3 | 3 | 3 | 1 | 2 / 300 | 0.50, 0.50 |" in table, f"summary: {table}")

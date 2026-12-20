@@ -21,7 +21,9 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   that are missing or damaged, the mount time and the `fsck` result; it takes the server down for about two minutes
   per trial. It needs a static aarch64 `fio` (`HANOIP_FIO_BIN` in `.env`) and sends files at 1 MB/s. `DRY_RUN=1`
   prints the plan. Tested without the phone by `scripts/test-bench-fs-ufs` (a fake disk and a fake command runner),
-  and run on the phone.
+  and run on the phone. An arm can also carry a `mkfs` feature and an I/O scheduler
+  (`fs[+feature][:mount,options][@scheduler]`, such as `ext4+fast_commit` or `f2fs@none`); the disk's scheduler is put
+  back after the arm and on any exit. The sequential write job is four times the size of the others.
 
 ### Changed
 - The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in

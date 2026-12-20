@@ -7,7 +7,8 @@
 #        bench-fs-ufs report [BASE [DIR]]  fetch results (DIR: results, results-age50, ...), print the Markdown table
 #        bench-fs-ufs crash ARM TRIALS     power-loss trials: write records, reset the phone with sysrq b, check what survived
 #        bench-fs-ufs crash-report         the table of all power-loss trials
-# ARM is ext4 or f2fs, then mount options after a colon, e.g. ext4:lazytime,discard f2fs:nodiscard,nolazytime.
+# ARM is fs[+mkfs_feature][:mount,options][@scheduler], fs ext4 or f2fs, e.g. ext4+fast_commit, ext4:lazytime,discard,
+# f2fs:fsync_mode=strict, ext4@none. @scheduler changes the scheduler of the whole disk while that arm runs.
 # Env: BENCH_REPS (default 5), BENCH_SIZE_MIB (256), BENCH_RUNTIME_S (20), BENCH_AGE="50 80 90" (also fill and churn the
 # filesystem to those levels, measuring at each), DRY_RUN=1 prints the plan only.
 # crash RESETS THE PHONE TRIALS TIMES: the server (DNS included) is down for about two minutes each time.
