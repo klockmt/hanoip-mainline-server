@@ -562,3 +562,49 @@ record and runs `fsck`. 10 trials per filesystem:
   reset dropped it (fixed, `docs/PITFALLS.md`; the fix is tested without the phone, no reset run was made after it).
   The first ext4 trial's line comes from the screen of its own run.
 - `sysrq b` cuts the kernel, not the power to the UFS chip, so the chip's own write cache is not tested by it.
+
+## Tuning ext4 and f2fs, and the I/O scheduler (2026-12-20, issues #33 and #34)
+Same phone and method (`scripts/bench-fs-ufs`, loop device over a file in the root), 256 MiB jobs, 5 rounds per arm, no
+reset. Two changes to the test, so these numbers do not compare with the tables above: the sequential write now goes to
+its own 1 GiB file (the old job lasted a second or two), and the random read therefore reads a file last written at
+random. The loop device used `none`; `@none` and `@mq-deadline` set the scheduler of the real disk (`sdb`, one hardware
+queue), put back after each arm.
+
+Scheduler, medians:
+
+| Test | ext4 `mq-deadline` | ext4 `none` | f2fs `mq-deadline` | f2fs `none` |
+|---|---|---|---|---|
+| randwrite 4K direct (IOPS) | 1792 | 1990 | 2142 | 2513 |
+| randwrite 4K, `fsync` after each (IOPS) | 128 | 127 | 235 | 261 |
+| seqwrite 1M direct (MB/s) | 152 | 162 | 132 | 142 |
+| randread 4K direct (IOPS) | 3924 | 4221 | 3487 | 3539 |
+| create 2000 files + `fsync` (s) | 18.1 | 19.1 | 10.0 | 10.2 |
+| SQLite 3000 commits (s) | 62.7 | 56.6 | 51.8 | 50.1 |
+
+`none` ties or is slightly ahead. Clear (ranges apart): f2fs randwrite +17 % and seqwrite +8 %, ext4 SQLite 10 % less
+time. One job at a time gives a scheduler nothing to arbitrate, so this does not say what `none` does to a server under
+mixed load; the server keeps `mq-deadline`.
+
+Filesystem settings, all with `none`, medians:
+
+| Test | ext4 | ext4 `fast_commit` | f2fs | f2fs `fsync_mode=strict` | f2fs `mode=lfs` | f2fs `active_logs=2` |
+|---|---|---|---|---|---|---|
+| randwrite 4K direct (IOPS) | 2173 | 2050 | 2383 | 2554 | 2438 | 2352 |
+| randwrite 4K, `fsync` after each (IOPS) | 126 | 205 | 292 | 289 | 235 | 162 |
+| seqwrite 1M direct (MB/s) | 158 | 160 | 151 | 147 | 150 | 146 |
+| randread 4K direct (IOPS) | 3985 | 3866 | 3456 | 2586 | 2618 | 3456 |
+| create 2000 files + `fsync` (s) | 19.6 | 13.4 | 9.8 | 9.7 | 9.5 | 15.2 |
+| SQLite 3000 commits (s) | 61.0 | 70.7 | 45.4 | 48.7 | 46.9 | 51.8 |
+
+- **`fsync_mode=strict` costs nothing here** (289 against 292 IOPS). f2fs's lead on `fsync` does not come from its
+  lighter default `posix` mode, in these workloads.
+- **ext4 `fast_commit` works and narrows the gap, but does not close it**: 1.6x ext4 on the `fsync` writes and 0.68x the
+  time on small files (about 15000 fast commits per round, `fc_info`), but **SQLite takes 1.16x longer** (ranges apart);
+  why is not known.
+- **No f2fs setting beat its default.** `mode=lfs` is slower on `fsync` writes, `active_logs=2` much slower.
+- Random reads vary widely between rounds (f2fs default 2208 to 4243 IOPS); no conclusion from them.
+- Sequential write: f2fs 4 to 12 % behind ext4 in these two runs.
+
+Not tested: a partition instead of a loop file (every `fsync` here also goes through the root's ext4), parallel writers,
+a disk aged by months of use, power loss with `fast_commit`, and whether the Duranium initramfs and `systemd-repart` can
+boot an f2fs root.
