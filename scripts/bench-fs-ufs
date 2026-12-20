@@ -39,7 +39,7 @@ push() {
 start() {
 	[ $# -ge 1 ] || { echo "usage: $0 run ARM... (got no arm)" >&2; exit 2; }
 	envs=; [ -z "${BENCH_AGE:-}" ] || envs="env BENCH_AGE='$BENCH_AGE' "
-	run "$here/hanoip-sudo" "systemd-run --unit=fsbench --collect -p StandardOutput=file:$dir/log -p StandardError=file:$dir/log ${envs}$dev $reps $size $rt $*"
+	run "$here/hanoip-sudo" "systemd-run --unit=fsbench --collect -p StandardOutput=truncate:$dir/log -p StandardError=inherit ${envs}$dev $reps $size $rt $*"
 }
 
 status() {

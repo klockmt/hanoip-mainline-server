@@ -104,6 +104,7 @@ Every bug gets an automated test that fails before the fix and passes after (`sc
 | Samba or Syncthing writes into an empty mount point and fills the phone's own flash while the HD is away | `nofail` lets the boot go on without the disk, and the services then see a plain directory on the root filesystem | `chattr +i /mnt/hd-a /mnt/hd-b` while they are unmounted (a write then fails with `Operation not permitted`); Syncthing also refuses a folder without its `.stfolder` marker | docs only |
 | A SMART self-test ends as `Aborted by host` | The drive was powered off or dropped during the test | Start it again and leave the disk alone until it ends (about 77 minutes for the extended test) | docs only |
 | A power-loss run of 20 resets left only the last result on the phone; `ext4.jsonl` was empty (2026-12-19, issue #33) | Each result was appended on the phone's ext4 and not synced; the next trial's `sysrq b`, seconds later, dropped the unwritten data | A script that resets the phone syncs whatever it wants to keep before the reset | `scripts/test-bench-fs-ufs` (a fake `sync` records what was written); `scripts/bench-fs-ufs-device` |
+| `bench-fs-ufs status` showed lines of an older run, `ALL-DONE` included, while a new one ran (2026-12-20, issue #33) | `StandardOutput=file:` writes over the old file from the start and does not truncate it | A unit's log file that a script reads back uses `truncate:` | `scripts/test-bench-fs-ufs`; `scripts/bench-fs-ufs` |
 
 ## Status dashboard
 
