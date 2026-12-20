@@ -674,3 +674,13 @@ NAS (commit `1463152`). Inferred from the units and that log, not reproduced. Wh
 `graphical.target`: firmware 14.5 s, initrd 6.3 s (2.4 s until the UFS partitions appear, 2.1 s unlocking LUKS),
 userspace 4.9 s. With a hub on the cable `hanoip-usb-role` waits 20 s for a PC before taking the host role, so the
 cable network comes later, at about 36 s of the kernel's clock.
+
+**`-mcpu` against `-mtune`** (#38, 2026-12-20). Same zstd 1.5.7 test, three builds (`-O2`, plus `-mtune` or `-mcpu`
+with `cortex-a76.cortex-a55`), 3 rounds in rotating order, levels 1, 3 and 9. Change against plain `-O2`:
+
+| core | compress `-mtune` / `-mcpu` | decompress `-mtune` / `-mcpu` |
+|---|---|---|
+| A55 | -0.3 to +0.2 % / -0.8 to 0 % | +1.9 to +2.4 % / +1.7 to +2.9 % |
+| A76 | 0 % / -0.3 to +0.6 % | +0.4 to +0.8 % / +0.5 to +0.7 % |
+
+`-mcpu` gave nothing over `-mtune` here, so `-mtune` stays everywhere.
