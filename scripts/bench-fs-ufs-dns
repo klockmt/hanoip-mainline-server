@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""DNS latency of a second AdGuard Home whose data is on the filesystem under test (scripts/bench-fs-ufs, issue #33).
+
+usage (on the phone, as root): bench-fs-ufs-dns MOUNTPOINT OUT_DIR LOAD_SECONDS
+It listens on 127.0.0.1 only, with no filter list and no upstream traffic (names under bench.test are rewritten), so
+the server's own AdGuard is not touched. It asks QPS queries a second while the disk is idle, then while fio writes to
+the same filesystem, and writes OUT_DIR/dns.json.
+"""
+import json
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Dict, List, Protocol, Tuple
+
+QPS = 200
+IDLE_SECONDS = 20
+LOAD_WARMUP = 5
+ANSWER_TIMEOUT = 2.0
+DNS_PORT = 5399
+SERVER = ("127.0.0.1", DNS_PORT)
+ADGUARD = "/usr/bin/adguardhome"
+# The query log settings are the server's (schema 35): they are what makes AdGuard touch the disk while it answers.
+CONFIG = """schema_version: 35
+http:
+  address: 127.0.0.1:3999
+dns:
+  bind_hosts:
+    - 127.0.0.1
+  port: {port}
+  ratelimit: 0
+  cache_size: 33554432
+querylog:
+  enabled: true
+  file_enabled: true
+  interval: 7d
+  size_memory: 100
+statistics:
+  enabled: true
+  interval: 1d
+filtering:
+  filtering_enabled: true
+  protection_enabled: true
+  rewrites_enabled: true
+  rewrites:
+    - domain: '*.bench.test'
+      answer: 10.9.9.9
+      enabled: true
+filters: []
+"""
+
+
+class Process(Protocol):
+    def terminate(self) -> None: ...
+    def kill(self) -> None: ...
+    def wait(self, timeout: float) -> int: ...
+
+
+Starter = Callable[[List[str], Path], Process]
+
+
+def start_process(command: List[str], log: Path) -> "subprocess.Popen[bytes]":
+    with open(log, "wb") as handle:
+        return subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT)
+
+
+def query(ident: int, name: str) -> bytes:
+    labels = b"".join(bytes([len(part)]) + part.encode() for part in name.split("."))
+    return struct.pack(">HHHHHH", ident, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">HH", 1, 1)
+
+
+def answered(packet: bytes) -> bool:
+    """A response with no error and at least one answer record."""
+    if len(packet) < 12:
+        return False
+    _, flags, _, answers = struct.unpack(">HHHH", packet[:8])
+    return bool(flags & 0x8000) and flags & 0x000F == 0 and answers > 0
+
+
+def percentile(ordered: List[float], fraction: float) -> float:
+    """Nearest-rank percentile of an already sorted list; 0 for an empty one."""
+    if not ordered:
+        return 0.0
+    rank = max(int(len(ordered) * fraction + 0.999999) - 1, 0)
+    return ordered[min(rank, len(ordered) - 1)]
+
+
+def summary(latencies: List[float], sent: int, bad: int) -> Dict[str, float]:
+    ordered = sorted(latencies)
+    return {
+        "sent": sent, "lost": sent - len(latencies) - bad, "bad": bad,
+        "p50_ms": round(percentile(ordered, 0.50) * 1000, 2), "p99_ms": round(percentile(ordered, 0.99) * 1000, 2),
+        "p999_ms": round(percentile(ordered, 0.999) * 1000, 2), "max_ms": round(percentile(ordered, 1.0) * 1000, 2),
+    }
+
+
+def receive(sock: socket.socket, pending: Dict[int, float], latencies: List[float]) -> int:
+    """Read one response; record its latency. Returns 1 when it is not a good answer."""
+    packet = sock.recv(512)
+    sent_at = pending.pop(struct.unpack(">H", packet[:2])[0], None)
+    if sent_at is None:
+        return 0
+    if not answered(packet):
+        return 1
+    latencies.append(time.monotonic() - sent_at)
+    return 0
+
+
+def probe(server: Tuple[str, int], seconds: float, qps: int, timeout: float = ANSWER_TIMEOUT) -> Dict[str, float]:
+    """Send qps queries a second for `seconds`, without waiting for answers before the next one."""
+    pending: Dict[int, float] = {}
+    latencies: List[float] = []
+    total, sent, bad = int(seconds * qps), 0, 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect(server)
+        start = time.monotonic()
+        deadline = start + seconds + timeout
+        while sent < total or (pending and time.monotonic() < deadline):
+            due = start + sent / qps if sent < total else deadline
+            wait = max(due - time.monotonic(), 0)
+            if select.select([sock], [], [], wait)[0]:
+                bad += receive(sock, pending, latencies)
+            elif sent < total:
+                ident = sent % 65536
+                pending[ident] = time.monotonic()
+                sock.send(query(ident, f"q{sent % 1000}.bench.test"))
+                sent += 1
+    return summary(latencies, sent, bad)
+
+
+def wait_until_answering(server: Tuple[str, int], tries: int) -> None:
+    for _ in range(tries):
+        try:
+            if probe(server, 0.1, 10, timeout=0.5)["p50_ms"] > 0:
+                return
+        except ConnectionError:
+            time.sleep(0.5)
+    raise SystemExit(f"AdGuard did not answer on {server[0]}:{server[1]} after {tries} tries (expected a rewrite answer)")
+
+
+def load_command(fio: str, mount: str, seconds: int) -> List[str]:
+    """One writer of large buffered blocks and one that fsyncs every 4 KiB: what a busy disk looks like."""
+    return [fio, "--output-format=json", f"--directory={mount}", "--ioengine=psync", "--time_based", f"--runtime={seconds}",
+            "--name=seqload", "--rw=write", "--bs=1m", "--size=512m",
+            "--name=syncload", "--rw=randwrite", "--bs=4k", "--size=128m", "--fsync=1"]
+
+
+def load_figures(fio_json: str) -> Dict[str, float]:
+    jobs = {job["jobname"]: job["write"] for job in json.loads(fio_json[fio_json.index("{"):])["jobs"]}
+    return {"seq_mb_s": round(jobs["seqload"]["bw"] / 1024, 1), "fsync_iops": round(jobs["syncload"]["iops"], 1)}
+
+
+def stop(process: Process) -> None:
+    process.terminate()
+    try:
+        process.wait(20)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(20)
+
+
+def measure(mount: str, out: Path, seconds: int, start: Starter, server: Tuple[str, int] = SERVER) -> Dict[str, object]:
+    work = Path(mount) / "agh"
+    work.mkdir(parents=True, exist_ok=True)
+    config = work / "AdGuardHome.yaml"
+    config.write_text(CONFIG.format(port=server[1]))
+    adguard = start([ADGUARD, "--no-check-update", "--work-dir", str(work), "--config", str(config)], out / "adguard.log")
+    try:
+        wait_until_answering(server, 60)
+        os.sync()
+        idle = probe(server, min(seconds, IDLE_SECONDS), QPS)
+        fio = str(Path(__file__).with_name("fio"))
+        load = start(load_command(fio, mount, seconds + 2 * LOAD_WARMUP), out / "load.json")
+        time.sleep(min(seconds, LOAD_WARMUP))
+        busy = probe(server, seconds, QPS)
+        load.wait(seconds + 120)
+    finally:
+        stop(adguard)
+    # proof that AdGuard really wrote to the filesystem under test; it flushes the rest of the log when it stops
+    log = work / "data" / "querylog.json"
+    return {"idle": idle, "load": busy, "load_writes": load_figures((out / "load.json").read_text()),
+            "querylog_bytes": log.stat().st_size if log.exists() else 0}
+
+
+def main(argv: List[str]) -> None:
+    if len(argv) != 4 or not argv[3].isdigit() or int(argv[3]) < 1:
+        raise SystemExit(f"usage: {argv[0]} MOUNTPOINT OUT_DIR LOAD_SECONDS, got {argv[1:]}")
+    out = Path(argv[2])
+    result = measure(argv[1], out, int(argv[3]), start_process)
+    (out / "dns.json").write_text(json.dumps(result) + "\n")
+
+
+if __name__ == "__main__":
+    main(sys.argv)

@@ -1,0 +1,9 @@
+[Unit]
+Description=Tell the owner on Telegram when the phone's UFS is more worn
+# Run by hanoip-flash-guard.timer. Root: the bot's token (/etc/hanoip/telegram.env) is root-only.
+# The script is under /etc/hanoip, which is noexec on Duranium, so python3 reads it.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /etc/hanoip/hanoip-flash-guard
+StateDirectory=hanoip-flash-guard

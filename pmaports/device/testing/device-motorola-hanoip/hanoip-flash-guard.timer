@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the wear of the phone's UFS once a day
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1d
+
+[Install]
+WantedBy=timers.target

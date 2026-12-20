@@ -445,10 +445,13 @@ fn due(watch: Option<Watch>, now: f64) -> (bool, Option<Watch>, bool) {
     }
 }
 
-fn send(token: &str, owner: i64, text: &str) {
-    if let Err(e) = call(token, "sendMessage", &[("chat_id", owner.to_string()), ("text", text.to_string())]) {
+// true when Telegram took the message; the failure is logged here, so a caller that cannot retry just ignores it
+fn send(token: &str, owner: i64, text: &str) -> bool {
+    let sent = call(token, "sendMessage", &[("chat_id", owner.to_string()), ("text", text.to_string())]);
+    if let Err(e) = &sent {
         eprintln!("sendMessage failed: {e}");
     }
+    sent.is_ok()
 }
 
 fn settings() -> (String, i64) {
@@ -476,7 +479,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (token, owner) = settings();
     if args.len() == 2 && args[0] == "--alert" {
-        send(&token, owner, &cut(&args[1]));
+        // exit 1 when it was not sent: hanoip-flash-guard sends it again, the others ignore the status
+        if !send(&token, owner, &cut(&args[1])) {
+            std::process::exit(1);
+        }
         return;
     }
     // its own thread, so a poll that waits for Telegram does not hold the beat back; errors are ignored (no /run/hanoip-bot under OpenRC)

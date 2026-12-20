@@ -86,6 +86,7 @@ a boot without them is still a clean boot.
 | `hanoip-adguard-cable` | Runs `adguardhome` only while `eth0` carries `$HANOIP_DNS_IP`; checked every 5 s | `systemctl status hanoip-adguard-cable` |
 | `hanoip-adguard-admin.socket` | The AdGuard admin page on `$HANOIP_TAILNET_IP:3000`, tailnet only | `curl` to the tailnet address, port 3000, from a tailnet client |
 | `hanoip-dns-guard.timer` | Every minute: AdGuard on DNS-over-TLS while it answers, plain 1.1.1.2 and 9.9.9.9 while port 853 is blocked; each switch is told on Telegram | `journalctl -u hanoip-dns-guard` |
+| `hanoip-flash-guard.timer` | Once a day: tells the owner on Telegram when the UFS is more worn than what was last told (life used, spare blocks); what was told is in `/var/lib/hanoip-flash-guard/told` | `systemctl status hanoip-flash-guard`, `journalctl -u hanoip-flash-guard` |
 | `hanoip-dns-warm` | After each start of `adguardhome`, asks it again for the names of the last 7 days, from 127.0.0.2 (kept out of the log and statistics) | `journalctl -u hanoip-dns-warm` ("warmed N of M") |
 
 Switched off by the preset, because a headless server does not need them: avahi (mDNS, port 5353), rtkit, systemd-oomd,
@@ -335,6 +336,16 @@ screen. The kernel log is still written; follow it over SSH.
   4.14 feeder. A stopped watchdog on Duranium is not tested (open item 4 in [`DURANIUM.md`](DURANIUM.md)).
 - **Kernel modules** load (patch 0010). The module tree has to come from the same build as the running kernel;
   `scripts/push-modules` copies it and checks the release.
+
+**Root filesystem and I/O scheduler: ext4 and `mq-deadline`** (decided 2026-12-20, issues #33 and #34). f2fs was faster on
+`fsync`-bound writes (about 2x) but had a DNS tail about 3x longer under heavy writes, `none` made no difference to DNS
+latency, and moving the root means rewriting `userdata`. The figures and their limits are in `NOTES.md`; reproduce them
+with `scripts/bench-fs-ufs`. Btrfs has its own issue.
+
+**Flash wear:** the dashboard reads the UFS health descriptor: the life used, in steps of 10 % (the phone read 30 to 40 %
+on 2026-12-20), and the spare blocks (normal, warning at 80 % used, critical at 90 %). `hanoip-flash-guard` checks it once
+a day and tells the owner on Telegram when either gets worse. `DRY_RUN=1 python3 /etc/hanoip/hanoip-flash-guard` (as
+root) shows what it would send.
 
 ## Updating the phone
 

@@ -629,3 +629,20 @@ The server no longer runs Samba or Syncthing, and the phone no longer mounts the
 Kept on purpose: the hub recovery (`hanoip-usb-recover`), which still brings back the USB hub that carries the Ethernet and now stops and unmounts nothing; the 240 s hung-task timeout, whose value was not changed without a test on the phone; btrfs in the kernel config.
 
 Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidian` on `hd-a`, the `cloud` share on `hd-b`) stays on it. The phone runs image `26121801` with the old units until a new image is built and delivered; building and delivering are separate steps, and delivering needs the user's word. Issue #27 (Samba and Syncthing from a client) stays open until the user decides.
+
+## Image `26122001` (`pkgrel 74`): the UFS wear alert (2026-12-20)
+
+- **Why.** The dashboard shows the flash wear in words and `hanoip-flash-guard` tells on Telegram when it gets worse (#58).
+- **Build.** `scripts/setup-pmaports`, then `scripts/pmb build --force device-motorola-hanoip` by the agent with a `sudo`
+  that runs `sudo -A` first in `PATH` and an askpass that prints nothing on stderr (the desktop's password window); first
+  try. The kernel package (`7.3-r3`) was not rebuilt. `scripts/duranium-image` with the options of `26121801`, the
+  firmware collection given through `HANOIP_COLLECTION_DIR` (the copy from the phone of 2026-12-15).
+- **Checked inside the image** against `26121802` (erofs extracted in a container): one more enable link
+  (`hanoip-flash-guard.timer`), none lost, though mkosi prints `Failed to preset all unit: ... qbootctl.service is masked`;
+  the new files equal to the repo's; the same kernel modules and firmware.
+- **Delivery.** `zstd -12`, copied over the tailnet, three SHA-256 equal on both sides, `systemd-sysupdate update`, reboot;
+  `26121802` is kept as the fallback. The user approved the write and the reboot.
+- **Boot.** `IMAGE_VERSION=26122001`, `running`, nothing failed, slot `_b` marked successful, no opaque directory in the
+  `/etc` overlay, `pkgrel` 74, AdGuard answering, `clkscale_enable` 0, the timer scheduled, one run of
+  `hanoip-flash-guard` without error (it noted `eol` 1, life step 4).
+- **Not checked:** an alert really arriving on Telegram.

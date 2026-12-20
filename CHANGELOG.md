@@ -10,7 +10,29 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+### Added
+- `hanoip-flash-guard` tells the owner on Telegram, once a day at most, when the phone's UFS is more worn than what was
+  last told: life used (steps of 10 %) or spare blocks (warning at 80 % used, critical at 90 %). Tested without the
+  phone by `scripts/test-flash-guard`; it needs a new image (`device-motorola-hanoip` `pkgrel 74`). (#58)
+- `scripts/bench-fs-ufs` compares filesystems and mount options on the phone's UFS by measurement (#33): fio 4K random
+  and sequential writes (direct, and with `fsync` after every write), 4K random reads, 2000 small files with `fsync`
+  and 3000 SQLite commits. Each arm (`ext4`, `f2fs`, or `ext4:lazytime,discard` for mount options) is a fresh
+  filesystem on a loop device over a file in the root, so no partition and not `userdata` is written; the arm order
+  rotates each round. `BENCH_AGE="50 80 90"` also fills each filesystem to those levels, deletes 40 % of its files,
+  refills it and overwrites 25 % of its blocks before measuring. `bench-fs-ufs crash ARM TRIALS` writes durable records
+  (file and directory `fsync`), resets the phone with `sysrq b`, and after the boot counts the records it had promised
+  that are missing or damaged, the mount time and the `fsck` result; it takes the server down for about two minutes
+  per trial. It needs a static aarch64 `fio` (`HANOIP_FIO_BIN` in `.env`) and sends files at 1 MB/s. `DRY_RUN=1`
+  prints the plan. Tested without the phone by `scripts/test-bench-fs-ufs` (a fake disk and a fake command runner),
+  and run on the phone. An arm can also carry a `mkfs` feature and an I/O scheduler
+  (`fs[+feature][:mount,options][@scheduler]`, such as `ext4+fast_commit` or `f2fs@none`); the disk's scheduler is put
+  back after the arm and on any exit. The sequential write job is four times the size of the others. `BENCH_DNS=1`
+  measures instead the DNS latency of a second AdGuard Home (localhost only) whose data is on the filesystem under
+  test, with the disk idle and under writes.
+
 ### Changed
+- The dashboard shows the flash wear in words (such as "30 a 40 % usada" and "normal") instead of the raw numbers. (#58)
+- `hanoip-bot --alert` exits 1 when Telegram did not take the message.
 - The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in
   now and is the default queue. During a heavy transfer from the phone the DNS answers waited behind it in a
   1000-packet queue and some were dropped (2819 of 4000 once, on 2026-12-17, with the hub dropping at the same time).

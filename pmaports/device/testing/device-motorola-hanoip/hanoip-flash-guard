@@ -1,0 +1,85 @@
+#!/usr/bin/python3
+# Tells the owner on Telegram when the phone's UFS is more worn than what was last told: the life used (the worse of the
+# two estimates, in steps of 10 %) or the spare blocks (normal, warning at 80 % used, critical at 90 %), as the JEDEC
+# health descriptor reports them. The first run only notes where the flash stands, unless the spare blocks already warn.
+# Run once a day by hanoip-flash-guard.timer, as root (the bot's token is root-only). What was told is kept in STATE, so a
+# reboot does not repeat it; an alert that fails fails the run and is sent again next time. A missing descriptor fails the
+# run too, so it shows among the dashboard's failed units. DRY_RUN=1 prints the message, sends and writes nothing.
+# The HANOIP_* variables point it at a fake sysfs, state dir and alert command, for tests (scripts/test-flash-guard).
+import os
+import shlex
+import subprocess
+from typing import NamedTuple
+
+SYS = os.environ.get("HANOIP_SYS_DIR", "/sys")
+STATE = os.environ.get("HANOIP_FLASH_GUARD_STATE", "/var/lib/hanoip-flash-guard")
+ALERT = os.environ.get("HANOIP_ALERT_CMD", "timeout 20 /usr/bin/hanoip-bot --alert")
+SPARE = {1: "normal", 2: "atenção, 80 % usadas", 3: "crítico, 90 % usadas"}
+
+
+class Health(NamedTuple):
+    eol: int  # 1 to 3, 0 when the device does not say
+    life: int  # 1 is 0 to 10 % of the life used, 10 is 90 to 100 %, 11 is past it
+
+
+def descriptor(name: str) -> int:
+    with open(os.path.join(SYS, "bus/platform/devices/1d84000.ufshc/health_descriptor", name)) as f:
+        return int(f.read().strip(), 16)
+
+
+def read_health() -> Health:
+    life = max(descriptor("life_time_estimation_a"), descriptor("life_time_estimation_b"))
+    return Health(descriptor("eol_info"), life)
+
+
+def last_told(now: Health) -> Health:
+    try:
+        with open(os.path.join(STATE, "told")) as f:
+            eol, life = f.read().split()
+    except FileNotFoundError:
+        return Health(1, now.life)
+    return Health(int(eol), int(life))
+
+
+def save(told: Health) -> None:
+    # written aside and renamed: a power cut must not leave half a file, which would fail every later run
+    os.makedirs(STATE, exist_ok=True)
+    path = os.path.join(STATE, "told")
+    with open(path + ".new", "w") as f:
+        f.write(f"{told.eol} {told.life}\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".new", path)
+
+
+def life_range(step: int) -> str:
+    return "mais de 100 %" if step > 10 else f"{(step - 1) * 10} a {step * 10} %"
+
+
+def message(old: Health, new: Health) -> str:
+    parts = []
+    if new.life > old.life:
+        parts.append(f"vida útil usada {life_range(new.life)} (antes {life_range(old.life)})")
+    if new.eol > old.eol:
+        parts.append(f"blocos de reserva: {SPARE.get(new.eol, f'valor {new.eol}')}")
+    return f"Memória do telefone (UFS) mais gasta: {'; '.join(parts)}."
+
+
+def main() -> None:
+    now = read_health()
+    old = last_told(now)
+    worst = Health(max(old.eol, now.eol), max(old.life, now.life))
+    dry = bool(os.environ.get("DRY_RUN"))
+    if worst != old:
+        text = message(old, worst)
+        if dry:
+            print(f"DRY_RUN: would send: {text}")
+        else:
+            subprocess.run(shlex.split(ALERT) + [text], check=True)
+            print(text)
+    if not dry:
+        save(worst)
+
+
+if __name__ == "__main__":
+    main()

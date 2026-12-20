@@ -69,6 +69,8 @@ PY
 [ "$(cat "$tmp/curl-args.log")" = "-K -" ] || fail "curl got arguments other than -K -: $(cat "$tmp/curl-args.log")"
 ! grep -q SECRET "$tmp/curl-args.log" || fail "the token showed in curl's arguments"
 [ ! -e "$tmp/heartbeat" ] || fail "--alert wrote a heartbeat (only the polling bot beats)"
+# a message Telegram did not take is a failure, so that hanoip-flash-guard can send it again
+! HANOIP_API=http://127.0.0.1:1 "$tmp/bot" --alert "x" 2>/dev/null || fail "--alert exited 0 though nothing was sent"
 
 # 2. the polling loop: a stranger's /up is ignored, the owner's is answered, an update without message is skipped
 : > "$tmp/requests.log"
