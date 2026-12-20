@@ -647,7 +647,7 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
   `hanoip-flash-guard` without error (it noted `eol` 1, life step 4).
 - **Not checked:** an alert really arriving on Telegram.
 
-## Image `26122002` (`pkgrel 75`): built, not delivered (2026-12-20)
+## Image `26122002` (`pkgrel 75`): no-route rates in `hanoip-status` (2026-12-20)
 
 - **Why.** `hanoip-status` shows `n/a` for the network rates with no default route (#46).
 - **Build.** As for `26122001`: `scripts/setup-pmaports`, `scripts/pmb build --force device-motorola-hanoip` (first try),
@@ -655,4 +655,9 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
 - **Checked inside the image** against `26122001` (both `usr` erofs extracted in a container): 14832 files in each, none
   added or lost, five changed (`hanoip-status`, equal to the repo's; `pkgrel`, 75; the package list; `os-release`; the
   confext release file).
-- **Not done:** delivery to the phone, which needs the owner's word.
+- **Delivery.** `zstd -12`, copied over the tailnet, three SHA-256 equal on both sides, `systemd-sysupdate update`, reboot;
+  `26122001` is kept as the protected fallback. The user approved the write and the reboot.
+- **Boot.** `IMAGE_VERSION=26122002`, `running`, nothing failed, the boot counter cleared from the `.efi` name, sshd,
+  tailscaled, AdGuard, the bot, the dashboard and NetworkManager active, a name resolved by AdGuard; 51.0 s in all,
+  `graphical.target` 4.8 s into userspace.
+- **Not checked:** `n/a` without a default route on the phone (only with a route: rates shown).
