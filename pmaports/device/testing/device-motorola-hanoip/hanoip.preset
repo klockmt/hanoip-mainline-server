@@ -20,6 +20,7 @@ enable hanoip-boot-entries.timer
 # AdGuard: plain DNS while the encrypted upstreams are blocked (checked every minute), and the cache warm-up that each
 # start of adguardhome pulls in (WantedBy=adguardhome.service).
 enable hanoip-dns-guard.timer
+enable hanoip-flash-guard.timer
 enable hanoip-dns-warm.service
 # A stalled userspace or a lost network reboots the phone (PID 1's watchdog only covers PID 1), and the black box
 # writes memory and pressure to disk every 30 s, so a hang leaves evidence.

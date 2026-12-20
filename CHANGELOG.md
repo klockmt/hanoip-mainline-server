@@ -11,6 +11,9 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ## [Unreleased]
 
 ### Added
+- `hanoip-flash-guard` tells the owner on Telegram, once a day at most, when the phone's UFS is more worn than what was
+  last told: life used (steps of 10 %) or spare blocks (warning at 80 % used, critical at 90 %). Tested without the
+  phone by `scripts/test-flash-guard`; it needs a new image (`device-motorola-hanoip` `pkgrel 74`). (#58)
 - `scripts/bench-fs-ufs` compares filesystems and mount options on the phone's UFS by measurement (#33): fio 4K random
   and sequential writes (direct, and with `fsync` after every write), 4K random reads, 2000 small files with `fsync`
   and 3000 SQLite commits. Each arm (`ext4`, `f2fs`, or `ext4:lazytime,discard` for mount options) is a fresh
@@ -29,6 +32,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ### Changed
 - The dashboard shows the flash wear in words (such as "30 a 40 % usada" and "normal") instead of the raw numbers. (#58)
+- `hanoip-bot --alert` exits 1 when Telegram did not take the message.
 - The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in
   now and is the default queue. During a heavy transfer from the phone the DNS answers waited behind it in a
   1000-packet queue and some were dropped (2819 of 4000 once, on 2026-12-17, with the hub dropping at the same time).
