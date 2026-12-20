@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jens Reidel <adrian@travitia.xyz>
+Date: Sun, 2 Mar 2025 20:17:59 +0100
+Subject: [PATCH] FROMFORK: HACK: Hardcode text offset for sunfish to boot
+
+Taken from sm7150-mainline/u-boot f8c04469 (branch tauchgang). Every
+U-Boot the ABL of hanoip has started carried it; it stays until a build
+without it is tried on the phone.
+---
+ .../arm/cpu/armv8/linux-kernel-image-header-vars.h |    2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm/cpu/armv8/linux-kernel-image-header-vars.h b/arch/arm/cpu/armv8/linux-kernel-image-header-vars.h
+index c6af825d..802d5255 100644
+--- a/arch/arm/cpu/armv8/linux-kernel-image-header-vars.h
++++ b/arch/arm/cpu/armv8/linux-kernel-image-header-vars.h
+@@ -79,7 +79,7 @@
+  */
+ #define HEAD_SYMBOLS						\
+ 	DEFINE_IMAGE_LE64(_kernel_size_le, __MEM_USAGE);	\
+-	DEFINE_IMAGE_LE64(_kernel_offset_le, TEXT_OFFSET);	\
++	DEFINE_IMAGE_LE64(_kernel_offset_le, 0x00080000);	\
+ 	DEFINE_IMAGE_LE64(_kernel_flags_le, __HEAD_FLAGS);
+ 
+ 	HEAD_SYMBOLS
