@@ -666,7 +666,7 @@ all (about 2 min on 2026-11-28). `graphical.target` is reached 4.9 s into usersp
 `hanoip-dns-warm` (3 min) runs after boot. `hanoip-dashboard` fails and restarts 4 times until Tailscale has an
 address.
 
-The owner chose lz4 for zram and to adopt `-mtune` (2026-12-20); neither is on the phone yet.
+The owner chose lz4 for zram and to adopt `-mtune` (2026-12-20); both are on the phone since image `26122003` (the same day).
 
 **What held the boot for 92 s** (#47): the mount units of the NAS disk (`nofail`, the default 90 s device timeout) with
 Syncthing and Samba requiring them; the 2026-11-28 boot logged `hd-a` and `hd-b` timing out. They were removed with the

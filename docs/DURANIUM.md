@@ -661,3 +661,18 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
   tailscaled, AdGuard, the bot, the dashboard and NetworkManager active, a name resolved by AdGuard; 51.0 s in all,
   `graphical.target` 4.8 s into userspace.
 - **Not checked:** `n/a` without a default route on the phone (only with a route: rates shown).
+
+## Image `26122003` (`pkgrel 76`, kernel `7.3-r4`): lz4 zram and `-mtune` (2026-12-20)
+
+- **Why.** zram on lz4 (#32) and the kernel and C tools tuned with `-mtune=cortex-a76.cortex-a55` (#38).
+- **Build.** `scripts/setup-pmaports`, then `scripts/pmb build --force linux-motorola-hanoip-mainline
+  device-motorola-hanoip` by the agent (`sudo -A` first in `PATH`); the kernel took 58 min. `scripts/duranium-image` with
+  the options of `26121801` and `HANOIP_COLLECTION_DIR`.
+- **Checked inside the image** against `26122002`: 14832 files in each, none added or lost; changed: the rebuilt modules,
+  the three C tools and the version files. `vmlinuz` equal to the `7.3-r4` package, `deviceinfo_zram_swap_algo="lz4"`.
+- **Delivery.** `zstd -12`, three SHA-256 equal on both sides, `systemd-sysupdate update`, reboot; `26122002` is the
+  fallback. The user asked for the build and the delivery.
+- **Boot.** `IMAGE_VERSION=26122003`, `running`, nothing failed, the boot counter cleared, zram on `[lz4]` with
+  `swappiness=180`, the services active, `clkscale_enable` 0, a name resolved by AdGuard; 50.7 s in all. The kernel log
+  matches the previous boot for errors (none).
+- **Not measured:** the kernel's speed with `-mtune` against without it.
