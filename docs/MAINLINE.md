@@ -293,6 +293,48 @@ replace the Alpine development root, which `mainline-make-root` writes again at 
 kernel package and systemd units for the phone's own pieces (the modem start, the charge limit, the guard) are needed
 in every case; systemd's own watchdog support would replace the stage-1 daemon.
 
+## 7f. 2026-12-20: U-Boot built from upstream U-Boot, not the sm7150 fork (issue #36)
+
+`scripts/build-mainline-uboot` now starts from upstream U-Boot, the GPG-signed tag `v2026.01` fetched from
+`source.denx.de` (commit `127a42c7`, tree `fe361925`, both pinned), and applies the series in
+`kernel/mainline/uboot/base/` (16 patches, tree `35b88303` pinned), then the server's own patches and environment as
+before. The fork is a source of patches only, as for the kernel.
+
+**The old base**, kept here because the build no longer names it: `sm7150-mainline/u-boot`, branch `tauchgang`, commit
+`f8c04469e8284aa2f1691a30aa3b7dc59fa0b8cd` (tree `d4ca1b8f`), plus the two board diffs
+`hanoip-vs-sm7150-mainline-tauchgang.diff` and `hanoip-dts-cam-tres-delta.diff` (tree `4cdf5879`; the build on the
+phone is `a38f1757`, from before the thermistor nodes). That commit is upstream `v2026.01-rc3` (its `EXTRAVERSION`)
+plus 57 changed files.
+
+**What the series carries:**
+
+| Patches | From | What |
+|---|---|---|
+| 0001 | fork `e9eed521` (on its way to Linux) | the `DISPCC_MDSS_CORE_BCR` reset index |
+| 0002 | fork `3b2c50f9` | `sm7150.dtsi` and the `pm6150.dtsi` nodes it needs: the SoC device tree is on the list, not in Linux, so not in U-Boot's `dts/upstream`. The clock and pin drivers of the SM7150 are upstream already |
+| 0003 | fork `200f3aa1` | `blkmap map ... linear` reads `0x` numbers: the environment maps `userdata` with the hex value `part start` prints. Upstream still parses it as decimal (`v2026.10` too) |
+| 0004 | fork `f8c04469` | the text offset of the image header fixed at `0x80000`. Every U-Boot the hanoip ABL started carried it; it stays until a build without it is tried |
+| 0005-0013 | this project (the old `hanoip-vs-...diff`, one topic each) | the ABL identity and slot in the Linux DT, UFS and USB powered down before the kernel, Android images booted with U-Boot's own FDT, fastboot on UFS LUNs, `bootflow` on SCSI, the UFS reference clock, the RPMh done bit, the GENI message, the dwc3 gadget |
+| 0014-0016 | this project | the `sm7150.dtsi`/`pm6150l.dtsi` fixes, the hanoip board, and the 28 hanoip variants in the include chain of `cam-tres` (production) and of `kernel/mainline/dts/sm7150-motorola-hanoip-server.dts` |
+
+**Left out:** the fork's Raspberry Pi, TI, Meson, i.MX, OnePlus, CI and Docker changes, the Xiaomi and sunfish device
+trees, `configs/tauchgang.config` and `qcom-phone.config` (`base.config` is a full `.config` already), `qcom-phone.env`
+and `hanoip-diagnostic.env` (the build uses `hanoip-server.env`), the "U-Boot Tauchgang" SMBIOS vendor (nothing here
+reads it; Linux now sees `U-Boot`), and 17 diagnostic variants outside that chain (`audio-etapa2`-`4`, `6`-`11`,
+`cam-etapa2`, `3`, `pmos-camid`, `pmos-perif-nonfc`, `pmos-sensors`, `pmos-venus`, `rescue-test`, `ufs-diagnostic`).
+`scripts/test-mainline-uboot` checks that every hanoip device tree of the chain is added by a patch.
+
+**What changed in the image** (both built with `SOURCE_DATE_EPOCH` fixed, `cam-tres` and the `server` variant): the
+embedded DTB is identical byte for byte (105928 and 97776 bytes), the `.config` and `u-boot.cfg` are identical, the
+default environment differs only in its version comment, and `u-boot.bin` grew 136 bytes. Of the 284 files that differ
+between the old and new trees, 242 are upstream's rc3 to `v2026.01` changes and the rest is the list above. Those
+upstream changes reach three files this image builds: `scsi.c` (a double count of blocks in the READ16 path, used only
+beyond 2^28 blocks, far past this UFS), `fdt_support.c` (`bootm` adds `smbios3-entrypoint` to `/chosen`: the Alpine
+rescue boot only; Duranium boots through EFI) and `efi_capsule.c` (a refactor).
+
+**Not done yet:** the new image has not been started on the phone. The check is the RAM boot of section 7
+(`fastboot boot` of `out/u-boot-hanoip-server.img`, nothing flashed): it must reach Duranium as the current one does.
+
 ## 8. Commands used to reproduce (first attempt)
 ```
 # Running DTB
