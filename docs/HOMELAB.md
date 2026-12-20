@@ -336,6 +336,15 @@ screen. The kernel log is still written; follow it over SSH.
 - **Kernel modules** load (patch 0010). The module tree has to come from the same build as the running kernel;
   `scripts/push-modules` copies it and checks the release.
 
+**Root filesystem and I/O scheduler: ext4 and `mq-deadline`** (decided 2026-12-20, issues #33 and #34). f2fs was faster on
+`fsync`-bound writes (about 2x) but had a DNS tail about 3x longer under heavy writes, `none` made no difference to DNS
+latency, and moving the root means rewriting `userdata`. The figures and their limits are in `NOTES.md`; reproduce them
+with `scripts/bench-fs-ufs`. Btrfs has its own issue.
+
+**Flash wear:** the dashboard shows the UFS health descriptor raw. `life_a`/`life_b` count in steps of 10 % of the
+device's life (4 = 30 to 40 % used; 11 = past it) and `eol` 1 is normal, 2 warns (80 % of the spare blocks used) and 3 is
+critical. On 2026-12-20 the phone read 4 / 4 and 1. Nothing alerts on these values.
+
 ## Updating the phone
 
 Duranium updates are A/B images through `systemd-sysupdate`. The device package and the kernel are built on the PC with
