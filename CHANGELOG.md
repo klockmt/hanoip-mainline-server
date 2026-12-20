@@ -36,8 +36,9 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   (`v2026.01-rc3` plus its changes) with two board diffs. The fork's SM7150 device tree, `blkmap` hex fix and text
   offset are patches 0001-0004; the board work is split by topic. Compared with the fork build, the embedded device
   tree (production and server variant), `.config` and default environment are identical; the SMBIOS vendor reads
-  `U-Boot`, not `U-Boot Tauchgang`. Tested without the phone (`scripts/test-mainline-uboot`); not booted on the phone
-  yet (#36).
+  `U-Boot`, not `U-Boot Tauchgang`. Tested without the phone (`scripts/test-mainline-uboot`), and booted Duranium on
+  the phone from RAM (`fastboot boot`, nothing flashed): ABL slot, watchdog and health mark as before. Not written to
+  `boot_a`/`boot_b` (#36).
 - zram swap uses lz4 instead of zstd: 3 to 4 times faster on the phone for about 21 % less compression (#32).
   Needs a new image (`device-motorola-hanoip` `pkgrel 76`).
 - The mainline kernel and the C tools of the device package are built with `-mtune=cortex-a76.cortex-a55`; the
