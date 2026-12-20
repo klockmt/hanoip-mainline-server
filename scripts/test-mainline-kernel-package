@@ -111,4 +111,14 @@ done
 for o in CONFIG_NET_SCH_FQ_CODEL=y CONFIG_NET_SCH_DEFAULT=y CONFIG_DEFAULT_FQ_CODEL=y 'CONFIG_DEFAULT_NET_SCH="fq_codel"'; do
 	grep -qxF "$o" "$ml/server.config" || fail "server.config lacks $o (issue #55)"
 done
+# Tuned for the SoC's scheduling (#38), with the same baseline ISA: -mtune only, never -mcpu or -march=native.
+tune=-mtune=cortex-a76.cortex-a55
+for f in "$apk" scripts/build-mainline-kernel; do
+	grep -v '^[[:space:]]*#' "$f" | grep -qF -- "KCFLAGS=$tune" || fail "$f does not pass KCFLAGS=$tune"
+	if grep -v '^[[:space:]]*#' "$f" | grep -q -e '-mcpu=' -e '-march=native'; then fail "$f changes the ISA"; fi
+done
+# The C tools the device package compiles get the same tuning.
+dev=pmaports/device/testing/device-motorola-hanoip/APKBUILD
+[ "$(grep -c '^[[:space:]]*gcc ' "$dev")" = "$(grep '^[[:space:]]*gcc ' "$dev" | grep -cF -- "$tune")" ] ||
+	fail "a gcc line of $dev lacks $tune"
 echo "mainline kernel package: ok"

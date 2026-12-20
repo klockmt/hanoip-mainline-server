@@ -33,6 +33,8 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ### Changed
 - zram swap uses lz4 instead of zstd: 3 to 4 times faster on the phone for about 21 % less compression (#32).
   Needs a new image (`device-motorola-hanoip` `pkgrel 76`).
+- The mainline kernel and the C tools of the device package are built with `-mtune=cortex-a76.cortex-a55`; the
+  instruction set does not change. In userspace zstd the gain measured was 0 to 3 %; the kernel was not measured. (#38)
 - The dashboard shows the flash wear in words (such as "30 a 40 % usada" and "normal") instead of the raw numbers. (#58)
 - `hanoip-bot --alert` exits 1 when Telegram did not take the message.
 - The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in

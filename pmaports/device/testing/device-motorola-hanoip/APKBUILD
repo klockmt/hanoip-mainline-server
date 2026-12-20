@@ -168,11 +168,11 @@ build() {
 	_q="qrtr-$_qrtr_rev"
 	_libq="$srcdir/$_q/lib/qrtr.c $srcdir/$_q/lib/qmi.c $srcdir/$_q/lib/logging.c"
 	cd "$srcdir/qrtr-1.0"
-	gcc -static -O2 -s -Ilib -o "$srcdir/hanoip-qrtr-ns" lib/logging.c src/addr.c src/ns.c src/map.c src/hash.c src/waiter.c src/util.c
+	gcc -static -O2 -mtune=cortex-a76.cortex-a55 -s -Ilib -o "$srcdir/hanoip-qrtr-ns" lib/logging.c src/addr.c src/ns.c src/map.c src/hash.c src/waiter.c src/util.c
 	cd "$srcdir/pd-mapper-$_pdmapper_rev"
-	gcc -static -O2 -s -I"$srcdir/$_q/include" -o "$srcdir/hanoip-pd-mapper" pd-mapper.c assoc.c json.c servreg_loc.c $_libq
+	gcc -static -O2 -mtune=cortex-a76.cortex-a55 -s -I"$srcdir/$_q/include" -o "$srcdir/hanoip-pd-mapper" pd-mapper.c assoc.c json.c servreg_loc.c $_libq
 	cd "$srcdir/tqftpserv-1.3"
-	gcc -static -O2 -s -I"$srcdir/$_q/include" -o "$srcdir/hanoip-tqftpserv" tqftpserv.c translate.c $_libq
+	gcc -static -O2 -mtune=cortex-a76.cortex-a55 -s -I"$srcdir/$_q/include" -o "$srcdir/hanoip-tqftpserv" tqftpserv.c translate.c $_libq
 }
 
 package() {
