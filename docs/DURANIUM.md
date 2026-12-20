@@ -646,3 +646,13 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
   `/etc` overlay, `pkgrel` 74, AdGuard answering, `clkscale_enable` 0, the timer scheduled, one run of
   `hanoip-flash-guard` without error (it noted `eol` 1, life step 4).
 - **Not checked:** an alert really arriving on Telegram.
+
+## Image `26122002` (`pkgrel 75`): built, not delivered (2026-12-20)
+
+- **Why.** `hanoip-status` shows `n/a` for the network rates with no default route (#46).
+- **Build.** As for `26122001`: `scripts/setup-pmaports`, `scripts/pmb build --force device-motorola-hanoip` (first try),
+  then `scripts/duranium-image` with the same options and `HANOIP_COLLECTION_DIR`. The kernel package was not rebuilt.
+- **Checked inside the image** against `26122001` (both `usr` erofs extracted in a container): 14832 files in each, none
+  added or lost, five changed (`hanoip-status`, equal to the repo's; `pkgrel`, 75; the package list; `os-release`; the
+  confext release file).
+- **Not done:** delivery to the phone, which needs the owner's word.
