@@ -608,3 +608,29 @@ Filesystem settings, all with `none`, medians:
 Not tested: a partition instead of a loop file (every `fsync` here also goes through the root's ext4), parallel writers,
 a disk aged by months of use, power loss with `fast_commit`, and whether the Duranium initramfs and `systemd-repart` can
 boot an f2fs root.
+
+## DNS latency by filesystem and I/O scheduler (2026-12-20, issues #33 and #34)
+`BENCH_DNS=1 scripts/bench-fs-ufs`: a second AdGuard Home (localhost only, no filter list, names answered by a local
+rewrite, the server's query log settings) with its work directory on the filesystem under test, asked 200 queries a second
+from the phone itself, 20 s with the disk idle and then 40 s while fio wrote to the same filesystem (one buffered 1 MiB
+sequential writer and one 4 KiB writer with `fsync` after each). 5 rounds per arm, order rotated. Every run wrote about
+2.9 MB of query log. Medians:
+
+| Test | ext4 `mq-deadline` | ext4 `none` | ext4 `fast_commit` `mq-deadline` | ext4 `fast_commit` `none` | f2fs `mq-deadline` | f2fs `none` |
+|---|---|---|---|---|---|---|
+| idle p50 / p99 (ms) | 0.8 / 1.5 | 0.8 / 1.4 | 0.8 / 1.5 | 0.9 / 1.6 | 0.8 / 1.6 | 0.8 / 1.5 |
+| loaded p50 (ms) | 1.0 | 1.0 | 1.0 | 1.0 | 1.1 | 1.0 |
+| loaded p99 (ms) | 8.1 | 8.1 | 8.1 | 8.6 | 9.8 | 10.3 |
+| loaded p99.9 (ms) | 18.1 | 16.2 | 15.4 | 16.2 | 55.0 | 51.3 |
+| loaded max (ms) | 26.7 | 25.2 | 26.8 | 24.4 | 83.7 | 89.4 |
+| queries lost | 0 | 0 | 0 | 0 | 0 | 0 |
+| load: sequential MB/s / `fsync` IOPS | 201 / 1.9 | 202 / 1.2 | 202 / 1.9 | 203 / 1.1 | 204 / 1.4 | 202 / 1.4 |
+
+- **f2fs has the worse DNS tail under heavy writes**: p99.9 about 3x ext4 (ranges apart with `mq-deadline`, 43 to 65 ms
+  against 16 to 20; very wide with `none`, 14 to 97), maximum about 3x, p99 1.2 to 1.3x. Why was not investigated.
+- **The scheduler makes no measurable difference** to DNS latency here, nor does `fast_commit`.
+- Idle, all arms are the same.
+
+Limits: the load is far above what the server does; its sequential writer starved the `fsync` writer (1 to 2 IOPS), so
+this is mostly a test of buffered writeback; queries did not cross the network; no upstream and no blocklist; the
+filesystem is a loop file on the root (LUKS and ext4 under every arm). The server's own AdGuard was not queried.
