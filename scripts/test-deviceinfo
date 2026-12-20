@@ -22,6 +22,10 @@ grep -qx 'deviceinfo_flash_kernel_on_update_downstream="true"' "$f" || fail "dev
 for v in dtb kernel_cmdline generate_bootimg flash_kernel_on_update; do
 	grep -q "^deviceinfo_${v}_mainline=" "$f" || fail "deviceinfo_${v}_mainline is missing"
 done
+# lz4 by measurement (#32): 3 to 4 times faster than zstd for about 21 % less ratio; the kernel needs the backend.
+grep -qx 'deviceinfo_zram_swap_algo_mainline="lz4"' "$f" || fail "deviceinfo_zram_swap_algo_mainline must be \"lz4\""
+grep -qx 'CONFIG_ZRAM_BACKEND_LZ4=y' kernel/mainline/config-7.3-hanoip kernel/mainline/server.config -h 2>/dev/null ||
+	fail "the mainline config has no CONFIG_ZRAM_BACKEND_LZ4=y"
 case $(sed -n 's/^deviceinfo_dtb_mainline="\(.*\)"$/\1/p' "$f") in qcom/sm7150-motorola-hanoip) ;; *) fail "deviceinfo_dtb_mainline is not qcom/sm7150-motorola-hanoip" ;; esac
 case $(sed -n 's/^deviceinfo_kernel_cmdline_mainline="\(.*\)"$/\1/p' "$f") in console=ttyMSM0,115200n8\ *panic=5*) ;; *) fail "deviceinfo_kernel_cmdline_mainline must start with console=ttyMSM0,115200n8 and contain panic=5" ;; esac
 [ "$(sed -n 's/^deviceinfo_generate_bootimg_mainline="\(.*\)"$/\1/p' "$f")" = "false" ] || fail "deviceinfo_generate_bootimg_mainline must be false"

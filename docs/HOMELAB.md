@@ -81,7 +81,7 @@ a boot without them is still a clean boot.
 | `hanoip-dashboard` | The status page above | `curl` to its tailnet address, port 8080 |
 | `hanoip-screen-off` | Keeps the screen off (see "The screen") | the screen stays dark |
 | `systemd-timesyncd` | The clock (chrony is not used on Duranium) | `timedatectl` |
-| zram | A zstd swap, the mainline `postmarketos-zram-swap` | `swapon --show` |
+| zram | An lz4 swap (zstd before `pkgrel 76`), the mainline `postmarketos-zram-swap` | `swapon --show` |
 | `adguardhome` | DNS for the LAN at `$HANOIP_DNS_IP` and on loopback; it runs only while the cable carries that address, see "AdGuard Home" | `nslookup example.com $HANOIP_DNS_IP` from a LAN client, with the cable in |
 | `hanoip-adguard-cable` | Runs `adguardhome` only while `eth0` carries `$HANOIP_DNS_IP`; checked every 5 s | `systemctl status hanoip-adguard-cable` |
 | `hanoip-adguard-admin.socket` | The AdGuard admin page on `$HANOIP_TAILNET_IP:3000`, tailnet only | `curl` to the tailnet address, port 3000, from a tailnet client |
@@ -299,7 +299,7 @@ screen. The kernel log is still written; follow it over SSH.
 
 ## Memory, disks and what the kernel offers
 
-- **zram**: zstd, 150 % of RAM, `swappiness=180`, `page-cluster=0`. On a sample of real files zstd packed 2.24x at about
+- **zram**: zstd on the frozen 4.14, lz4 on the mainline since pkgrel 76 (#32), 150 % of RAM, `swappiness=180`, `page-cluster=0`. On a sample of real files zstd packed 2.24x at about
   34 MiB/s, against lz4's 1.65x at about 180 MiB/s. Not measured under real memory pressure (issue #32).
 - **btrfs** is built in (`CONFIG_BTRFS_FS`). The NAS partitions that used it are no longer mounted.
 - **Containers**: user, PID and network namespaces, the `pids` and `devices` cgroups, `br_netfilter` (built in), `overlayfs`,

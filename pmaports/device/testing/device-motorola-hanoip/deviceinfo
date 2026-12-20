@@ -49,6 +49,8 @@ deviceinfo_rootfs_image_sector_size="4096"
 deviceinfo_swap_size_recommended="1024"
 
 # Mainline kernel overrides (EFI path, Duranium)
+# zram: lz4 writes 3 to 4 times faster than zstd for about 21 % less ratio (measured, #32)
+deviceinfo_zram_swap_algo_mainline="lz4"
 deviceinfo_dtb_mainline="qcom/sm7150-motorola-hanoip"
 deviceinfo_kernel_cmdline_mainline="console=ttyMSM0,115200n8 panic=5 oops=panic"
 deviceinfo_generate_bootimg_mainline="false"
