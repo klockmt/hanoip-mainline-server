@@ -66,6 +66,9 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   load did not change. HZ 100 was not measured (#51).
 
 ### Fixed
+- `hanoip-status` shows `n/a` for the network rates when there is no default route, instead of `0 kbit/s`. Tested
+  without the phone by `scripts/test-status`; on the phone it needs a new image (`device-motorola-hanoip` `pkgrel 75`).
+  (#46)
 - Ethernet comes back by itself when the hub loses the USB host role (#54). On 2026-12-17 a power dip on the hub (a fan
   switched on) dropped the host role while the hub stayed on the cable, and Ethernet, the tailnet and AdGuard stayed
   gone until a replug. `hanoip-usb-role watch` now reconnects the Type-C port when no PC takes the gadget within

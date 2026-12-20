@@ -79,7 +79,8 @@ fi
 cycles=$(rd $bat/cycle_count n/a)
 
 echo "Server - $lat_gw | $pinghost  - $lat_net"
-echo "$dev rx $(( (rx1-rx0)*8/1000 )) kbit/s, tx $(( (tx1-tx0)*8/1000 )) kbit/s"
+if [ -n "$dev" ]; then echo "$dev rx $(( (rx1-rx0)*8/1000 )) kbit/s, tx $(( (tx1-tx0)*8/1000 )) kbit/s"
+else echo "n/a rx n/a, tx n/a"; fi
 echo "CPU - $(( ((t1-t0)-(id1-id0))*100/(t1-t0) )) % | $freqs | $(zones 'cpu-*-usr' 'cpu[0-9]*-thermal') °C"
 echo "GPU - $gpubusy | $(( gpuhz / 1000000 )) MHz | $(zones 'gpuss-*-usr' 'gpuss[0-9]*-thermal') °C | $gpu"
 awk -v temp="$(zones ddr-usr ddr-thermal)" '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "RAM - %.0f %% | %.1f/%.1f GB | %s °C\n", (t-a)*100/t, (t-a)/1048576, t/1048576, temp}' /proc/meminfo
