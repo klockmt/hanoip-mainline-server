@@ -521,3 +521,44 @@ Not checked, and it matters:
 
 fio is not in the image. `scripts/bench-fs-ufs push` sends a static aarch64 build (recipe in the script's header) to
 `/var/tmp/fsbench`, which is deleted by hand when the work ends.
+
+## ext4 against f2fs, filled and churned disks, and power loss (2026-12-19, issue #33)
+Same setup as the section above, with smaller jobs (64 MiB, 10 s per timed job) and 3 rounds. `BENCH_AGE="50 80 90"`
+fills each filesystem to the level, deletes 40 % of all its files, refills it with files of other sizes and overwrites
+25 % of its blocks before measuring; each level builds on the previous one. No run hit `ENOSPC`. The "fresh" column is a
+new filesystem measured with the same job sizes. Values are f2fs divided by ext4 (medians).
+
+| Test | fresh | 50 % | 80 % | 90 % |
+|---|---|---|---|---|
+| randwrite 4K direct (IOPS) | 1.06 | 1.48 | 1.11 | 1.03 |
+| randwrite 4K, `fsync` after each (IOPS) | 1.87 | 2.23 | 2.12 | 1.52 |
+| seqwrite 1M direct (MB/s) | 0.74 | 0.73 | 0.73 | 0.68 |
+| randread 4K direct (IOPS) | 1.08 | 0.96 | 1.01 | 0.97 |
+| create 2000 files + `fsync` (time, lower is better) | 0.52 | 0.55 | 0.58 | 0.54 |
+| SQLite 3000 commits (time, lower is better) | 0.69 | 0.89 | 0.75 | 0.72 |
+
+- Filling the disk does not take f2fs's lead on `fsync`-bound work away.
+- Sequential writes: f2fs is behind (0.68 to 0.74) already on a fresh filesystem with 64 MiB jobs, and was ahead (1.17 to
+  1.22) with 256 MiB jobs in the runs above. It depends on the job size, not on the fill level; why is not known.
+- Random direct writes move between 1.03 and 1.48 with no clear trend (3 rounds).
+- The f2fs garbage collector ran once at 80 % and once at 90 % (`GC calls: 1`, no background thread), so its cost was
+  barely exercised. This is not evidence about an old, fragmented disk in use for months.
+
+Power loss: `scripts/bench-fs-ufs crash` writes 4 KiB records (file and directory `fsync`), tells the PC each number
+only after it is durable, resets the phone with `sysrq b` after a random 6 to 14 s, then mounts, checks every promised
+record and runs `fsck`. 10 trials per filesystem:
+
+| Filesystem | Trials | Mounted | `fsck` clean | Records lost or damaged / promised | Mount time s (median, max) |
+|---|---|---|---|---|---|
+| ext4 | 10 | 10 | 10 (`e2fsck -f -n`) | 0 / 8994 | 0.43, 0.75 |
+| f2fs | 10 | 10 | 10 (`fsck.f2fs -f --dry-run`) | 0 / 12349 | 0.06, 0.07 |
+
+- No difference in safety between the two in this test: nothing promised was lost by either.
+- Both checkers do report damage: on images damaged on purpose `e2fsck` exited 12 and `fsck.f2fs` 255.
+- The number of records per trial follows the random sleep, so it is not a speed comparison.
+- The phone came back from all 20 resets; afterwards it was `running`, no unit failed, the slot was marked successful and
+  the kernel logged no ext4 error on the root.
+- The results of 19 trials were read from the PC's copy of the run log: the phone's copy was not synced and the next
+  reset dropped it (fixed, `docs/PITFALLS.md`; the fix is tested without the phone, no reset run was made after it).
+  The first ext4 trial's line comes from the screen of its own run.
+- `sysrq b` cuts the kernel, not the power to the UFS chip, so the chip's own write cache is not tested by it.
