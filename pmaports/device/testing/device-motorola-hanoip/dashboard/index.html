@@ -426,8 +426,8 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 			<div><dt>Dispositivos de resfriamento</dt><dd data-k="cool.dev">n/a</dd></div>
 			<div><dt>Resfriamento ativo</dt><dd class="vp"><span data-k="cool.act">n/a</span><span class="pill" data-pill="g.cool" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
 			<div><dt>Flash: tipo</dt><dd data-k="flash.type">n/a</dd></div>
-			<div><dt>Flash: vida útil A / B (bruto)</dt><dd data-k="flash.life">n/a</dd></div>
-			<div><dt>Flash: fim de vida (bruto)</dt><dd data-k="flash.eol">n/a</dd></div>
+			<div><dt>Flash: vida útil usada</dt><dd data-k="flash.life">n/a</dd></div>
+			<div><dt>Flash: blocos de reserva</dt><dd data-k="flash.eol">n/a</dd></div>
 			<div><dt>Desvio do relógio</dt><dd class="vp"><span data-k="time.off">n/a</span><span class="pill" data-pill="g.time" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
 			<div><dt>Sincronizado por NTP</dt><dd class="vp"><span data-k="time.ntp">n/a</span><span class="pill" data-pill="g.ntp" data-s="na"><svg aria-hidden="true"><use href="#i-na"/></svg><span class="ptxt">n/a</span></span></dd></div>
 		</dl>
@@ -666,6 +666,18 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 	function fMbps(v) { return fmtNum(v, F1, 'Mb/s'); }
 	// several counts on one line, "2 / 0 / 1"; each null shows as n/a
 	function fJoin(vals) { return vals.map(fCount).join(' / '); }
+	// UFS health descriptor (JEDEC): life step 1 is 0 to 10 % used, 11 is past the life, 0 is not defined
+	function wearRange(v) { return v > 10 ? 'mais de 100\u00a0%' : (v - 1) * 10 + ' a ' + v * 10 + '\u00a0%'; }
+	function fWear(a, b) {
+		var known = [a, b].filter(Boolean);
+		if (!known.length) return NA;
+		if (a === b || known.length === 1) return wearRange(known[0]) + ' usada';
+		return 'A ' + wearRange(a) + ' usada · B ' + wearRange(b) + ' usada';
+	}
+	function fSpare(v) {
+		var words = { 1: 'normal', 2: 'atenção: 80\u00a0% das reservas usadas', 3: 'crítico: 90\u00a0% das reservas usadas' };
+		return words[v] || NA;
+	}
 	/* pure:end */
 
 	var BUF = {};
@@ -864,8 +876,8 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		pill('g.cool', isNum(ca) ? 'off' : 'na', isNum(ca) ? (ca > 0 ? 'em uso' : 'parado') : NA);
 		var ft = get(d, 'storage.flash.type');
 		put('flash.type', typeof ft === 'string' ? ft.toUpperCase() : NA);
-		put('flash.life', fJoin([get(d, 'storage.flash.life_a'), get(d, 'storage.flash.life_b')]));
-		put('flash.eol', fCount(get(d, 'storage.flash.eol')));
+		put('flash.life', fWear(get(d, 'storage.flash.life_a'), get(d, 'storage.flash.life_b')));
+		put('flash.eol', fSpare(get(d, 'storage.flash.eol')));
 		var off = get(d, 'system.time.offset_ms'), ntp = get(d, 'system.time.ntp_sync');
 		put('time.off', fmtNum(off, F1, 'ms'));
 		gp('g.time', off, absGt(50));

@@ -28,6 +28,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   test, with the disk idle and under writes.
 
 ### Changed
+- The dashboard shows the flash wear in words (such as "30 a 40 % usada" and "normal") instead of the raw numbers. (#58)
 - The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in
   now and is the default queue. During a heavy transfer from the phone the DNS answers waited behind it in a
   1000-packet queue and some were dropped (2819 of 4000 once, on 2026-12-17, with the hub dropping at the same time).

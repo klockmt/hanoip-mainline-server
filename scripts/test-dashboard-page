@@ -142,6 +142,15 @@ eq(grade(-50, absGt(50)), 'ok', 'a clock offset of -50 ms is ok (strict)');
 eq(grade(60, absGt(50)), 'warn', 'a clock offset of +60 ms is warn');
 eq(fJoin([null, 2, 0]), 'n/a / 2 / 0', 'a joined list keeps 0 and shows n/a per value');
 eq(fA(0.298765), '0,299 A', 'current in amps with 3 decimals');
+eq(fWear(4, 4), '30 a 40\u00a0% usada', 'UFS life step 4 is 30 to 40 % used');
+eq(fWear(1, 1), '0 a 10\u00a0% usada', 'the first life step starts at 0');
+eq(fWear(4, 5), 'A 30 a 40\u00a0% usada · B 40 a 50\u00a0% usada', 'differing A and B are both shown');
+eq(fWear(11, 11), 'mais de 100\u00a0% usada', 'step 11 is past the life');
+eq(fWear(null, 0), 'n/a', 'no value and "not defined" are n/a');
+eq(fSpare(1), 'normal', 'spare blocks: 1 is normal');
+eq(fSpare(2), 'atenção: 80\u00a0% das reservas usadas', 'spare blocks: 2 warns');
+eq(fSpare(3), 'crítico: 90\u00a0% das reservas usadas', 'spare blocks: 3 is critical');
+eq(fSpare(0), 'n/a', 'spare blocks: 0 is not defined');
 eq(fPct1(null), 'n/a', 'null pressure is n/a');
 console.log('node: format, buffer and threshold functions ok');
 JS
@@ -363,8 +372,8 @@ var cases = [
 		want(D, key('cool.dev'), '4');
 		want(D, key('cool.act'), '0'); pill(D, 'g.cool', 'off', 'parado');
 		want(D, key('flash.type'), 'UFS');
-		want(D, key('flash.life'), '4 / 4');
-		want(D, key('flash.eol'), '1');
+		want(D, key('flash.life'), '30 a 40\u00a0% usada');
+		want(D, key('flash.eol'), 'normal');
 		want(D, key('time.off'), '50 ms'); pill(D, 'g.time', 'ok', 'ok');
 		want(D, key('time.ntp'), 'sim'); pill(D, 'g.ntp', 'ok', 'ok');
 		want(D, key('wifi.sig'), '-75 dBm'); pill(D, 'g.sig', 'ok', 'ok');
@@ -451,7 +460,7 @@ var cases = [
 		want(D, key('ino.pct'), 'n/a');
 		want(D, key('cool.act'), 'n/a'); pill(D, 'g.cool', 'na', 'n/a');
 		want(D, key('flash.type'), 'n/a');
-		want(D, key('flash.life'), 'n/a / n/a');
+		want(D, key('flash.life'), 'n/a');
 		want(D, key('time.off'), 'n/a');
 		want(D, key('ts.peers'), 'n/a / n/a / n/a');
 		want(D, key('err.d5'), 'n/a · aguarda 5 min de amostras'); pill(D, 'g.err', 'na', 'n/a');
