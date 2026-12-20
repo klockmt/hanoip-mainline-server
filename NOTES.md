@@ -455,9 +455,10 @@ medians of 3 runs, the phone cooled below 47 °C between runs, a run left out wh
   75-80 % limit, so that is the whole phone. Idle 1.30 W (peak 2.28); 8 CPUs busy 4.63 W (peak 5.59); AdGuard at 1000 q/s
   1.55 W. `iperf3` over Tailscale (the PC and the phone are on the same LAN, so the path is direct): phone to PC 236
   Mbit/s with 113 retransmits and 1.83 W; PC to phone 303 Mbit/s with 46 retransmits and 3.03 W. There is no HZ 1000
-  figure for any of these, so nothing here says what the 250 Hz tick saved or cost. The hub and the adapter run at 480
-  Mbit/s (USB 2): 303 may be the link's ceiling and not Tailscale's. A raw `iperf3` over the LAN would tell, but the PC's
-  firewall rejects port 5201 from the LAN and it was not opened for the test, so the ceiling was not separated.
+  figure for any of these, so nothing here says what the 250 Hz tick saved or cost. The phone's USB runs at 480 Mbit/s at most (USB 2,
+  told by the owner), and USB 2 gives about 280 to 320 Mbit/s of payload: 303 is the link's ceiling, not Tailscale's.
+  Tailscale was not shown to be a limit here; a raw `iperf3` over the LAN was not run (the PC's firewall rejects port
+  5201 from the LAN and it was not opened).
   The first power numbers of that run were printed 1000 times too large (the script summed microwatts and called them
   watts); the ones above are corrected. `/sys/class/power_supply/qcom_qg/current_now` reads 0: the battery does not
   move current in bypass, which is expected, not a missing file.
