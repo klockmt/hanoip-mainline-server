@@ -34,7 +34,7 @@ tests that break a boot on purpose beyond the ones already run.
 | Slot a | Successful: `boot_a` (LUN 4, `sde22`) holds our U-Boot at 0 and the kernel image (`INIT=super-root`) at 16 MiB; the ABL boots it with no PC, SSH in about 113 s |
 | Mainline root | Alpine edge + pmOS repo, OpenRC, in super's approved region (`sdb23`, offset 1174405120, size 2516582400); written by `scripts/mainline-make-root` from the 4.14 |
 | `userdata` | `sdb24` (LUN 1), 116 GB: a GPT image with 4096-byte sectors holding the 4.14's boot (503 MB) and root (115 GB, 4.2 GB used) |
-| U-Boot | `scripts/build-mainline-uboot` (sm7150-mainline/u-boot `tauchgang` at `f8c04469`, the board diffs in `kernel/mainline/uboot/base`, tree `a38f1757`), already with the EFI loader, `bootefi`, the EFI boot manager, `blkmap` and FAT |
+| U-Boot | `scripts/build-mainline-uboot` (built then from sm7150-mainline/u-boot `tauchgang` at `f8c04469` plus the board diffs, tree `a38f1757`; since issue #36 from upstream `v2026.01` plus the series in `kernel/mainline/uboot/base`, `MAINLINE.md` section 7f), already with the EFI loader, `bootefi`, the EFI boot manager, `blkmap` and FAT |
 | Kernel | `scripts/build-mainline-kernel`: kernel.org 7.3 + the 195 patches in `kernel/mainline/patches`, trees `30fd2ef8` (v7.3) and `0cf5808c` (patched), `kernel/mainline/config-7.3-hanoip` plus `kernel/mainline/server.config`; it already has `EFI_STUB`, `EFI_ZBOOT`, dm-verity, EROFS, dm-crypt, overlayfs and efivarfs |
 
 ## What Duranium is (`docs/MAINLINE.md`, section 7e)

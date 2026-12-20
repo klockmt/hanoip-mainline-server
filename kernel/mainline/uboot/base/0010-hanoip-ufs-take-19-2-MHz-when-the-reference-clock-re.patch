@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sat, 24 Oct 2026 14:00:13 +0000
+Subject: [PATCH] hanoip: ufs: take 19.2 MHz when the reference clock reads 0
+
+---
+ drivers/ufs/ufs-uclass.c |    9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/drivers/ufs/ufs-uclass.c b/drivers/ufs/ufs-uclass.c
+index 3c8e4299..d6b2ab14 100644
+--- a/drivers/ufs/ufs-uclass.c
++++ b/drivers/ufs/ufs-uclass.c
+@@ -1850,6 +1850,15 @@ enum ufs_ref_clk_freq ufshcd_parse_dev_ref_clk_freq(struct ufs_hba *hba, struct
+ 	unsigned long freq;
+ 
+ 	freq = clk_get_rate(refclk);
++
++	/*
++	 * Some Qualcomm platforms (e.g. SM7150) report 0 for the RPMH CXO
++	 * clock since U-Boot has no RPMH clock driver. The UFS ref clock
++	 * is the CXO (19.2MHz) on these platforms.
++	 */
++	if (!freq)
++		freq = 19200000;
++
+ 	return ufs_get_bref_clk_from_hz(freq);
+ }
+ 

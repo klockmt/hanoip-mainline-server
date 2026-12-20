@@ -1,8 +1,9 @@
 #!/bin/sh
-# Builds the U-Boot of the persistent mainline boot: sm7150-mainline/u-boot (branch tauchgang) at a pinned commit plus
-# the board diffs and config in kernel/mainline/uboot/base, checked against the tree of the first validated build,
-# plus kernel/mainline/uboot: an environment that boots the kernel image from boot_a, UFS read support, the watchdog
-# left running for the kernel, and still no flashing. Nothing touches the phone.
+# Builds the U-Boot of the persistent mainline boot: upstream U-Boot (signed tag v2026.01) plus the patch series and
+# config in kernel/mainline/uboot/base (the SM7150 device tree and fixes taken from the sm7150-mainline fork, and this
+# project's board work), checked against a pinned tree, plus kernel/mainline/uboot: an environment that boots the
+# kernel image from boot_a, UFS read support, the watchdog left running for the kernel, and still no flashing.
+# Nothing touches the phone. The fork used until 2026-12 (issue #36) is recorded in docs/MAINLINE.md, section 7f.
 # Usage: scripts/build-mainline-uboot   (tree in $HANOIP_UBOOT_ML_DIR, default $HANOIP_SRC_DIR/hanoip-uboot)
 # Out: $HANOIP_UBOOT_ML_DIR/out/u-boot-hanoip-server.img, an Android boot image header v3 for boot_a.
 # HANOIP_UBOOT_DT=sm7150-motorola-hanoip-server builds U-Boot with the server's device tree (kernel/mainline/dts) instead of
@@ -11,25 +12,27 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 u=${HANOIP_UBOOT_ML_DIR:-$HANOIP_SRC_DIR/hanoip-uboot}
-BASE=f8c04469e8284aa2f1691a30aa3b7dc59fa0b8cd      # sm7150-mainline/u-boot, branch tauchgang
-BASE_TREE=d4ca1b8f873271528d3df2196c1db6d38521033d
-TREE=4cdf58797b0ccf7044f070df20885d9acf10bdce      # + the two board diffs and the PMIC thermistor nodes (2026-11-28): built, not booted yet (the first validated build is a38f1757)
+TAG=v2026.01
+BASE=127a42c7257a6ffbbd1575ed1cbaa8f5408a44b3      # the commit of upstream tag v2026.01
+BASE_TREE=fe36192530da93b7ae57a2cdc1be2ac9a74ed0a9
+TREE=35b883038c37dd10b2ea21358f4b169a8895557a      # + base/*.patch (16): built, not booted yet (issue #36); the fork build on the phone is a38f1757
 DT=${HANOIP_UBOOT_DT:-sm7150-motorola-hanoip-cam-tres}
 CC=${CROSS_COMPILE:-aarch64-linux-gnu-}
 ml=$HANOIP_ROOT/kernel/mainline/uboot
 mkdir -p "$u/out"
-if [ ! -d "$u/git/.git" ]; then
-	git init -q "$u/git"
-	git -C "$u/git" remote add origin https://github.com/sm7150-mainline/u-boot
-fi
+UPSTREAM=https://source.denx.de/u-boot/u-boot.git
+[ -d "$u/git/.git" ] || git init -q "$u/git"
+# A tree that still points at the old fork gets the upstream URL; the commit and tree checks below decide either way.
+git -C "$u/git" remote remove origin 2>/dev/null || true
+git -C "$u/git" remote add origin "$UPSTREAM"
 # A tarball would not do: the tree's .gitattributes (eol=lf) changes the blobs on import, so the hashes would differ.
-git -C "$u/git" cat-file -e "$BASE^{commit}" 2>/dev/null || git -C "$u/git" fetch -q --depth 1 origin "$BASE"
+# ftp.denx.de did not answer either (2026-12-20); the signed tag's commit and tree are pinned instead.
+git -C "$u/git" rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git -C "$u/git" fetch -q --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+[ "$(git -C "$u/git" rev-parse "$TAG^{commit}" 2>/dev/null)" = $BASE ] || { echo "tag $TAG is not commit $BASE" >&2; exit 1; }
 git -C "$u/git" -c advice.detachedHead=false checkout -q --force "$BASE"
 git -C "$u/git" clean -qfdx
 [ "$(git -C "$u/git" rev-parse HEAD^{tree})" = $BASE_TREE ] || { echo "the base tree is not $BASE_TREE" >&2; exit 1; }
-for d in hanoip-vs-sm7150-mainline-tauchgang hanoip-dts-cam-tres-delta; do
-	git -C "$u/git" apply --whitespace=nowarn "$ml/base/$d.diff"
-done
+for p in "$ml"/base/[0-9]*.patch; do git -C "$u/git" apply --whitespace=nowarn "$p"; done
 git -C "$u/git" add -A
 [ "$(git -C "$u/git" write-tree)" = $TREE ] || { echo "the patched tree differs from the validated build" >&2; exit 1; }
 echo "source tree OK ($TREE)"

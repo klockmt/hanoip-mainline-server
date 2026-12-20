@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Casey Connolly <kcxt@postmarketos.org>
+Date: Fri, 3 Oct 2025 15:08:23 +0200
+Subject: [PATCH] FROMFORK: cmd/blkmap: support hex blknr
+
+The part command gives these values in hex, allow this argument to be
+hex so we don't have to convert.
+
+Taken from sm7150-mainline/u-boot 200f3aa1 (branch tauchgang). The
+hanoip environment maps userdata with "linear scsi <dev> 0x<start>".
+---
+ cmd/blkmap.c |    4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/cmd/blkmap.c b/cmd/blkmap.c
+index 65edec89..731e19a3 100644
+--- a/cmd/blkmap.c
++++ b/cmd/blkmap.c
+@@ -35,8 +35,8 @@ static int do_blkmap_map_linear(struct map_ctx *ctx, int argc,
+ 	if (argc < 4)
+ 		return CMD_RET_USAGE;
+ 
+-	ldevnum = dectoul(argv[2], NULL);
+-	lblknr = dectoul(argv[3], NULL);
++	ldevnum = simple_strtoul(argv[2], NULL, 0);
++	lblknr = simple_strtoul(argv[3], NULL, 0);
+ 
+ 	lbd = blk_get_devnum_by_uclass_idname(argv[1], ldevnum);
+ 	if (!lbd) {

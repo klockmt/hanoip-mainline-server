@@ -20,7 +20,7 @@ The phone is reachable over Wi-Fi, the tailnet, the USB cable (network gadget) o
 ## How the system is put together
 
 1. **Kernel**: `scripts/build-mainline-kernel` (kernel.org 7.3 + `kernel/mainline/patches`, both trees checked by hash), or the pmaports package `linux-motorola-hanoip-mainline` that Duranium's image takes.
-2. **U-Boot**: `scripts/build-mainline-uboot` (upstream U-Boot plus the board diffs in `kernel/mainline/uboot/base`). It lives in the boot partitions (`boot_b` has the current build; `boot_a` is still on the previous one), finds `userdata` through `blkmap`, boots Duranium through EFI and falls back to an Alpine rescue root in `super` only if that fails.
+2. **U-Boot**: `scripts/build-mainline-uboot` (upstream U-Boot `v2026.01` plus the patch series in `kernel/mainline/uboot/base`; the image built this way since issue #36 has not been booted yet, the boot partitions hold builds from the old sm7150 fork base). It lives in the boot partitions (`boot_b` has the current build; `boot_a` is still on the previous one), finds `userdata` through `blkmap`, boots Duranium through EFI and falls back to an Alpine rescue root in `super` only if that fails.
 3. **Device package**: `device-motorola-hanoip` and its `-mainline` subpackage (units, preset, firewall, dashboard, bot). Built with `scripts/pmb build --force device-motorola-hanoip` (the user runs it: it asks for `sudo`).
 4. **Image**: `scripts/duranium-image --image-version=YYMMDDNN` builds it with `duranium-build` in a container, without touching the phone.
 5. **Delivery**: first install writes `userdata` (`scripts/duranium-write-userdata`, after `scripts/backup-server`, then `scripts/restore-server`); every later update goes over the network as an A/B update (`systemd-sysupdate`) with the old image kept as the fallback.
@@ -171,7 +171,7 @@ I want to be clear about what has and has not been run end to end.
 | Path | What it is |
 | --- | --- |
 | `pmaports/` | `device-motorola-hanoip` and `linux-motorola-hanoip` packages, and `PMAPORTS_COMMIT`, the official pmaports commit they were built on; `linux-motorola-hanoip-mainline`, the Linux 7.3 package built from kernel.org and copies of `kernel/mainline`, which Duranium's image takes |
-| `kernel/mainline/` | This project's base for the mainline kernel and U-Boot: `patches/` (195, on top of kernel.org 7.3), `dts/` (the server's device tree), `config-7.3-hanoip`, `server.config`, `extra/` (the `hanoip_mmi_unit_info` module), `debug/` (register-dump patches for the USB 3 work, not applied), `uboot/` and `uboot/base/` (the U-Boot patches, board diffs and config), the root overlay of the Alpine rescue root |
+| `kernel/mainline/` | This project's base for the mainline kernel and U-Boot: `patches/` (195, on top of kernel.org 7.3), `dts/` (the server's device tree), `config-7.3-hanoip`, `server.config`, `extra/` (the `hanoip_mmi_unit_info` module), `debug/` (register-dump patches for the USB 3 work, not applied), `uboot/` and `uboot/base/` (the U-Boot patches, the base series on top of upstream `v2026.01` and the config), the root overlay of the Alpine rescue root |
 | `kernel/downstream-patches/` | Patches for the 4.14 kernel (loop partition rescan, `clk.c` for `DEBUG_FS`, `icnss` BDF/REGDB/`host_cap`, console on the screen, splash framebuffer, serial kept out of the `mmi_info` log) |
 | `kernel/dts/` | Mainline DTS for the hanoip |
 | `userspace/modem/` | Notes on the modem/Wi-Fi userspace for 4.14 (diagnosis history). The files themselves are the `device-motorola-hanoip-modem` subpackage |

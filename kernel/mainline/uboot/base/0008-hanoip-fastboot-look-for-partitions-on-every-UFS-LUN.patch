@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sat, 24 Oct 2026 14:00:13 +0000
+Subject: [PATCH] hanoip: fastboot: look for partitions on every UFS LUN
+
+---
+ drivers/fastboot/fb_mmc.c |   56 +++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 53 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/fastboot/fb_mmc.c b/drivers/fastboot/fb_mmc.c
+index dca7c222..b6273d07 100644
+--- a/drivers/fastboot/fb_mmc.c
++++ b/drivers/fastboot/fb_mmc.c
+@@ -14,6 +14,7 @@
+ #include <log.h>
+ #include <part.h>
+ #include <mmc.h>
++#include <scsi.h>
+ #include <div64.h>
+ #include <linux/compat.h>
+ #include <android_image.h>
+@@ -72,13 +73,39 @@ static int raw_part_get_info_by_name(struct blk_desc *dev_desc,
+ 	return 0;
+ }
+ 
++/*
++ * Get the block device used by fastboot.
++ * Tries "mmc" first (eMMC devices), then falls back to "scsi"
++ * (needed for UFS storage on Qualcomm SM7150+).
++ */
++static struct blk_desc *fastboot_get_blk_dev(int devnum)
++{
++	struct blk_desc *desc;
++
++	desc = blk_get_dev("mmc", devnum);
++	if (desc)
++		return desc;
++
++#ifdef CONFIG_SCSI
++	/* Ensure SCSI/UFS devices are scanned before looking them up */
++	if (!blk_get_dev("scsi", devnum)) {
++		scsi_scan(false);
++		desc = blk_get_dev("scsi", devnum);
++		return desc;
++	}
++	desc = blk_get_dev("scsi", devnum);
++#endif
++	return desc;
++}
++
+ static int do_get_part_info(struct blk_desc **dev_desc, const char *name,
+ 			    struct disk_partition *info)
+ {
+ 	int ret;
++	int i;
+ 
+ 	/* First try partition names on the default device */
+-	*dev_desc = blk_get_dev("mmc", CONFIG_FASTBOOT_FLASH_MMC_DEV);
++	*dev_desc = fastboot_get_blk_dev(CONFIG_FASTBOOT_FLASH_MMC_DEV);
+ 	if (*dev_desc) {
+ 		ret = part_get_info_by_name(*dev_desc, name, info);
+ 		if (ret >= 0)
+@@ -90,6 +117,30 @@ static int do_get_part_info(struct blk_desc **dev_desc, const char *name,
+ 			return ret;
+ 	}
+ 
++#ifdef CONFIG_SCSI
++	/*
++	 * UFS storage (Qualcomm SM7150+) splits partitions across multiple
++	 * LUNs. e.g. on hanoip: LUN1 has super/userdata/persist, LUN4 has
++	 * boot_a/vendor_boot_a, LUN5 has boot_b/vendor_boot_b. Iterate all
++	 * SCSI devices until the named partition is found.
++	 */
++	scsi_scan(false);
++	for (i = 0; i <= blk_find_max_devnum(UCLASS_SCSI); i++) {
++		struct blk_desc *desc;
++
++		if (i == CONFIG_FASTBOOT_FLASH_MMC_DEV)
++			continue; /* already tried above */
++		desc = blk_get_dev("scsi", i);
++		if (!desc)
++			continue;
++		ret = part_get_info_by_name(desc, name, info);
++		if (ret >= 0) {
++			*dev_desc = desc;
++			return ret;
++		}
++	}
++#endif
++
+ 	/* Then try dev.hwpart:part */
+ 	ret = part_get_info_by_dev_and_name_or_num("mmc", name, dev_desc,
+ 						   info, true);
+@@ -487,8 +538,7 @@ int fastboot_mmc_get_part_info(const char *part_name,
+ 
+ static struct blk_desc *fastboot_mmc_get_dev(char *response)
+ {
+-	struct blk_desc *ret = blk_get_dev("mmc",
+-					   CONFIG_FASTBOOT_FLASH_MMC_DEV);
++	struct blk_desc *ret = fastboot_get_blk_dev(CONFIG_FASTBOOT_FLASH_MMC_DEV);
+ 
+ 	if (!ret || ret->type == DEV_TYPE_UNKNOWN) {
+ 		pr_err("invalid mmc device\n");

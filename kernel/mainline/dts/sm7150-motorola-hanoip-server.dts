@@ -2,7 +2,7 @@
 /*
  * The server's device tree for the hanoip.
  *
- * It starts from U-Boot's chain of device trees (kernel/mainline/uboot/base/hanoip-dts-cam-tres-delta.diff) at
+ * It starts from U-Boot's chain of device trees (kernel/mainline/uboot/base/0016-*.patch) at
  * clusteridle-venus: the layer under the audio-etapa* and camera ones, so the codec, the sensors, their regulators and
  * pins are not there. That layer still carries what the server uses (the battery curve, the LEDs, cluster idle) and,
  * from lower layers, the sound card and the NFC controller, which are deleted below: a headless server uses neither.

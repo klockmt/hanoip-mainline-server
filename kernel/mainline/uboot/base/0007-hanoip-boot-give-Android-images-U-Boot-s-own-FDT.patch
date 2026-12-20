@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sat, 24 Oct 2026 14:00:12 +0000
+Subject: [PATCH] hanoip: boot: give Android images U-Boot's own FDT
+
+---
+ boot/image-fdt.c             |   11 ++++++++++-
+ drivers/fastboot/fb_common.c |   19 +++++++++++++++++++
+ 2 files changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/boot/image-fdt.c b/boot/image-fdt.c
+index 3f0ac54f..8e1bd193 100644
+--- a/boot/image-fdt.c
++++ b/boot/image-fdt.c
+@@ -516,7 +516,16 @@ int boot_get_fdt(void *buf, const char *select, uint arch,
+ 		 * Firstly check if this android boot image has dtb field.
+ 		 */
+ 		dtb_idx = (u32)env_get_ulong("adtb_idx", 10, 0);
+-		if (android_image_get_dtb_by_index((ulong)hdr, get_avendor_bootimg_addr(),
++		if (env_get("boot_with_embedded_fdt")) {
++			/* hanoip: use the U-Boot embedded FDT instead of the
++			 * one from the Android boot image (mkbootimg often
++			 * fails to set dtb_size in the header).
++			 */
++			fdt_blob = (char *)gd->fdt_blob;
++			if (fdt_check_header(fdt_blob))
++				goto no_fdt;
++			printf("## Using embedded FDT\n");
++		} else if (android_image_get_dtb_by_index((ulong)hdr, get_avendor_bootimg_addr(),
+ 						   dtb_idx, &fdt_addr, &fdt_size)) {
+ 			fdt_blob = (char *)map_sysmem(fdt_addr, 0);
+ 			if (fdt_check_header(fdt_blob))
+diff --git a/drivers/fastboot/fb_common.c b/drivers/fastboot/fb_common.c
+index 68f92c4b..3781ede6 100644
+--- a/drivers/fastboot/fb_common.c
++++ b/drivers/fastboot/fb_common.c
+@@ -14,6 +14,8 @@
+ #include <command.h>
+ #include <env.h>
+ #include <fastboot.h>
++#include <wdt.h>
++#include <image.h>
+ #include <net.h>
+ #include <vsprintf.h>
+ 
+@@ -157,6 +159,23 @@ void fastboot_boot(void)
+ 			 "0x%p", fastboot_buf_addr);
+ 		printf("Booting kernel at %s...\n\n\n", boot_addr_start);
+ 
++		/* Tell the Android bootm path where the boot image is,
++		 * otherwise it uses image_load_addr which is wrong when
++		 * booting via fastboot.
++		 */
++		if (IS_ENABLED(CONFIG_CMD_ABOOTIMG))
++			set_abootimg_addr((ulong)fastboot_buf_addr);
++
++		/* hanoip: use the U-Boot embedded FDT for the kernel instead
++		 * of the one from the Android boot image (mkbootimg often
++		 * leaves dtb_size=0 in the header which breaks dtb parsing).
++		 */
++		env_set("boot_with_embedded_fdt", "1");
++
++		/* Stop the boot watchdog so the kernel is not reset after handoff */
++		wdt_stop_all();
++		printf("QCOM fastboot: stopped watchdogs\n");
++
+ 		do_bootm(NULL, 0, 2, bootm_args);
+ 
+ 		/*
