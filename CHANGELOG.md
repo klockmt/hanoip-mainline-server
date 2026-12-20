@@ -23,7 +23,9 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   prints the plan. Tested without the phone by `scripts/test-bench-fs-ufs` (a fake disk and a fake command runner),
   and run on the phone. An arm can also carry a `mkfs` feature and an I/O scheduler
   (`fs[+feature][:mount,options][@scheduler]`, such as `ext4+fast_commit` or `f2fs@none`); the disk's scheduler is put
-  back after the arm and on any exit. The sequential write job is four times the size of the others.
+  back after the arm and on any exit. The sequential write job is four times the size of the others. `BENCH_DNS=1`
+  measures instead the DNS latency of a second AdGuard Home (localhost only) whose data is on the filesystem under
+  test, with the disk idle and under writes.
 
 ### Changed
 - The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in

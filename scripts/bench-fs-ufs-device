@@ -5,7 +5,8 @@
 # Benchmark: bench-fs-ufs-device REPS SIZE_MIB RUNTIME_S ARM...
 #   For each of REPS rounds every ARM gets a fresh filesystem, fio and small-file timings, then the loop device and the
 #   image are removed; the arm order rotates each round. With BENCH_AGE="50 80 90" each filesystem is also filled and
-#   churned to those levels (percent used) and measured at each, into results-age<LEVEL>.
+#   churned to those levels (percent used) and measured at each, into results-age<LEVEL>. With BENCH_DNS=1 it measures
+#   DNS latency instead (bench-fs-ufs-dns, RUNTIME_S seconds under write load).
 # Power-loss test, one trial at a time from the PC:
 #   bench-fs-ufs-device prep ARM | boom | recover ARM TRIAL LAST_ACKED | cleanup
 # ARM is fs[+mkfs_feature][:mount,options][@scheduler], e.g. ext4+fast_commit, f2fs:fsync_mode=strict, ext4@none.
@@ -92,6 +93,11 @@ record() { # what was mounted, how, and what the f2fs allocator did
 
 measure() { # measure OUT: every test on the mounted filesystem, results in OUT (which exists)
 	out=$1
+	if [ -n "${BENCH_DNS:-}" ]; then
+		run python3 "$dir/bench-fs-ufs-dns" "$mnt" "$out" "$rt"
+		record
+		return
+	fi
 	fio_job randwrite-direct --rw=randwrite --direct=1 --time_based --runtime="$rt"
 	fio_job randwrite-fsync --rw=randwrite --direct=0 --fsync=1 --time_based --runtime="$rt"
 	# 4 times the job size, in its own file: a job of one or two seconds measured little (issue #33)

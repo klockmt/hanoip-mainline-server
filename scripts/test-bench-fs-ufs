@@ -21,7 +21,7 @@ plan() { (cd "$dir" && DRY_RUN=1 sh scripts/bench-fs-ufs "$@" 2>&1); }
 : > "$log"
 out=$(plan push) || fail "push exits non-zero with DRY_RUN=1"
 echo "$out" | grep -q "pv -L 1m" || fail "push does not throttle with pv -L 1m: $out"
-for f in bench-fs-ufs-device bench-fs-ufs-small bench-fs-ufs-age bench-fs-ufs-crash; do
+for f in bench-fs-ufs-device bench-fs-ufs-small bench-fs-ufs-age bench-fs-ufs-crash bench-fs-ufs-dns; do
 	echo "$out" | grep -q "< '[^']*/$f'" || fail "push does not send $f"
 done
 out=$(plan run ext4 f2fs:nodiscard,nolazytime) || fail "run exits non-zero with DRY_RUN=1"
@@ -29,6 +29,11 @@ echo "$out" | grep -q "bench-fs-ufs-device 5 256 20 ext4 f2fs:nodiscard,nolazyti
 echo "$out" | grep -q "StandardOutput=truncate:/var/tmp/fsbench/log" || fail "a run keeps the previous run's log lines: $out"
 out=$(cd "$dir" && DRY_RUN=1 BENCH_AGE="50 80" BENCH_REPS=3 sh scripts/bench-fs-ufs run ext4 2>&1) || fail "aging run exits non-zero"
 echo "$out" | grep -q "env BENCH_AGE='50 80' sh .*bench-fs-ufs-device 3 256 20 ext4" || fail "aging levels do not reach the device: $out"
+out=$(cd "$dir" && DRY_RUN=1 BENCH_DNS=1 BENCH_RUNTIME_S=60 sh scripts/bench-fs-ufs run ext4@none 2>&1) || fail "DNS run exits non-zero"
+echo "$out" | grep -q "env BENCH_DNS=1 sh .*bench-fs-ufs-device 5 256 60 ext4@none" || fail "BENCH_DNS does not reach the device: $out"
+out=$(BENCH_DNS=1 DRY_RUN=1 BENCH_DIR="$dir/b" sh scripts/bench-fs-ufs-device 1 64 30 f2fs 2>&1) || fail "DNS dry run exits non-zero: $out"
+echo "$out" | grep -q "bench-fs-ufs-dns $dir/b/mnt $dir/b/results/f2fs-1 30" || fail "the DNS measurement is not run: $out"
+echo "$out" | grep -q "randwrite-direct" && fail "a DNS run also runs the fio benchmark"
 plan status >/dev/null || fail "status exits non-zero with DRY_RUN=1"
 plan report lazy results-age50 | grep -q "results-age50" || fail "report ignores the results directory"
 plan crash-report >/dev/null || fail "crash-report exits non-zero with DRY_RUN=1"
@@ -140,6 +145,88 @@ mkdir -p "$dir/mnt"
 out=$(python3 scripts/bench-fs-ufs-small "$dir/mnt") || fail "bench-fs-ufs-small fails: $out"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert sorted(d)==["create_2000_files_fsync_s","delete_2000_files_s","sqlite_3000_commits_s"], d' "$out" || fail "small-file JSON has the wrong keys: $out"
 [ ! -e "$dir/mnt/small" ] || fail "bench-fs-ufs-small left its files behind"
+
+# --- the DNS probe, against a fake DNS server and fake processes (no AdGuard, no fio, no root)
+mkdir -p "$dir/dnsres/ext4-1"
+printf '{"idle":{"p50_ms":1,"p99_ms":2},"load":{"p50_ms":3,"p99_ms":40,"p999_ms":90,"max_ms":100,"lost":0},"load_writes":{"seq_mb_s":100,"fsync_iops":50}}' > "$dir/dnsres/ext4-1/dns.json"
+out=$(python3 scripts/bench-fs-ufs-report "$dir/dnsres" ext4) || fail "report fails on a DNS result: $out"
+echo "$out" | grep -q "loaded p99 (ms) | 40.0 (40.0-40.0)" || fail "the DNS table is wrong: $out"
+BENCH_TEST_DIR=$dir PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY' || bad=1
+import importlib.machinery, importlib.util, json, os, socket, struct, sys, threading
+from pathlib import Path
+from typing import List
+
+loader = importlib.machinery.SourceFileLoader("dns", "scripts/bench-fs-ufs-dns")
+dns = importlib.util.module_from_spec(importlib.util.spec_from_loader("dns", loader))
+loader.exec_module(dns)
+failures: List[str] = []
+
+def expect(ok: bool, message: str) -> None:
+    if not ok:
+        failures.append(message)
+
+class FakeDnsServer:
+    """Answers on localhost; drops every `drop_every`th query and refuses every `refuse_every`th."""
+    def __init__(self, drop_every: int = 0, refuse_every: int = 0) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.address = self.sock.getsockname()
+        self.drop_every, self.refuse_every, self.seen = drop_every, refuse_every, 0
+        threading.Thread(target=self.serve, daemon=True).start()
+    def serve(self) -> None:
+        while True:
+            packet, client = self.sock.recvfrom(512)
+            self.seen += 1
+            if self.drop_every and self.seen % self.drop_every == 0:
+                continue
+            refused = self.refuse_every and self.seen % self.refuse_every == 0
+            head = struct.pack(">HHHHHH", struct.unpack(">H", packet[:2])[0], 0x8183 if refused else 0x8180, 1, 0 if refused else 1, 0, 0)
+            self.sock.sendto(head + packet[12:], client)
+
+result = dns.probe(FakeDnsServer().address, 0.5, 100, timeout=0.5)
+expect(result["sent"] == 50 and result["lost"] == 0 and result["bad"] == 0 and 0 < result["p50_ms"] <= result["max_ms"], f"a healthy server: {result}")
+result = dns.probe(FakeDnsServer(drop_every=10).address, 0.5, 100, timeout=0.3)
+expect(result["lost"] == 5 and result["bad"] == 0, f"5 dropped queries of 50: {result}")
+result = dns.probe(FakeDnsServer(refuse_every=5).address, 0.5, 100, timeout=0.3)
+expect(result["bad"] == 10 and result["lost"] == 0, f"10 refused answers of 50: {result}")
+ordered = [float(n) for n in range(1, 101)]
+expect(dns.percentile(ordered, 0.5) == 50 and dns.percentile(ordered, 0.99) == 99 and dns.percentile(ordered, 1.0) == 100, "percentiles")
+expect(dns.percentile([], 0.99) == 0.0, "percentile of nothing")
+fio = 'warning line\n' + json.dumps({"jobs": [{"jobname": "seqload", "write": {"bw": 102400, "iops": 100}}, {"jobname": "syncload", "write": {"bw": 400, "iops": 77.5}}]})
+expect(dns.load_figures(fio) == {"seq_mb_s": 100.0, "fsync_iops": 77.5}, f"load figures: {dns.load_figures(fio)}")
+
+class FakeProcess:
+    def __init__(self, calls: List[str], name: str) -> None:
+        self.calls, self.name = calls, name
+    def terminate(self) -> None:
+        self.calls.append(f"terminate {self.name}")
+    def kill(self) -> None:
+        self.calls.append(f"kill {self.name}")
+    def wait(self, timeout: float) -> int:
+        self.calls.append(f"wait {self.name}")
+        return 0
+
+calls: List[str] = []
+def fake_start(command: List[str], log: Path) -> FakeProcess:
+    name = "adguard" if "--work-dir" in command else "load"
+    calls.append(f"start {name}")
+    if name == "load":
+        log.write_text(fio)
+    return FakeProcess(calls, name)
+
+tmp = Path(os.environ["BENCH_TEST_DIR"]) / "dnsrun"
+(tmp / "out").mkdir(parents=True)
+dns.LOAD_WARMUP, dns.IDLE_SECONDS, dns.QPS = 0, 0.2, 100
+server = FakeDnsServer()
+result = dns.measure(str(tmp / "mnt"), tmp / "out", 1, fake_start, server.address)
+expect(sorted(result) == ["idle", "load", "load_writes", "querylog_bytes"] and result["load"]["sent"] == 100 and result["querylog_bytes"] == 0, f"measure: {result}")
+expect(calls == ["start adguard", "start load", "wait load", "terminate adguard", "wait adguard"], f"process order: {calls}")
+config = (tmp / "mnt" / "agh" / "AdGuardHome.yaml").read_text()
+expect("127.0.0.1" in config and "size_memory: 100" in config and "0.0.0.0" not in config, "the test AdGuard must listen on localhost only")
+if failures:
+    print("\n".join("FAIL: " + f for f in failures), file=sys.stderr)
+    sys.exit(1)
+PY
 
 # --- aging and power-loss logic, on a fake disk and a fake command runner (no root, no mount)
 BENCH_TEST_DIR=$dir PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY' || bad=1

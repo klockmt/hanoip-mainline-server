@@ -36,6 +36,28 @@ METRICS: Dict[str, Reader] = {
 }
 
 
+def dns_value(phase: str, key: str) -> Reader:
+    return lambda run_dir: json.loads((run_dir / "dns.json").read_text())[phase][key]
+
+
+DNS_METRICS: Dict[str, Reader] = {
+    "idle p50 (ms)": dns_value("idle", "p50_ms"),
+    "idle p99 (ms)": dns_value("idle", "p99_ms"),
+    "loaded p50 (ms)": dns_value("load", "p50_ms"),
+    "loaded p99 (ms)": dns_value("load", "p99_ms"),
+    "loaded p99.9 (ms)": dns_value("load", "p999_ms"),
+    "loaded max (ms)": dns_value("load", "max_ms"),
+    "loaded queries lost": dns_value("load", "lost"),
+    "load: sequential writes (MB/s)": dns_value("load_writes", "seq_mb_s"),
+    "load: fsync writes (IOPS)": dns_value("load_writes", "fsync_iops"),
+}
+
+
+def metrics_for(arms: Dict[str, List[Path]]) -> Dict[str, Reader]:
+    """A DNS run leaves dns.json and no fio results; the two are never mixed in one table."""
+    return DNS_METRICS if any((d / "dns.json").exists() for runs in arms.values() for d in runs) else METRICS
+
+
 def arms_in(results: Path) -> Dict[str, List[Path]]:
     """Group run directories 'LABEL-REP' by LABEL; a name without a numeric REP is a mistake."""
     arms: Dict[str, List[Path]] = {}
@@ -57,7 +79,7 @@ def table(arms: Dict[str, List[Path]], baseline: str) -> str:
     labels = [baseline] + sorted(a for a in arms if a != baseline)
     lines = ["| Test | " + " | ".join(f"{a} (n={len(arms[a])})" for a in labels) + " |",
              "|---|" + "---|" * len(labels)]
-    for name, read in METRICS.items():
+    for name, read in metrics_for(arms).items():
         series = {a: [read(d) for d in arms[a]] for a in labels}
         base = statistics.median(series[baseline])
         cells = [cell(series[a], base if a != baseline else 0) for a in labels]
