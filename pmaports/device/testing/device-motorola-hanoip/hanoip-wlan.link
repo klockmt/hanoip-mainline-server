@@ -1,0 +1,9 @@
+# The ath10k Wi-Fi keeps the name wlan0: the NetworkManager Wi-Fi profiles (interface-name=wlan0), hanoip-health,
+# hanoip-arp.conf and the dashboard all use it. From image 26122001 systemd's naming scheme v261 named it wld0 after
+# the device tree alias wifi0, and no profile matched any more, so Wi-Fi never came up (issue #59).
+[Match]
+Path=platform-18800000.wifi
+Type=wlan
+
+[Link]
+Name=wlan0

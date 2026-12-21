@@ -2,8 +2,11 @@
 # Checks hanoip-sentinel without the phone, against fake AdGuard (UDP DNS), sshd (banner) and tailscaled (local API on
 # a unix socket):
 # - all answering: no restart, no reboot, the alive file is written;
-# - AdGuard and sshd silent: each is restarted after three bad checks and told on Telegram, then a reboot is asked,
-#   and when that reboot never comes the kernel is crashed (sysrq w then c); tailscaled down only gets restarts;
+# - AdGuard hung (its port takes the query and never answers) and sshd silent: each is restarted after three bad checks
+#   and told on Telegram, then a reboot is asked, and when that reboot never comes the kernel is crashed (sysrq w then
+#   c); tailscaled down only gets restarts;
+# - AdGuard stopped (nothing on its port): hanoip-adguard-cable stops it on purpose while eth0 lacks the LAN address,
+#   so no restart and no reboot (off the hub the phone rebooted every 5 minutes, 2026-12-20);
 # - a write that never finishes (a FIFO with no reader stands for the stalled disk of 2026-12-06): sysrq w then c,
 #   with the reason in the kernel log, and systemd's watchdog is no longer fed; the storage state (in flight, CX, UFS
 #   clock and PM, errors, pressure, blocked tasks) reaches the kernel log and Telegram twice, a stuck read as 'stuck'.
@@ -28,6 +31,7 @@ cat > "$dir/fakes.py" <<'EOF'
 import http.server, os, socket, socketserver, sys, threading
 d, ts_state = sys.argv[1], sys.argv[2]
 u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", 0))
+h = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); h.bind(("127.0.0.1", 0))  # a hung AdGuard: bound, never answers
 t = socket.socket(); t.bind(("127.0.0.1", 0)); t.listen(8)
 def dns():
     while True:
@@ -44,7 +48,7 @@ class H(http.server.BaseHTTPRequestHandler):
 class S(socketserver.ThreadingMixIn, socketserver.UnixStreamServer): daemon_threads = True
 s = S(os.path.join(d, "ts.sock"), H)
 threading.Thread(target=dns, daemon=True).start(); threading.Thread(target=ssh, daemon=True).start()
-open(os.path.join(d, "ports"), "w").write(f"{u.getsockname()[1]} {t.getsockname()[1]}\n")
+open(os.path.join(d, "ports"), "w").write(f"{u.getsockname()[1]} {t.getsockname()[1]} {h.getsockname()[1]}\n")
 s.serve_forever()
 EOF
 
@@ -54,7 +58,7 @@ run() {  # run <rounds> [VAR=value ...]: one sentinel run with fast timings, fre
 	env HANOIP_SENTINEL_FILE="$dir/alive" HANOIP_SYSRQ="$dir/sysrq" HANOIP_KMSG="$dir/kmsg" \
 		HANOIP_SENTINEL_TS_SOCK="$dir/ts.sock" HANOIP_SYSTEMCTL="$dir/log-cmd systemctl" \
 		HANOIP_ALERT_CMD="$dir/log-cmd alert" HANOIP_SENTINEL_STEP=0.05 HANOIP_SENTINEL_GRACE=0 \
-		HANOIP_SENTINEL_STALL=0.5 HANOIP_SENTINEL_GIVEUP=0.6 HANOIP_SENTINEL_ROUNDS="$rounds" \
+		HANOIP_SENTINEL_STALL=0.5 HANOIP_SENTINEL_GIVEUP=0.6 HANOIP_SENTINEL_DNS_WAIT=0.1 HANOIP_SENTINEL_ROUNDS="$rounds" \
 		HANOIP_SENTINEL_DNS_PORT="$dns_port" HANOIP_SENTINEL_SSH_PORT="$ssh_port" HANOIP_BOT_ENV="$dir/no-bot.env" \
 		HANOIP_SYS="$dir/root" "$@" \
 		timeout 20 python3 "$script" || fail "the script failed or hung ($*)"
@@ -63,7 +67,7 @@ run() {  # run <rounds> [VAR=value ...]: one sentinel run with fast timings, fre
 
 python3 "$dir/fakes.py" "$dir" up & fakes=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$dir/ports" ] && [ -S "$dir/ts.sock" ] && break; sleep 0.2; done
-read -r dns_port ssh_port < "$dir/ports"
+read -r dns_port ssh_port hung_port < "$dir/ports"
 
 # All answering.
 run 9
@@ -71,22 +75,27 @@ run 9
 [ -s "$dir/calls" ] && fail "a healthy round restarted or alerted: $(tr '\n' ';' < "$dir/calls")"
 [ -s "$dir/sysrq" ] && fail "a healthy round touched sysrq"
 
-# AdGuard and sshd silent (ports with nothing behind them).
+# AdGuard hung (the query is taken, no answer) and sshd silent (a port with nothing behind it).
 free=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-run 40 HANOIP_SENTINEL_DNS_PORT="$free" HANOIP_SENTINEL_SSH_PORT="$free"
+run 40 HANOIP_SENTINEL_DNS_PORT="$hung_port" HANOIP_SENTINEL_SSH_PORT="$free"
 for want in 'systemctl restart adguardhome' 'systemctl restart sshd' 'systemctl reboot'; do
-	grep -qx "$want" "$dir/calls" || fail "AdGuard and sshd down: no '$want' in $(tr '\n' ';' < "$dir/calls")"
+	grep -qx "$want" "$dir/calls" || fail "AdGuard hung and sshd down: no '$want' in $(tr '\n' ';' < "$dir/calls")"
 done
 grep -q '^alert adguardhome parou de responder' "$dir/calls" || fail "the AdGuard restart was not told on Telegram"
 [ "$(grep -c '^systemctl restart adguardhome$' "$dir/calls")" = 1 ] || fail "AdGuard was restarted more than once before the reboot"
 case $(cat "$dir/sysrq") in wc*) ;; *) fail "the reboot that never came did not crash the kernel (sysrq: '$(cat "$dir/sysrq")')" ;; esac
 grep -q 'tailscaled' "$dir/calls" && fail "tailscaled was touched while it answered"
 
+# AdGuard stopped on purpose (nothing on its port, sshd fine): the cable unit's choice, not a hang.
+run 40 HANOIP_SENTINEL_DNS_PORT="$free"
+[ -s "$dir/calls" ] && fail "a stopped AdGuard was restarted or rebooted: $(tr '\n' ';' < "$dir/calls")"
+[ -s "$dir/sysrq" ] && fail "a stopped AdGuard touched sysrq"
+
 # tailscaled down: restarts only, never a reboot.
 kill $fakes; wait $fakes 2>/dev/null || true; rm -f "$dir/ts.sock" "$dir/ports"
 python3 "$dir/fakes.py" "$dir" down & fakes=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$dir/ports" ] && [ -S "$dir/ts.sock" ] && break; sleep 0.2; done
-read -r dns_port ssh_port < "$dir/ports"
+read -r dns_port ssh_port hung_port < "$dir/ports"
 run 30
 grep -qx 'systemctl restart tailscaled' "$dir/calls" || fail "tailscaled down was not restarted"
 grep -qx 'systemctl reboot' "$dir/calls" && fail "tailscaled down asked for a reboot"
