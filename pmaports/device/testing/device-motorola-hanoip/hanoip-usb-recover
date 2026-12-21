@@ -3,8 +3,8 @@
 # carries the Ethernet, so without it the server is off the network.
 # The xHCI can die under the hub ("HC died"): every device goes, and the hub comes back only with a replug. `watch` looks
 # every few seconds for two things: the hub gone while the partner stays on the cable, or a new "HC died" in the kernel
-# log. `recover` runs only while the hub is missing: it rebinds the xHCI, then cycles the port's role and the port,
-# stopping as soon as the hub is back. It acts only with the port in the host role and a partner on the cable (a PC on
+# log. `recover` runs only while the hub is missing: it waits, rebinds the xHCI, then cycles the port's role and the port,
+# stopping as soon as the hub is back, nothing is on the cable or a PC is (a person took the hub off). It acts only with the port in the host role and a partner on the cable (a PC on
 # the cable is in the device role), and at most $HANOIP_MAX times an hour. `now` runs one recovery by hand. Paths and
 # times come from HANOIP_* (test-duranium-boot sets them).
 set -u
@@ -14,6 +14,7 @@ usbdev=${HANOIP_USBDEV_DIR:-/sys/bus/usb/devices}
 xhci=${HANOIP_XHCI_DIR:-/sys/bus/platform/drivers/xhci-hcd}
 port=${HANOIP_PORT_DIR:-/sys/bus/usb/devices/usb1-port1}
 state=${HANOIP_STATE:-/run/hanoip-usb-recover}
+udcdir=${HANOIP_UDC_DIR:-/sys/class/udc}
 wait=${HANOIP_WAIT:-10}
 max=${HANOIP_MAX:-3}
 poll=${HANOIP_POLL:-5}
@@ -40,22 +41,41 @@ allowed() { # at most $max attempts in the last hour; the time of each one is ke
 	echo "$now" >> "$state/attempts.new"
 	mv "$state/attempts.new" "$state/attempts"
 }
+is_host() { [ "$(cat "$role" 2>/dev/null)" = host ]; }
+over() { # over: no reason to go on, the hub is back or a person took it off
+	back && return 0
+	grep -qx configured "$udcdir"/*/state 2>/dev/null && { log "a PC is on the cable: stopping"; return 0; }
+	partner || { log "nothing on the cable, the hub was taken off: stopping"; return 0; }
+	return 1
+}
 kmsg() { dmesg 2>/dev/null | grep -c 'HC died'; }
+cycles() { # the steps after the rebind, each one only while the hub is still missing
+	over && return 0
+	# A Type-C reconnection is what a replug does (2026-11-14: it brought a hub at 12 Mbit/s back at 480).
+	log "no hub after the rebind: Type-C port source, then dual"
+	echo source > "$typec/port0/port_type" 2>/dev/null; sleep 4; echo dual > "$typec/port0/port_type" 2>/dev/null
+	over && return 0
+	log "no hub after the Type-C reconnection: role none, then host"
+	echo none > "$role" 2>/dev/null; sleep 2; echo host > "$role" 2>/dev/null
+	over && return 0
+	log "no hub after the role cycle: port 1 off, then on"
+	{ echo 1 > "$port/disable"; sleep 2; echo 0 > "$port/disable"; } 2>/dev/null
+	over || log "no hub after the port cycle: the hub stays away until it is plugged in again"
+}
 recover() { # recover WHY: one attempt, and nothing unless the port has the host role, a partner is on the cable and the hub is gone
-	partner && [ "$(cat "$role" 2>/dev/null)" = host ] || return 0
+	partner && is_host || return 0
 	if hub; then
 		log "$1: the hub is still there, nothing to recover"
 		return 0
 	fi
+	# A hub taken off leaves USB seconds before the port sees it go (7 s on 2026-12-21).
+	over && return 0
+	is_host || { log "the port left the host role: stopping"; return 0; }
 	allowed || { log "$1: $max attempts in the last hour, leaving it to a person"; return 0; }
 	log "$1: the hub is gone: rebinding xhci-hcd.1.auto"
 	echo xhci-hcd.1.auto > "$xhci/unbind" 2>/dev/null || true
 	echo xhci-hcd.1.auto > "$xhci/bind" 2>/dev/null || true
-	# A Type-C reconnection is what a replug does (2026-11-14: it brought a hub at 12 Mbit/s back at 480).
-	back || { log "no hub after the rebind: Type-C port source, then dual"; echo source > "$typec/port0/port_type" 2>/dev/null; sleep 4; echo dual > "$typec/port0/port_type" 2>/dev/null; }
-	back || { log "no hub after the Type-C reconnection: role none, then host"; echo none > "$role" 2>/dev/null; sleep 2; echo host > "$role" 2>/dev/null; }
-	back || { log "no hub after the role cycle: port 1 off, then on"; echo 1 > "$port/disable" 2>/dev/null; sleep 2; echo 0 > "$port/disable" 2>/dev/null; }
-	back || log "no hub after the port cycle: the hub stays away until it is plugged in again"
+	cycles
 	log "after the recovery: hub $(hub && echo back || echo missing)"
 	return 0
 }
