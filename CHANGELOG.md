@@ -20,7 +20,9 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - A PC plugged in after a boot with the hub reaches the phone over USB again. Such a boot leaves the network gadget off, and nothing started it when
   the hub left, so the PC saw no phone, and 20 s later `hanoip-usb-role watch` took it for a hub and went back to the host role. The watch now
   starts the gadget again, with the DHCP server that boot had skipped, and `hanoip-usb-gadget` no longer fails on a second run
-  (configfs refuses to replace its link). It needs an image with device package `pkgrel 81`.
+  (configfs refuses to replace its link). It needs an image with device package `pkgrel 82`.
+- `hanoip-usb-recover` no longer takes a hub that a person unplugged for a dead one. It went through all its steps and left the port in the host
+  role with a PC on the cable. It now waits 10 s first, and stops when nothing, or a PC, is on the cable.
 
 ## [3.0.0] - 2026-12-21
 

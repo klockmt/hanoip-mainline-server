@@ -386,16 +386,21 @@ if [ -n "\${FAKE_BACK:-}" ] && grep -qF "\$FAKE_BACK" "$calls"; then
 	mkdir -p "$rc/usb/1-1"
 	echo 35d6 > "$rc/usb/1-1/idVendor"; echo 2510 > "$rc/usb/1-1/idProduct"; echo 09 > "$rc/usb/1-1/bDeviceClass"
 fi
+# The person: unplugs the hub once FAKE_UNPLUG is logged, or plugs a PC in once FAKE_PC is (" " is from the start).
+if [ -n "\${FAKE_UNPLUG:-}" ] && { [ "\$FAKE_UNPLUG" = " " ] || grep -qF "\$FAKE_UNPLUG" "$calls"; }; then rm -rf "$rc/typec/port0-partner"; fi
+if [ -n "\${FAKE_PC:-}" ] && { [ "\$FAKE_PC" = " " ] || grep -qF "\$FAKE_PC" "$calls"; }; then
+	mkdir -p "$rc/typec/port0-partner" "$rc/udc/a600000.usb"; echo device > "$rc/role"; echo configured > "$rc/udc/a600000.usb/state"
+fi
 EOF2
 chmod +x "$bin"/*
 recover() { # recover FAKE_BACK ARGS...: the script with its stand-ins, one look (HANOIP_ONCE)
 	fb=$1; shift
 	env FAKE_BACK="$fb" HANOIP_ROLE=$rc/role HANOIP_TYPEC_DIR=$rc/typec HANOIP_USBDEV_DIR=$rc/usb HANOIP_XHCI_DIR=$rc/xhci \
-		HANOIP_PORT_DIR=$rc/port HANOIP_STATE=$rc/state \
+		HANOIP_PORT_DIR=$rc/port HANOIP_STATE=$rc/state HANOIP_UDC_DIR=$rc/udc \
 		HANOIP_WAIT=2 HANOIP_MAX=3 HANOIP_ONCE=1 sh "$d/hanoip-usb-recover" "$@"
 }
 reset() { # the port in the host role, nothing on the cable, the hub gone
-	rm -rf "$rc/usb" "$rc/typec" "$rc/state" "$rc/xhci" "$rc/port"
+	rm -rf "$rc/usb" "$rc/typec" "$rc/state" "$rc/xhci" "$rc/port" "$rc/udc"
 	mkdir -p "$rc/usb" "$rc/typec" "$rc/xhci" "$rc/port"
 	echo host > "$rc/role"; echo 0 > "$rc/port/disable"; : > "$rc/xhci/unbind"; : > "$rc/xhci/bind"
 	mkdir -p "$rc/typec/port0"; echo '[dual] source sink' > "$rc/typec/port0/port_type"
@@ -459,6 +464,17 @@ set_hub off; : > "$calls"
 recover 'role none, then host' watch || fail "the USB watch exited with an error"
 inorder 'role none, then host' 'after the recovery: hub back' || { cat "$calls" >&2; fail "the services did not start after the role cycle brought the hub back"; }
 ! grep -q 'port 1 off' "$calls" || fail "the hub came back after the role cycle, but the port was cycled anyway"
+# The hub taken off by a person, not dead: the USB device goes seconds before the Type-C partner does, and the recovery went on
+# through all its steps and left the host role with a PC on the cable (2026-12-21). It waits first, and stops when nobody or a PC is there.
+gone() { reset; set_partner on; set_hub on; recover "" watch || fail "the USB watch exited with an error"; set_hub off; : > "$calls"; }
+gone; FAKE_UNPLUG=" " recover "" watch || fail "the USB watch exited with an error"
+[ ! -s "$rc/xhci/unbind" ] && [ ! -s "$rc/state/attempts" ] || fail "a hub that a person took off started the recovery"
+gone; FAKE_PC=" " recover "" watch || fail "the USB watch exited with an error"
+[ ! -s "$rc/xhci/unbind" ] && [ "$(cat "$rc/role")" = device ] || fail "a PC that took the hub's place started the recovery"
+gone; FAKE_UNPLUG='rebinding xhci-hcd.1.auto' recover "" watch || fail "the USB watch exited with an error"
+! grep -q 'Type-C port source' "$calls" || { cat "$calls" >&2; fail "the recovery went on after the hub was taken off"; }
+gone; FAKE_PC='Type-C port source, then dual' recover "" watch || fail "the USB watch exited with an error"
+! grep -q 'role none' "$calls" && [ "$(cat "$rc/role")" = device ] || { cat "$calls" >&2; fail "the recovery took a PC to the host role"; }
 # At most three attempts an hour: a fourth within the hour is refused, the attempts of two hours ago do not count.
 reset; set_partner on; set_hub off; mkdir -p "$rc/state"
 now=$(date +%s); printf '%s\n%s\n%s\n' "$now" "$now" "$now" > "$rc/state/attempts"
