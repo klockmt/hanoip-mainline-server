@@ -86,6 +86,10 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - Wi-Fi comes up again off the hub: from image `26122001` systemd named the interface `wld0` (naming scheme v261, after
   the device tree alias `wifi0`), and no NetworkManager profile matched it. `10-hanoip-wlan.link` keeps it `wlan0`.
   Tested without the phone (`scripts/test-ethernet-wifi`); needs a new image (`device-motorola-hanoip` `pkgrel 77`). (#59)
+- The phone no longer reboots every 5 minutes off the hub: `hanoip-sentinel` took AdGuard Home, which the cable unit
+  stops on purpose while `eth0` lacks the LAN address, for a hung one. Nothing on its port counts as stopped; a query
+  taken and never answered still leads to the restart and the reboot. Tested without the phone (`scripts/test-sentinel`);
+  needs a new image (`pkgrel 77`). (#61)
 - `hanoip-status` shows `n/a` for the network rates when there is no default route, instead of `0 kbit/s`. Tested
   without the phone by `scripts/test-status`; on the phone it needs a new image (`device-motorola-hanoip` `pkgrel 75`).
   (#46)

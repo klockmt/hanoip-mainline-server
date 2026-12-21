@@ -8,7 +8,8 @@
 # - writes and fsyncs a file on / in a thread; if one has not finished after STALL s, it writes why to /dev/kmsg, asks
 #   the kernel to list the blocked tasks (sysrq w) and crashes it (sysrq c); kernel.panic (hanoip-sentinel.conf)
 #   reboots 10 s later. pstore kept nothing of the 2026-12-15 crash (issue #53), so the reports below carry the log;
-# - asks AdGuard for a name on 127.0.0.1 (any answer counts: upstreams down still give SERVFAIL), reads sshd's "SSH-"
+# - asks AdGuard for a name on 127.0.0.1 (any answer counts: upstreams down still give SERVFAIL; nothing on the port
+#   counts too, since hanoip-adguard-cable stops AdGuard on purpose while eth0 lacks the LAN address), reads sshd's "SSH-"
 #   banner on 127.0.0.1:22 (every third round) and asks tailscaled's local API for its state. After FAILS bad rounds in a row it restarts
 #   that service and says so on Telegram; if AdGuard or sshd are still down GIVEUP s later it reboots (tailscaled
 #   only gets restarts: it is also down when the internet is, and hanoip-watchdog covers the network).
@@ -36,6 +37,7 @@ ALIVE = E("HANOIP_SENTINEL_FILE", "/var/lib/hanoip/sentinel-alive")
 SYSRQ = E("HANOIP_SYSRQ", "/proc/sysrq-trigger")
 KMSG = E("HANOIP_KMSG", "/dev/kmsg")
 DNS = (E("HANOIP_SENTINEL_DNS_HOST", "127.0.0.1"), int(E("HANOIP_SENTINEL_DNS_PORT", "53")))
+DNS_WAIT = float(E("HANOIP_SENTINEL_DNS_WAIT", "5"))
 SSH = (E("HANOIP_SENTINEL_SSH_HOST", "127.0.0.1"), int(E("HANOIP_SENTINEL_SSH_PORT", "22")))
 TS_SOCK = E("HANOIP_SENTINEL_TS_SOCK", "/run/tailscale/tailscaled.sock")
 SYSTEMCTL = shlex.split(E("HANOIP_SYSTEMCTL", "systemctl"))
@@ -274,13 +276,18 @@ def crash(stalled):
 
 
 def dns_ok():
+    """True when AdGuard answers, or when nothing listens on its port. hanoip-adguard-cable stops AdGuard on purpose while
+    eth0 lacks the LAN address; counting that as a hang rebooted the phone every 5 minutes off the hub (2026-12-20).
+    A stopped AdGuard is the cable unit's to start; the sentinel is for the one that takes the query and never answers."""
     q = os.urandom(2) + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01"
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.settimeout(5)
+        s.settimeout(DNS_WAIT)
         try:
             s.connect(DNS)  # connected, so a closed port fails at once instead of after the timeout
             s.send(q)
             return s.recv(512)[:2] == q[:2]
+        except ConnectionRefusedError:
+            return True  # nothing on the port: stopped, not hung
         except OSError:
             return False
 
