@@ -1,6 +1,13 @@
 #!/bin/sh
 # Prints the slot the ABL booted (_a or _b), from the ABL's command line, which our U-Boot (abl_identity)
 # leaves in the DT as /chosen/u-boot,abl-bootargs. Only androidboot.slot_suffix is read: that line also holds the
-# serial number and the MACs. Prints nothing without it (a boot that did not come through that U-Boot).
-{ tr '\0 ' '\n\n' < "${HANOIP_ML_ABL_ARGS:-/proc/device-tree/chosen/u-boot,abl-bootargs}"; } 2>/dev/null |
-	sed -n 's/^androidboot\.slot_suffix=//p' | head -1
+# serial number and the MACs. When the ABL started the kernel itself (issue #6) there is no U-Boot and no EFI, and the
+# kernel's own command line names the slot its image was built for. With EFI that line is the UKI's, which always
+# says _a, so it is not used. Prints nothing when neither says.
+suffix() { tr '\0 ' '\n\n' < "$1" 2>/dev/null | sed -n 's/^androidboot\.slot_suffix=//p' | head -1; }
+abl=${HANOIP_ML_ABL_ARGS:-/proc/device-tree/chosen/u-boot,abl-bootargs}
+if [ -e "$abl" ]; then
+	suffix "$abl"
+elif [ ! -d "${HANOIP_EFI:-/sys/firmware/efi}" ]; then
+	suffix "${HANOIP_CMDLINE:-/proc/cmdline}"
+fi

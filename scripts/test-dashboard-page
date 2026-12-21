@@ -19,7 +19,7 @@ proto=$(grep -cE '(src|href)=["'\'']?//|url\(["'\'']?//' "$page" || true)
 # every field of the contract the page reads, as the path it uses
 for f in system.uptime_s system.reboots system.oom_kills system.ram system.zram \
 	used_pct used_gb total_gb size_gb \
-	boot.slot boot.slot_successful \
+	boot.slot boot.mode boot.slot_successful \
 	network.wifi.up network.wifi.ssid network.ethernet.up network.tailscale.up \
 	services.sshd services.bot services.containers.running services.containers.names \
 	watchdog.last_feed_s_ago watchdog.resets version.kernel version.pkgrel status_text slow_at \

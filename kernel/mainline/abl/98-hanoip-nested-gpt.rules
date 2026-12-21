@@ -1,0 +1,4 @@
+# Goes into the initramfs of a direct boot (issue #6). userdata holds a whole GPT disk (the Duranium image). systemd attaches it to a
+# loop device when the EFI variable LoaderDevicePartUUID names a partition in it; with no U-Boot there is no EFI, so
+# name the partition here. 99-systemd.rules, read next, starts systemd-loop@ for it.
+SUBSYSTEM=="block", KERNEL!="loop*", ENV{DEVTYPE}=="partition", ENV{ID_PART_ENTRY_NAME}=="userdata", ENV{ID_PART_GPT_AUTO_ROOT_DISK_NEEDS_LOOP}="1"

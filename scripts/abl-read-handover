@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Reads what kernel/mainline/abl/entry-stub.c left in RAM: the registers, and the device tree the ABL handed over.
+
+The device tree holds the phone's serial and MACs: write it outside the repository.
+Usage: scripts/abl-read-handover RAM.bin [OUT.dtb]    RAM.bin: 4 MiB from 0xaf000000 (kernel/mainline/tools/physmem_dump)
+"""
+import sys
+
+CONSOLE, PMSG, ZONE_HEADER = 0x100000, 0x200000, 12
+FDT_COPIES = 3
+
+
+def majority(a: bytes, b: bytes, c: bytes) -> bytes:
+    """Bit by bit, the value at least two copies agree on, e.g. majority(b"a", b"a", b"q") == b"a"."""
+    x, y, z = (int.from_bytes(v, "big") for v in (a, b, c))
+    return ((x & y) | (x & z) | (y & z)).to_bytes(len(a), "big")
+
+
+def looks_alike(ram: bytes, start: int, size: int) -> bool:
+    """Whether the bytes one copy further are the same ones, give or take the bits the reset flipped."""
+    probe = range(start, start + size, max(1, size // 2048))
+    return sum(ram[i] == ram[i + size] for i in probe) > 0.8 * len(probe)
+
+
+def find_fdt(ram: bytes) -> bytes:
+    """The voted device tree. Its size comes from the distance between the copies: any header may be damaged."""
+    start = PMSG + ZONE_HEADER
+    for size in range(0x4000, (len(ram) - start) // FDT_COPIES, 4):
+        if looks_alike(ram, start, size):
+            return majority(*(ram[start + i * size:start + (i + 1) * size] for i in range(FDT_COPIES)))
+    sys.exit("no three copies of a device tree in this dump")
+
+
+def main() -> None:
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__)
+    with open(sys.argv[1], "rb") as f:
+        ram = f.read()
+    text = ram[CONSOLE + ZONE_HEADER:CONSOLE + ZONE_HEADER + 600].split(b"\0")[0]
+    print("".join(chr(c) if 32 <= c < 127 or c == 10 else "?" for c in text))
+    if len(sys.argv) == 3:
+        fdt = find_fdt(ram)
+        with open(sys.argv[2], "wb") as f:
+            f.write(fdt)
+        print(f"{sys.argv[2]} ({len(fdt)} bytes)")
+
+
+if __name__ == "__main__":
+    main()
