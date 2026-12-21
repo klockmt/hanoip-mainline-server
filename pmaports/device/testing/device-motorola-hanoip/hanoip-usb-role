@@ -68,6 +68,11 @@ lost() { # the host role is gone and the partner stays: after $wait seconds with
 	why="host role lost with the partner still on the cable and no PC after ${wait}s"
 	if allowed; then reconnect "$why"; else log "$why: $max reconnections in the last hour, leaving it to a person"; fi
 }
+rebind() { # reconnect unbinds the gadget, and TCPM can end the host role by itself: bind it again (2026-12-21)
+	[ -n "$(ls "$udcdir" 2>/dev/null)" ] && [ -z "$(cat "$cfg/UDC" 2>/dev/null)" ] || return 0
+	log "device role with no gadget: starting it again"
+	systemctl restart hanoip-usb-gadget || true
+}
 look() { # one look; had (the host role seen with this partner), lost and gone (seconds) are kept in $state/watch
 	if is_host && partner; then
 		had=1; lost=0; gone=0
@@ -76,8 +81,9 @@ look() { # one look; had (the host role seen with this partner), lost and gone (
 		systemctl restart hanoip-usb-gadget || true
 		had=0; lost=0; gone=0
 	elif partner; then
-		gone=0; lost
+		rebind; gone=0; lost
 	else
+		rebind
 		# A replug or a dip is seconds; a partner away longer than the wait was unplugged: forget its host role.
 		lost=0; gone=$((gone + poll)); [ "$gone" -lt "$wait" ] || had=0
 	fi
