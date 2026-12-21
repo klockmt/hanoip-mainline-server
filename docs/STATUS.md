@@ -74,7 +74,7 @@ mainline work: [`MAINLINE.md`](MAINLINE.md). Open work: the GitHub issues, roadm
   (issue #36) the build starts from upstream U-Boot (`v2026.01`, then `v2026.10`: `MAINLINE.md` 7g, booted
   from RAM on 2026-12-21) and takes the fork's SM7150 work as patches
   (`MAINLINE.md`, section 7f). That image booted Duranium on the phone from RAM on 2026-12-20 (`fastboot boot`, nothing
-  flashed). `boot_a` and `boot_b` still hold builds from the fork.
+  flashed). `boot_b` has held the `v2026.10` build since 2026-12-21 (`MAINLINE.md` 7h); `boot_a` holds the fork build.
 - Hardware reference: cool585's repository (`android_kernel_motorola_sm6150`, branch `v18`), used to understand the hanoip overlays and as the downstream kernel.
 - Wi-Fi firmware package for later: `sm7150-mainline/firmware-qcom-sm7150-ath10k`.
 
