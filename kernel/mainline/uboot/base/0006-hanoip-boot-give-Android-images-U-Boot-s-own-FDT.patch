@@ -4,15 +4,15 @@ Date: Sat, 24 Oct 2026 14:00:12 +0000
 Subject: [PATCH] hanoip: boot: give Android images U-Boot's own FDT
 
 ---
- boot/image-fdt.c             |   11 ++++++++++-
- drivers/fastboot/fb_common.c |   19 +++++++++++++++++++
- 2 files changed, 29 insertions(+), 1 deletion(-)
+  boot/image-fdt.c             | 11 ++++++++++-
+  drivers/fastboot/fb_common.c | 19 +++++++++++++++++++
+  2 files changed, 29 insertions(+), 1 deletion(-)
 
 diff --git a/boot/image-fdt.c b/boot/image-fdt.c
-index 3f0ac54f..8e1bd193 100644
+index 956a3d97..e202eb8a 100644
 --- a/boot/image-fdt.c
 +++ b/boot/image-fdt.c
-@@ -516,7 +516,16 @@ int boot_get_fdt(void *buf, const char *select, uint arch,
+@@ -559,7 +559,16 @@ int boot_get_fdt(void *buf, const char *select, uint arch,
  		 * Firstly check if this android boot image has dtb field.
  		 */
  		dtb_idx = (u32)env_get_ulong("adtb_idx", 10, 0);
@@ -31,7 +31,7 @@ index 3f0ac54f..8e1bd193 100644
  			fdt_blob = (char *)map_sysmem(fdt_addr, 0);
  			if (fdt_check_header(fdt_blob))
 diff --git a/drivers/fastboot/fb_common.c b/drivers/fastboot/fb_common.c
-index 68f92c4b..3781ede6 100644
+index 9c52e004..d337377f 100644
 --- a/drivers/fastboot/fb_common.c
 +++ b/drivers/fastboot/fb_common.c
 @@ -14,6 +14,8 @@
@@ -43,7 +43,7 @@ index 68f92c4b..3781ede6 100644
  #include <net.h>
  #include <vsprintf.h>
  
-@@ -157,6 +159,23 @@ void fastboot_boot(void)
+@@ -165,6 +167,23 @@ void fastboot_boot(void)
  			 "0x%p", fastboot_buf_addr);
  		printf("Booting kernel at %s...\n\n\n", boot_addr_start);
  

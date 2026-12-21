@@ -10,9 +10,9 @@ Taken from sm7150-mainline/u-boot 3b2c50f9 (branch tauchgang), only
 sm7150.dtsi and its pm6150.dtsi additions; the device trees of the other
 SM7150 boards in that commit are left out.
 ---
- dts/upstream/src/arm64/qcom/pm6150.dtsi |   28 
- dts/upstream/src/arm64/qcom/sm7150.dtsi | 5504 +++++++++++++++++++++++++++++++
- 2 files changed, 5532 insertions(+)
+  dts/upstream/src/arm64/qcom/pm6150.dtsi |   28 +
+  dts/upstream/src/arm64/qcom/sm7150.dtsi | 5504 +++++++++++++++++++++++
+  2 files changed, 5532 insertions(+)
 
 diff --git a/dts/upstream/src/arm64/qcom/pm6150.dtsi b/dts/upstream/src/arm64/qcom/pm6150.dtsi
 index 59524609..73a70610 100644

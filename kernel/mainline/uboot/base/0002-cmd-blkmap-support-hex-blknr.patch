@@ -9,8 +9,8 @@ hex so we don't have to convert.
 Taken from sm7150-mainline/u-boot 200f3aa1 (branch tauchgang). The
 hanoip environment maps userdata with "linear scsi <dev> 0x<start>".
 ---
- cmd/blkmap.c |    4 ++--
- 1 file changed, 2 insertions(+), 2 deletions(-)
+  cmd/blkmap.c | 4 ++--
+  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/cmd/blkmap.c b/cmd/blkmap.c
 index 65edec89..731e19a3 100644

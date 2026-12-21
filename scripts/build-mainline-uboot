@@ -1,9 +1,9 @@
 #!/bin/sh
-# Builds the U-Boot of the persistent mainline boot: upstream U-Boot (signed tag v2026.01) plus the patch series and
+# Builds the U-Boot of the persistent mainline boot: upstream U-Boot (signed tag v2026.10) plus the patch series and
 # config in kernel/mainline/uboot/base (the SM7150 device tree and fixes taken from the sm7150-mainline fork, and this
 # project's board work), checked against a pinned tree, plus kernel/mainline/uboot: an environment that boots the
 # kernel image from boot_a, UFS read support, the watchdog left running for the kernel, and still no flashing.
-# Nothing touches the phone. The fork used until 2026-12 (issue #36) is recorded in docs/MAINLINE.md, section 7f.
+# Nothing touches the phone. The fork used until 2026-12 (issue #36) is recorded in docs/MAINLINE.md, sections 7f and 7g.
 # Usage: scripts/build-mainline-uboot   (tree in $HANOIP_UBOOT_ML_DIR, default $HANOIP_SRC_DIR/hanoip-uboot)
 # Out: $HANOIP_UBOOT_ML_DIR/out/u-boot-hanoip-server.img, an Android boot image header v3 for boot_a.
 # HANOIP_UBOOT_DT=sm7150-motorola-hanoip-server builds U-Boot with the server's device tree (kernel/mainline/dts) instead of
@@ -12,15 +12,15 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 u=${HANOIP_UBOOT_ML_DIR:-$HANOIP_SRC_DIR/hanoip-uboot}
-TAG=v2026.01
-BASE=127a42c7257a6ffbbd1575ed1cbaa8f5408a44b3      # the commit of upstream tag v2026.01
-BASE_TREE=fe36192530da93b7ae57a2cdc1be2ac9a74ed0a9
-TREE=35b883038c37dd10b2ea21358f4b169a8895557a      # + base/*.patch (16): booted from RAM 2026-12-20 (issue #36); boot_a/boot_b hold the fork build a38f1757
+TAG=v2026.10                                       # signed by F3CEA8743D60E0192F9B4C7A2BE2A0F50ABFE40A (docs/MAINLINE.md 7g)
+BASE=5508406582f6f7120dce0c4b3059819a41788db2      # the commit of upstream tag v2026.10
+BASE_TREE=c54aa18f1c43c1b8b292434cc74cdc11e002f851
+TREE=228aaa821204bef04b1ddd8da732c71c888780dd      # + base/*.patch (12): not booted yet; v2026.01 + 16 booted from RAM 2026-12-20 (35b88303)
 DT=${HANOIP_UBOOT_DT:-sm7150-motorola-hanoip-cam-tres}
 CC=${CROSS_COMPILE:-aarch64-linux-gnu-}
 ml=$HANOIP_ROOT/kernel/mainline/uboot
 mkdir -p "$u/out"
-UPSTREAM=https://source.denx.de/u-boot/u-boot.git
+UPSTREAM=https://git.u-boot-project.org/u-boot/u-boot.git   # source.denx.de redirects here
 [ -d "$u/git/.git" ] || git init -q "$u/git"
 # A tree that still points at the old fork gets the upstream URL; the commit and tree checks below decide either way.
 git -C "$u/git" remote remove origin 2>/dev/null || true
