@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ABL = os.path.join(HERE, "..", "kernel", "mainline", "abl")
 RULE = "98-hanoip-nested-gpt.rules"
 DEADLINE = "hanoip-initrd-deadline.service"
+DEADLINE_SCRIPT = "hanoip-initrd-deadline"
 MIB = 1 << 20
 BOOT_PARTITION = 64 * MIB
 # The ABL puts the kernel at 0x80080000 and both ramdisks at the end of the same buffer, which stops at 0x85700000; the
@@ -88,17 +89,18 @@ def unpack_initrd(initrd: bytes) -> bytes:
 def extra_cpio(tmp: str) -> bytes:
     """A cpio with what the initramfs of a direct boot needs on top of the UKI's: the udev rule and the deadline."""
     root = os.path.join(tmp, "initrd")
-    units = os.path.join(root, "usr", "lib", "systemd", "system")
-    for source, target in ((RULE, os.path.join(root, "usr", "lib", "udev", "rules.d")), (DEADLINE, units)):
-        os.makedirs(target)
-        with open(os.path.join(ABL, source), "rb") as f:
-            write_file(os.path.join(target, source), f.read())
-    os.makedirs(os.path.join(units, "sysinit.target.wants"))
-    os.symlink(f"../{DEADLINE}", os.path.join(units, "sysinit.target.wants", DEADLINE))
-    names = [f"usr/lib/udev/rules.d/{RULE}", f"usr/lib/systemd/system/{DEADLINE}",
-             f"usr/lib/systemd/system/sysinit.target.wants/{DEADLINE}"]
+    units = "usr/lib/systemd/system"
+    files = {f"usr/lib/udev/rules.d/{RULE}": 0o644, f"{units}/{DEADLINE}": 0o644, f"usr/bin/{DEADLINE_SCRIPT}": 0o755}
+    for name, mode in files.items():
+        path = os.path.join(root, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(os.path.join(ABL, os.path.basename(name)), "rb") as f:
+            os.chmod(write_file(path, f.read()), mode)
+    link = f"{units}/sysinit.target.wants/{DEADLINE}"
+    os.makedirs(os.path.dirname(os.path.join(root, link)))
+    os.symlink(f"../{DEADLINE}", os.path.join(root, link))
     return subprocess.run(["cpio", "-o", "-H", "newc", "-R", "0:0", "--quiet"], cwd=root,
-                          input="".join(n + "\n" for n in names).encode(), check=True, capture_output=True).stdout
+                          input="".join(n + "\n" for n in [*files, link]).encode(), check=True, capture_output=True).stdout
 
 
 def direct_dtb(base: str, out: str) -> None:
@@ -154,7 +156,10 @@ def make_images(args: argparse.Namespace, tmp: str) -> None:
         with open(args.ramdisk, "rb") as f:
             ramdisk, cmdline = f.read(), ""
     else:
-        cpio = unpack_initrd(uki[".initrd"]) + extra_cpio(tmp)
+        initrd = unpack_initrd(uki[".initrd"])
+        if b"bin/qbootctl\0" not in initrd:
+            raise SystemExit(f"{args.uki} has no qbootctl in its initramfs: build it with scripts/duranium-image")
+        cpio = initrd + extra_cpio(tmp)
         ramdisk = subprocess.run(["zstd", "-19", "-T0", "-cq"], input=cpio, check=True, capture_output=True).stdout
         cmdline = direct_cmdline(uki[".cmdline"].rstrip(b"\0").decode(), args.slot)
     cmdline = f"{cmdline} {args.cmdline}".strip()

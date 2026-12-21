@@ -60,4 +60,6 @@ sk=$tmp/dur/mkosi.images/base/mkosi.skeleton
 [ -d "$sk/usr/bin" ] || fail "the skeleton has no usr/bin for that link to point into"
 out=$(sh "$root/scripts/duranium-image" 2>&1) || fail "a second duranium-image run failed: $out"
 [ "$(readlink "$sk/usr/sbin")" = bin ] || fail "a second run changed usr/sbin"
+# A direct boot that finds no root gives its slot up from the initramfs (issue #6), so qbootctl must be in there.
+echo "$out" | grep -q '^build-image .*--initrd-package=qbootctl' || fail "the initramfs is built without qbootctl"
 echo "ok    test-duranium-image"

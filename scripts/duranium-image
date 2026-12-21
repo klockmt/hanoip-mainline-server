@@ -83,5 +83,6 @@ export MKOSI
 # package's DTB in the UKI instead.
 dtb=--remove-files=/usr/lib/modules/*/dtb/qcom/sm7150-motorola-hanoip.dtb
 [ -z "${HANOIP_UKI_DTB:-}" ] || dtb=
+# qbootctl in the initramfs: a direct boot that finds no root gives its slot up there (kernel/mainline/abl/hanoip-initrd-deadline).
 # shellcheck disable=SC2086
-run ./scripts/build-image.py device-motorola-hanoip ui-console --release=edge --extra-tree=hanoip-extra $dtb "$@"
+run ./scripts/build-image.py device-motorola-hanoip ui-console --release=edge --extra-tree=hanoip-extra --initrd-package=qbootctl $dtb "$@"

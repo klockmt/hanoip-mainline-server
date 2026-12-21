@@ -11,6 +11,11 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ## [Unreleased]
 
 ### Added
+- `hanoip-slot-install` and `scripts/slot-update` install a direct boot (no U-Boot) in the slot that is not running: hashes, slot
+  and `/usr` checked first, every partition read back, and only then the new slot made active, with one try. The running
+  slot is never written and stays as the fallback. `hanoip-slot-install --switch` goes back a version. (#6)
+- `hanoip-health` tells the owner on Telegram, once, when the ABL gave up on the installed slot and started the other one. (#6)
+- The dashboard shows how the phone booted (direct or U-Boot), and the slot on a direct boot too. (#6)
 - `scripts/abl-direct-images` builds `boot`, `vendor_boot` and `dtbo` images that let the phone's own bootloader (ABL) start
   Duranium with no U-Boot (#6). A proof, not the server's boot: updates still go through U-Boot. On the phone, from slot a:
   6 boots to a `running` system, about 16 s faster than through U-Boot; a kernel hung on purpose came back by
@@ -36,6 +41,10 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   test, with the disk idle and under writes.
 
 ### Changed
+- The kernel has `CONFIG_SCSI_UFS_BSG`, so `qbootctl -s` can change the active slot from the running phone, with no cable
+  (`linux-motorola-hanoip-mainline` `pkgrel 5`). (#6)
+- A direct boot whose initramfs finds no root gives its slot up when the other one is good; before, a slot already marked good
+  restarted for ever. The initramfs carries `qbootctl` for it. (#6)
 - `scripts/build-mainline-uboot` builds U-Boot from upstream U-Boot (the signed tag `v2026.01`, commit and tree
   pinned) plus a series of 16 patches in `kernel/mainline/uboot/base`, instead of the `sm7150-mainline/u-boot` fork
   (`v2026.01-rc3` plus its changes) with two board diffs. The fork's SM7150 device tree, `blkmap` hex fix and text
