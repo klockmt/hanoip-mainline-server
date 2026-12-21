@@ -83,6 +83,9 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   load did not change. HZ 100 was not measured (#51).
 
 ### Fixed
+- Wi-Fi comes up again off the hub: from image `26122001` systemd named the interface `wld0` (naming scheme v261, after
+  the device tree alias `wifi0`), and no NetworkManager profile matched it. `10-hanoip-wlan.link` keeps it `wlan0`.
+  Tested without the phone (`scripts/test-ethernet-wifi`); needs a new image (`device-motorola-hanoip` `pkgrel 77`). (#59)
 - `hanoip-status` shows `n/a` for the network rates when there is no default route, instead of `0 kbit/s`. Tested
   without the phone by `scripts/test-status`; on the phone it needs a new image (`device-motorola-hanoip` `pkgrel 75`).
   (#46)
