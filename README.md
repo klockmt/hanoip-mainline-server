@@ -9,7 +9,7 @@ Mainline Linux and **Duranium** on the **Motorola Moto G60** (`hanoip`, XT2135-1
 | Area | State |
 | --- | --- |
 | Mainline kernel | **Runs the server.** Linux 7.3 (kernel.org tarball checked against `sha256sums.asc`, plus 195 patches in [`kernel/mainline`](kernel/mainline)), started by the ABL itself from either slot, 8 CPUs with cpufreq, hardware watchdog, UFS, USB host and gadget |
-| Duranium | **Runs the server.** Image `26122102` (device package `pkgrel 79`) in `userdata` and the boot partitions, updated with `systemd-sysupdate` and `scripts/slot-update`, automatic fallback to the other slot tried in both directions, ten reboots in a row on `26111401`, the boot marked good each time. SSH over the USB cable and the tailnet only, keys only, no root login, no port open to the LAN ([`docs/DURANIUM.md`](docs/DURANIUM.md), [`docs/STATUS.md`](docs/STATUS.md)) |
+| Duranium | **Runs the server.** Image `26122105` (device package `pkgrel 82`) in `userdata` and the boot partitions, updated with `systemd-sysupdate` and `scripts/slot-update`, automatic fallback to the other slot tried in both directions, ten reboots in a row on `26111401`, the boot marked good each time. SSH over the USB cable and the tailnet only, keys only, no root login, no port open to the LAN ([`docs/DURANIUM.md`](docs/DURANIUM.md), [`docs/STATUS.md`](docs/STATUS.md)) |
 | Network | Wi-Fi (WCN3990, through the modem), Tailscale, nftables; Ethernet through a USB hub, with Wi-Fi switched off while it carries the server. The hub is plugged in at boot and works at 480 Mbit/s (ten reboots in a row) |
 | Server services | Charge limit (75-80 %), heat protection, Telegram bot, status dashboard (tailnet only), AdGuard Home, power LED, slot health mark: [`docs/HOMELAB.md`](docs/HOMELAB.md). |
 | Stability | The owner reports more than 24 h in service with the dashboard working (2026-11-12 to 13); `scripts/check-uptime` checks a run on the phone |
@@ -187,7 +187,7 @@ I want to be clear about what has and has not been run end to end.
 - The bootloader only runs **Android boot header v3**; the DTB, initramfs and cmdline live in `vendor_boot`, not in `boot`.
 - The ramdisk must be **LZ4 legacy**; gzip or zstd leave the phone stuck on the Motorola logo.
 - The UFS has **4096-byte sectors**: the rootfs GPT must match, and the 4.14 loop driver needs patch `0001` to see its partitions.
-- Large continuous transfers over the USB network gadget bring it down; `scripts/push-firmware` limits itself to 1 MB/s.
+- On the 4.14 server, large continuous transfers over the USB network gadget bring it down; `scripts/push-firmware` limits itself to 1 MB/s. Duranium held full speed (issue #2).
 - **The A/B slot must be marked successful at every boot** (`qbootctl`, installed by the device package), or after ~7 reboots the bootloader invalidates the slot and switches to the other one. Recover with `fastboot getvar slot-unbootable:b` (check first), `fastboot set_active b`, `fastboot reboot`.
 - The bootloader rewrites every `console=` to `console=null`; patch `0004` turns that into the screen console, and `0005` draws it on the bootloader's framebuffer (the MSM fbdev emulation cannot work with this driver).
 - The modem firmware needs SMEM item 134 (`mmi_unit_info`), created by `CONFIG_MMI_INFO` (+ `CONFIG_MMI_ANNOTATE`); without it Wi-Fi crashes ~0.7 s after WLFW connects. `scripts/test-kernel-config` checks the options.

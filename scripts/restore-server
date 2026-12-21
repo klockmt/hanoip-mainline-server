@@ -97,5 +97,5 @@ if [ -n "${DRY_RUN:-}" ]; then
 	send | tar -tvf - | awk '{print $1, $2, $6}' | sed -n '1,200p'
 	exit 0
 fi
-send | pv -q -L 1m | root "tar -xf - -C / && chmod 600 /etc/hanoip/telegram.env /etc/NetworkManager/system-connections/* && chmod 700 /var/lib/adguardhome && systemctl daemon-reload && systemctl reset-failed && systemctl --no-block restart NetworkManager tailscaled adguardhome hanoip-bot"
+send | root "tar -xf - -C / && chmod 600 /etc/hanoip/telegram.env /etc/NetworkManager/system-connections/* && chmod 700 /var/lib/adguardhome && systemctl daemon-reload && systemctl reset-failed && systemctl --no-block restart NetworkManager tailscaled adguardhome hanoip-bot"
 echo "restored from $archive. Check: scripts/hanoip-ssh 'systemctl is-system-running; systemctl --failed'"

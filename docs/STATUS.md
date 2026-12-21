@@ -1,7 +1,7 @@
 # Moto G60 (hanoip), mainline Linux and Duranium: where it stands
 
-State on 2026-12-21 (release v3.0.0). The phone runs as a headless server on Linux 7.3 from kernel.org with Duranium
-(postmarketOS with systemd, immutable `/usr`, A/B updates), image `26122102`, started by the ABL itself from
+State on 2026-12-21 (release v3.0.1). The phone runs as a headless server on Linux 7.3 from kernel.org with Duranium
+(postmarketOS with systemd, immutable `/usr`, A/B updates), image `26122105`, started by the ABL itself from
 either slot, with no U-Boot, and everything is published on GitHub with the scripts to rebuild and update it. Many rows were checked on
 an earlier image, which they name. The rows below that say "4.14" describe the earlier downstream server, frozen as
 v0.2.2; the Duranium and mainline rows at the bottom are the running system. How the phone is run:
@@ -47,6 +47,7 @@ kernel plan: section 5 below; the mainline work: [`MAINLINE.md`](MAINLINE.md). O
 | Status dashboard (tailnet only) | `hanoip-dashboard` (Python 3 stdlib, no root) serves the page and `/api/status` on the Tailscale address, port 8080, with the `/status` text, system, boot slot and its success mark, Wi-Fi, Tailscale, services (the NAS and Samba fields were removed on 2026-12-18), watchdog and versions; a null field is unavailable, never a guess. The page (rings, bars and charts, polling every second while visible) and the live figures read on every request are in `pkgrel 54`, on the phone since image `26111201`: answers through the tailnet in 0.25 to 0.4 s with the figures changing each second; the page was looked at only in a headless browser. Verified from the tailnet; refused on USB; no answer on the LAN; slot b reported as `b` | 2026-11-12 | [`HOMELAB.md`](HOMELAB.md#status-dashboard); `scripts/test-dashboard`, `scripts/test-dashboard-page` |
 | Mainline kernel | the goal again (section 5). Linux 7.3 (our tree, `kernel/mainline`, with the hardware watchdog on) boots RAM-only through our U-Boot to our test initramfs: USB network and serial, 8 CPUs with cpufreq, battery read in hold on the cable, UFS read-only with reads matching the backup, and an unfed `qcom_wdt` resets the phone back to the server by itself. A root in super's free region (Alpine edge + pmOS repo, OpenRC) boots by itself to Wi-Fi through the modem, Tailscale (SSH over the tailnet in 133 s), nftables, chrony and a 75-80 % charge limit, with every other disk read-only; U-Boot in `boot_a` reads the kernel from UFS and boots that root with no PC (from slot a itself, SSH in 113 s; slot a then marks itself successful, so both slots work; slot b, the server, is active again), and a boot that stalls reboots by itself after 5 minutes; the server's own services are still missing (issue #6) | 2026-11-08 | [`MAINLINE.md`](MAINLINE.md), sections 7 to 7d |
 | Boot with no U-Boot | both slots, image `26122102` (issue #6): the ABL starts Duranium itself. Updates, switching slots with no cable, the fallback of a version that stops booting (3 tries, 641 s), abrupt resets, the rescue by cable, the hub with Ethernet and AdGuard Home, and a start after `poweroff` were tested, and the fallback in both directions | 2026-12-21 | `docs/MAINLINE.md` 7i; `scripts/test-slot`, `scripts/test-slot-install`, `scripts/test-abl-direct` |
+| Hub swapped for a PC cable | After a boot with the hub, the PC gets an address and reaches the phone with no manual step, image `26122105`; swaps of 3 s and 15 s | 2026-12-21 | done by hand; `scripts/test-duranium-boot`; PITFALLS |
 
 ## 1. Device
 | Item | Value |
@@ -128,9 +129,8 @@ Open items, from the USB 3 and NCM work of 2026-11-29. Each one says what it nee
   Needs: the cable and the phone on the notebook.
 - **Patches 0197 to 0200 boot** since kernel pkgrel 1 (built 2026-11-29 from the 200-patch tree `81dacd70`), on the phone in
   every image since `26120503`; SuperSpeed still does not link (#42).
-- **NCM stall (issue #2).** Patch 0200 fixes the timer, but nothing measures the stall after it. The check in
-  `scripts/test-mainline-kernel-package` verifies the patch text, not the behaviour. Needs: a 20 MB transfer throttled with
-  `pv -L 1m`, with `ip -s link show usb0` before and after, on a kernel that has 0200. The issue stays open.
+- **NCM stall (issue #2).** Not seen on Duranium with the timer patch: full speed, and 24 GB in 10 minutes with copies both ways at once (2026-12-21).
+  7.3 without the patch, the 4.14 and the Alpine rescue root were not tested.
 - **Hub 1 result (issue #41).** The notes do not record a result for hub 1. The USB 2 pendrive test on the hub port was
   dropped by the user. Needs: a new test only if the hub is tried again.
 - **Debug kernel as default.** The ESP entry `hanoip-dbg3-test.conf` boots first, with the fallback `hanoip-dbg-test.conf`.

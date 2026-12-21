@@ -23,7 +23,7 @@ The rules are here. Before touching anything read `docs/STATUS.md` (what works),
 - SSH is accepted only over USB (`usb*`) and Tailscale (`02_hanoip-ssh.nft`); do not undo that. Do not weaken the nftables firewall, open a port, enable password login or add a public-facing service without asking. Remember `51_usb_inet.nft` already allows everything coming in over USB.
 - The Telegram bot runs fixed commands only. Text from a message must never be used to build a command.
 - Before a risky change over SSH (network, firewall, boot), check you still have a way back: `flash-boot-ssh` saves the old `boot_b` first; otherwise the recovery is fastboot.
-- Large transfers over the USB (NCM) network take it down until a reboot. Throttle them (`pv -L 1m`, as `scripts/push-firmware` does).
+- Copies to the running Duranium over the USB (NCM) network need no limit (tested on 2026-12-21, #2). To the 4.14 server or the Alpine rescue root, throttle them (`pv -L 1m`): there they may take the network down until a reboot.
 
 ## Server setup
 - Since v1.0.0 (2026-11-14) the server is **Duranium** (Nura's systemd image, an immutable `/usr` with A/B updates and automatic rollback) on Linux 7.3 from kernel.org, in `userdata`, started by the ABL itself from slot a or b, with no U-Boot, since v3.0.0 (`docs/MAINLINE.md` 7i, `docs/HOMELAB.md`). The downstream 4.14 pmOS server (OpenRC) is frozen as v0.2.2 and its scripts are kept for reference; the Alpine root in `super` is the last resort.

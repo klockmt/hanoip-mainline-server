@@ -24,8 +24,8 @@ git history of this page, not here.
   transfers can drop: Cloudflare WARP on the PC takes Tailscale's UDP. Pause it (`warp-cli disconnect`, then
   `warp-cli connect`) when working with the phone off the LAN, and keep copies short over a relay (`hanoip-ssh` gives up
   after about 30 s of silence). A relayed copy that stops can be finished by appending from the size the phone already has.
-- Large transfers over the USB (NCM) network take it down until a reboot (issue #2). Throttle every copy to 1 MB/s with
-  `pv -L 1m`; `push-firmware`, `push-modules` and `flash-boot-ssh` already do.
+- Copies to the running Duranium over the USB (NCM) network need no limit (tested on 2026-12-21, issue #2). The 4.14 server and the Alpine rescue
+  root do: throttle to 1 MB/s with `pv -L 1m`, as `push-firmware`, `push-modules` and `flash-boot-ssh` do, or the USB network may go down until a reboot.
 
 ## Status dashboard
 
@@ -362,7 +362,7 @@ scripts/duranium-image --image-version=YYMMDDNN                    # the image, 
 
 Then look inside the image before sending it (`dump.erofs --path=/share/... --cat`; the paths are relative to `/usr`), check
 that `pkgrel` reads the new value, compress the `usr` and `usr-verity` files with `zstd`, and copy them and the `.efi` to
-`/var/tmp/hanoip-update/` on the phone at 1 MB/s (`pv -L 1m`). Compare the hashes on both ends, then:
+`/var/tmp/hanoip-update/` on the phone. Compare the hashes on both ends, then:
 
 ```sh
 scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate update'   # writes the free /usr pair

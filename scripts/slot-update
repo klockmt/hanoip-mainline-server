@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs a Duranium image as a direct boot (issue #6) in the slot of the phone that is not running: builds boot, vendor_boot
-# and dtbo for that slot, copies them (1 MB/s: larger transfers take the USB network down) and runs hanoip-slot-install, which
+# and dtbo for that slot, copies them and runs hanoip-slot-install, which
 # checks, writes, reads back and makes the ABL start that slot next. The phone must already have the image's /usr
 # (systemd-sysupdate, docs/HOMELAB.md). It does not reboot. DRY_RUN=1 builds and prints.
 # Usage: scripts/slot-update IMAGE.efi BASE.dtb   (BASE.dtb: the device tree inside the U-Boot image)
@@ -19,5 +19,5 @@ if [ -n "${DRY_RUN:-}" ]; then
 	echo "+ copy the images to $dir and run hanoip-slot-install for slot $target"
 	exit 0
 fi
-tar -C "$out" -cf - . | pv -L 1m | "$here/hanoip-ssh" "mkdir -p $dir && tar -xf - -C $dir"
+tar -C "$out" -cf - . | pv | "$here/hanoip-ssh" "mkdir -p $dir && tar -xf - -C $dir" # duranium
 "$here/hanoip-sudo" "hanoip-slot-install $dir && rm -r $dir"

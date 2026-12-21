@@ -10,6 +10,47 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-21
+
+A PC plugged in where the hub was reaches the phone over USB again; in v3.0.0 it could see no phone until a reboot. Tested as image `26122105`
+(device package `pkgrel 82`, kernel `pkgrel 5`, unchanged).
+
+What changed for the user:
+- **The hub can be swapped for a PC cable**, with no command and no reboot, after a boot with the hub too.
+- Updating and restoring the phone copy at full speed, about 30 MiB/s over the cable, instead of 1 MB/s.
+
+From v3.0.0: the usual update, `systemd-sysupdate` and then `scripts/slot-update` (`docs/HOMELAB.md`, "Updating the phone").
+
+How it was tested: `scripts/check-repo` runs the tests of every script without the phone. On the phone, on 2026-12-21:
+- the update installed from slot b into slot a over the cable and booted to `running`, SSH after 23 s;
+- a boot with the hub, then the hub swapped for the notebook's cable by hand: ping and SSH over the cable, still there 30 s later. The PC came
+  3 s after the hub left. On image `26122104`, which lacked the last fix, this same swap failed with the PC some 20 s later;
+- the same scripts, run from memory on `26122104`, with a PC, then the hub, then the PC 15 s after the hub left: the network came back;
+- 24 GB in two copies each way at once for 10 minutes, every hash right.
+
+Known issues:
+- When the old hub recovery had run to its end with a PC on the cable, the port did not work as a device again until a reboot (`dwc3: failed to
+  enable ep0out`). The recovery no longer gets there in that case, but why the port stays stuck was not found: its steps, run one by one, did
+  not cause it.
+- With the hub taken off in the first minutes after a boot, `hanoip-dns-warm` shows as failed and the system as `degraded`: it is stopped with
+  AdGuard Home. Nothing else is affected.
+- The recovery of a hub that really died now starts 10 s later. It was tested without the phone only.
+- The known issues of v3.0.0 still hold.
+
+### Changed
+- `slot-update`, `restore-server` and `bench-fs-ufs push`, which only talk to the running Duranium, copy at full speed instead of 1 MB/s. On its
+  7.3 kernel, with the NCM timer fix, the USB network held 32 MiB/s to the phone and 40 MiB/s from it, and 10 minutes of two copies each
+  way at once (24 GB): every hash right, 1198 of 1198 pings answered. The 4.14 server and the Alpine rescue root were not tested, so the
+  scripts for them keep the limit. (#2)
+
+### Fixed
+- A PC plugged in after a boot with the hub reaches the phone over USB again. Such a boot leaves the network gadget off, and nothing started it when
+  the hub left, so the PC saw no phone, and 20 s later `hanoip-usb-role watch` took it for a hub and went back to the host role. The watch now
+  starts the gadget again, with the DHCP server that boot had skipped, and `hanoip-usb-gadget` no longer fails on a second run
+  (configfs refuses to replace its link). It needs an image with device package `pkgrel 82`.
+- `hanoip-usb-recover` no longer takes a hub that a person unplugged for a dead one. It went through all its steps and left the port in the host
+  role with a PC on the cable. It now waits 10 s first, and stops when nothing, or a PC, is on the cable.
+
 ## [3.0.0] - 2026-12-21
 
 The phone's own bootloader (the ABL) now starts the server itself: U-Boot is out of the boot path. It was tested as image `26122102`
@@ -630,7 +671,8 @@ The downstream 4.14 server as it runs on the phone, tagged before the mainline w
 ### Added
 - First release: a working phone with boot, screen, kernel and device package only.
 
-[Unreleased]: https://github.com/klockmt/hanoip-mainline-server/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/klockmt/hanoip-mainline-server/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/klockmt/hanoip-mainline-server/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.0.1...v1.1.0
