@@ -43,7 +43,8 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   to 12 patches: upstream has the dispcc reset, the RPMh done bit and the dwc3 gadget work, and the fastboot-on-UFS
   patch only touched code the server U-Boot does not build. `QCOM_UFS` is `UFS_QCOM` in `server.config`. The embedded
   device tree and the environment are unchanged. Tested without the phone (`scripts/test-mainline-uboot`), and booted
-  Duranium on the phone from RAM (`fastboot boot`, nothing flashed) as the `v2026.01` build did (#36).
+  Duranium on the phone from RAM as the `v2026.01` build did. Written to `boot_b` on 2026-12-21, with the thermistor
+  fix of #60; `boot_a` keeps the previous build (#36).
 - zram swap uses lz4 instead of zstd: 3 to 4 times faster on the phone for about 21 % less compression (#32).
   Needs a new image (`device-motorola-hanoip` `pkgrel 76`).
 - The mainline kernel and the C tools of the device package are built with `-mtune=cortex-a76.cortex-a55`; the
@@ -83,6 +84,10 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   load did not change. HZ 100 was not measured (#51).
 
 ### Fixed
+- The body temperature reads the case thermistor again instead of falling back to the PMIC die: `quiet_therm` was
+  described on a PM6150 input with nothing wired, and now uses PM6150L channel 0x55, as the stock device tree does. It
+  is the same thermistor as the ROM temperature, so the two show the same value. The fix is in U-Boot's device tree.
+  Tested without the phone (`scripts/test-server-dtb`), then on it from RAM and from `boot_b`. (#60)
 - Wi-Fi comes up again off the hub: from image `26122001` systemd named the interface `wld0` (naming scheme v261, after
   the device tree alias `wifi0`), and no NetworkManager profile matched it. `10-hanoip-wlan.link` keeps it `wlan0`.
   Tested without the phone (`scripts/test-ethernet-wifi`) and on it, off the hub (image `26122004`,

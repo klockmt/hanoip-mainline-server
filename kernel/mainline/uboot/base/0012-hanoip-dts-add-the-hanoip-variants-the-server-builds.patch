@@ -15,7 +15,7 @@ production U-Boot) and of kernel/mainline/dts/sm7150-motorola-hanoip-server.dts.
   ...150-motorola-hanoip-battery-diagnostic.dts |  63 +++++
   .../sm7150-motorola-hanoip-cam-etapa1.dts     |  20 ++
   .../sm7150-motorola-hanoip-cam-s5k4h7.dts     | 139 ++++++++++
-  .../qcom/sm7150-motorola-hanoip-cam-tres.dts  | 258 ++++++++++++++++++
+  .../qcom/sm7150-motorola-hanoip-cam-tres.dts  | 246 ++++++++++++++++++
   ...m7150-motorola-hanoip-clusteridle-test.dts |  29 ++
   ...7150-motorola-hanoip-clusteridle-venus.dts |  25 ++
   ...sm7150-motorola-hanoip-cpu8-diagnostic.dts |  14 +
@@ -34,7 +34,7 @@ production U-Boot) and of kernel/mainline/dts/sm7150-motorola-hanoip-server.dts.
   ...m7150-motorola-hanoip-touch-diagnostic.dts |   9 +
   ...0-motorola-hanoip-ufs-local-diagnostic.dts |  15 +
   ...sm7150-motorola-hanoip-wifi-diagnostic.dts |  59 ++++
-  28 files changed, 1416 insertions(+)
+  28 files changed, 1404 insertions(+)
 
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa0.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa0.dts
 new file mode 100644
@@ -697,10 +697,10 @@ index 00000000..4773f58c
 +};
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-tres.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-tres.dts
 new file mode 100644
-index 00000000..fa439495
+index 00000000..53c4c67c
 --- /dev/null
 +++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-tres.dts
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,246 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +/*
 + * CÂMERAS — três sensores no mesmo boot (29/10):
@@ -887,31 +887,12 @@ index 00000000..fa439495
 +#include <dt-bindings/iio/qcom,spmi-vadc.h>
 +
 +/*
-+ * The two PMIC thermistors, through the ADC-TMs. The 4.14 tree read them on channel 0x50 (quiet-therm-adc: PM6150 AMUX_THM4)
-+ * and 0x55 (nvm-therm-adc: PM6150L GPIO4, its pin gpio10 in high impedance). The thermal zone names are the ones that
-+ * hanoip-status and the dashboard read. The conversion is the driver's 100k NTC table: not calibrated on this phone yet,
-+ * and the nvm channel is not confirmed on hardware (the 4.14 numbers are the only evidence).
++ * The case thermistor, through the ADC-TM of the PM6150L: channel 0x55 (GPIO4, its pin gpio10 in high impedance). The stock tree
++ * feeds both of its zones, quiet_therm and nvm-therm-adc, from it; Linux binds one zone to an ADC-TM channel, so two channels read
++ * the same input. The stock quiet-therm-adc zone (PM6150 AMUX_THM4, 0x50) has nothing wired on this board: it reads -40 °C
++ * (issue #60). The zone names are the ones that hanoip-status and the dashboard read. The conversion is the driver's 100k NTC
++ * table: not calibrated on this phone yet.
 + */
-+&pm6150_adc {
-+	channel@50 {
-+		reg = <ADC5_AMUX_THM4_100K_PU>;
-+		label = "quiet_therm";
-+		qcom,ratiometric;
-+		qcom,hw-settle-time = <200>;
-+	};
-+};
-+
-+&pm6150_adc_tm {
-+	status = "okay";
-+
-+	quiet-therm@0 {
-+		reg = <0>;
-+		io-channels = <&pm6150_adc ADC5_AMUX_THM4_100K_PU>;
-+		qcom,ratiometric;
-+		qcom,hw-settle-time-us = <200>;
-+	};
-+};
-+
 +&pm6150l_gpios {
 +	nvm_therm_default: nvm-therm-default {
 +		pins = "gpio10";
@@ -940,6 +921,13 @@ index 00000000..fa439495
 +		qcom,ratiometric;
 +		qcom,hw-settle-time-us = <200>;
 +	};
++
++	quiet-therm@1 {
++		reg = <1>;
++		io-channels = <&pm6150l_adc ADC5_GPIO4_100K_PU>;
++		qcom,ratiometric;
++		qcom,hw-settle-time-us = <200>;
++	};
 +};
 +
 +/ {
@@ -947,7 +935,7 @@ index 00000000..fa439495
 +		quiet_therm {
 +			polling-delay-passive = <0>;
 +			polling-delay = <0>;
-+			thermal-sensors = <&pm6150_adc_tm 0>;
++			thermal-sensors = <&pm6150l_adc_tm 1>;
 +			trips {};
 +		};
 +

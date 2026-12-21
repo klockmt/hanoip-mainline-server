@@ -403,6 +403,27 @@ restarts it (the cable unit stops it again within a second), and asks for `syste
 no network. With Wi-Fi down (#59), only the hub's Ethernet stops the loop. Both are fixed in image `26122004` (#59, #61;
 `DURANIUM.md`).
 
+## 7h. 2026-12-21: the v2026.10 U-Boot on boot_b, with quiet_therm fixed (issue #60)
+
+**The sensor.** `quiet_therm` was on PM6150 channel 0x50 (`AMUX_THM4`), which `qcom-spmi-adc5` has no conversion for, hence
+`EINVAL`. A test build of that module with the conversion added, loaded on the phone, read -40 °C: an open input. In
+the stock device tree the zone `quiet_therm` points at `<&pm6150l_adc_tm 0x55>`, the sensor of `nvm-therm-adc`; 0x50
+belongs to another zone, `quiet-therm-adc`. Both zones now read channel 0x55, through ADC-TM channels 0 and 1, and the PM6150
+ADC-TM is off again. No kernel change was needed. The patched tree is `e62082ab`, the image sha256 `26d89a74`; against the
+build of 7g the embedded DTB differs only in these nodes and in phandle numbers.
+
+**From RAM, then written.** After a RAM boot in which both zones read 29.5 °C, the image went to `boot_b` from the running
+system: the first 16 MiB only, the kernel of the Alpine rescue at 16 MiB unchanged. All six boot partitions were backed up to
+the PC first. `boot_b` read back equal to the expected image (sha256 `22b7669e`), and `boot_a` was not written: it keeps the fork
+build of 2026-11-28 (whole partition sha256 `ca07ec61`), which `boot_b` held too.
+
+**Normal boot from `boot_b`:** DMI `2026.10-dirty`, slot `_b` marked successful, `qcom_wdt` active, systemd `running`
+with no failed unit, no UFS, RPMh or USB error in the kernel log, SSH over the cable and the tailnet. Both zones read 29.8 °C
+(PMIC die 32.7 °C, battery 26.3 °C) and `hanoip-status` shows it as `Body`. The build of 7g had been written to `boot_b`
+and booted once just before, without the thermistor fix.
+
+**Not checked:** this U-Boot with the hub plugged at boot, and the Alpine rescue started by it.
+
 ## 8. Commands used to reproduce (first attempt)
 ```
 # Running DTB

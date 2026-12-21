@@ -14,11 +14,16 @@ if [ -z "${HANOIP_TEST_DTB:-}" ]; then
 		|| fail "$dts does not start from clusteridle-venus (the layer below the audio and camera ones)"
 	! grep -E '^#include' "$dts" | grep -qE 'audio|cam-' || fail "$dts includes an audio or camera layer"
 	grep -qF 'qcom,select-utmi-as-pipe-clk' "$dts" || fail "$dts keeps the UTMI pipe clock (it must delete it for USB 3)"
-	# The PMIC thermistors: both ADC-TMs on, one thermal zone each with the name that hanoip-status reads.
-	for adctm in pm6150_adc_tm pm6150l_adc_tm; do
-		grep -A2 -F "&$adctm {" "$dts" | grep -qF 'status = "okay";' || fail "$dts does not enable &$adctm"
-	done
-	grep -qF 'ADC5_AMUX_THM4_100K_PU' "$dts" && grep -qF 'ADC5_GPIO4_100K_PU' "$dts" || fail "$dts has no thermistor channels (quiet_therm, nvm)"
+	# The case thermistor (PM6150L channel 0x55) feeds both zones that hanoip-status reads. PM6150 channel 0x50 has nothing wired on
+	# this board: it read -40 °C with the driver taught to convert it (issue #60).
+	grep -A2 -F '&pm6150l_adc_tm {' "$dts" | grep -qF 'status = "okay";' || fail "$dts does not enable &pm6150l_adc_tm"
+	grep -qF 'ADC5_GPIO4_100K_PU' "$dts" || fail "$dts has no thermistor channel"
+	! grep -qF 'ADC5_AMUX_THM4_100K_PU' "$dts" || fail "$dts reads quiet_therm on PM6150 channel 0x50, where nothing is wired"
+	# The production U-Boot embeds cam-tres, not this file: its copy of the thermistor nodes must be the same.
+	thermistors() { sed 's/^+//' "$1" | awk '/case thermistor, through the ADC-TM/{on=1} on{print} on&&/^\/ \{/{z=1} z&&/^};/{exit}'; }
+	[ -n "$(thermistors "$dts")" ] || fail "$dts has no thermistor block"
+	[ "$(thermistors "$dts")" = "$(thermistors "$(ls kernel/mainline/uboot/base/*-hanoip-dts-add-the-hanoip-variants-*.patch)")" ] \
+		|| fail "the thermistor nodes of cam-tres (kernel/mainline/uboot/base) differ from $dts"
 	for zone in quiet_therm nvm-therm-adc; do
 		grep -qE "^[[:space:]]+$zone \{" "$dts" || fail "$dts has no thermal zone $zone"
 	done
@@ -65,7 +70,14 @@ for c in 600 700; do
 done
 chk /cpus/cpu@0/l2-cache/l3-cache cache-size 1048576; chk /cpus/cpu@0/l2-cache/l3-cache cache-sets 1024
 # The thermal zones that hanoip-status and the dashboard read (their zone names are the node names).
-has /thermal-zones/quiet_therm || fail "the DTB has no quiet_therm zone (the body temperature)"
-has /thermal-zones/nvm-therm-adc || fail "the DTB has no nvm-therm-adc zone (the ROM temperature)"
+adctm=/soc@0/spmi@c440000/pmic@4/adc-tm@3500
+[ "$(get $adctm status)" = okay ] || fail "the PM6150L ADC-TM is off"
+ph=$(get $adctm phandle i)
+# One ADC-TM channel per zone (Linux binds one zone to a sensor id), both on the same thermistor, 0x55 = 85.
+for z in nvm-therm-adc:0 quiet_therm:1; do
+	zone=${z%:*} id=${z#*:}
+	chk "/thermal-zones/$zone" thermal-sensors "$ph $id"
+	[ "$(get "$adctm/$(fdtget -l "$dtb" $adctm | grep "@$id\$")" io-channels i | cut -d' ' -f2)" = 85 ] || fail "ADC-TM channel $id ($zone) does not read PM6150L channel 0x55"
+done
 echo "dtb: ok"
 echo "server dtb: ok"
