@@ -670,7 +670,7 @@ The owner chose lz4 for zram and to adopt `-mtune` (2026-12-20); both are on the
 
 **What held the boot for 92 s** (#47): the mount units of the NAS disk (`nofail`, the default 90 s device timeout) with
 Syncthing and Samba requiring them; the 2026-11-28 boot logged `hd-a` and `hd-b` timing out. They were removed with the
-NAS (commit `1463152`). Inferred from the units and that log, not reproduced. What is left of the 27 s to
+NAS (commit `ec77012`). Inferred from the units and that log, not reproduced. What is left of the 27 s to
 `graphical.target`: firmware 14.5 s, initrd 6.3 s (2.4 s until the UFS partitions appear, 2.1 s unlocking LUKS),
 userspace 4.9 s. With a hub on the cable `hanoip-usb-role` waits 20 s for a PC before taking the host role, so the
 cable network comes later, at about 36 s of the kernel's clock.
