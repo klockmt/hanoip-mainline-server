@@ -424,6 +424,66 @@ and booted once just before, without the thermistor fix.
 
 **Not checked:** this U-Boot with the hub plugged at boot, and the Alpine rescue started by it.
 
+## 7i. 2026-12-21: the ABL boots Duranium itself, with no U-Boot (issue #6)
+
+A proof, not the server's boot: slot a held these images for the tests and then got its partitions back. Slot b (U-Boot) was
+never written. Image `26122004`, its own kernel and initramfs, the device tree of the U-Boot of 7h.
+
+**What the ABL wants** (`MBM-3.0-hanoip_retail-9522caba9cf-23`). Found by swapping one piece at a time under `fastboot boot`, which takes
+`boot` from RAM and `vendor_boot` and `dtbo` from the active slot. A refusal goes back to fastboot and costs no retry.
+
+| Piece | Needed |
+|---|---|
+| Kernel | header v3, a raw `Image` (gzip is fine), not the EFI zboot. It lands on `0x80080000`, EL1, MMU off. Linux 7.3 copes with that address and logs `Kernel image misaligned at boot` |
+| Device tree | in `vendor_boot`: `qcom,msm-id = <0x16d 0>`, `qcom,board-id = <0 0>`, a `__symbols__` node (may be empty) and **`model = "Qualcomm Technologies, Inc. SDMMAGPIE SoC"`**. With our own `model` it is refused, whatever `compatible` says |
+| `dtbo` | one overlay for `<0x4c 0xb200>` with **`model = "hanoip"`** and a `__fixups__` node (may be empty). The older `dtbo-hanoip-empty.img` lacked both |
+| Size | kernel, device tree and both ramdisks share 87 MB up to `0x85700000`. Duranium's initramfs recompressed with zstd leaves 9.5 MB free. It goes into `vendor_boot`: with the kernel it is over the 64 MiB of `boot` |
+| Command line | every `console=` becomes `console=null`. Without a `root=` the ABL adds `rootwait ro init=/init`; with one it leaves `androidboot.slot_suffix` out, so the image carries the slot it was built for |
+
+**What U-Boot did and something else does now**
+- The watchdog: the ABL hands over with it off (`EN` read 0). `kernel/mainline/abl/entry-stub.c` runs before the kernel and starts it with 60 s;
+  `qcom_wdt` takes it over.
+- EFI variables: systemd finds the disk inside `userdata` through `LoaderDevicePartUUID`. A udev rule in the initramfs names the partition,
+  and `root=` and `systemd.mount-extra=` (the ESP on `/boot`) are on the command line.
+- An initramfs that never finds the root is reset after 3 minutes (`hanoip-initrd-deadline.service`): systemd feeds the watchdog there too.
+  This deadline itself was not made to fire.
+
+**How it was seen.** No UART and no console, so the stub also writes the registers and the device tree it got to `0xaf000000`. That RAM survives a
+reset with some bits flipped (`0x9d800000`, where ramoops is today, does not); three copies and a majority vote mend most of it.
+`kernel/mainline/tools/physmem_dump.c` and `scripts/abl-read-handover` read it after the next boot.
+
+**On the phone**
+
+| Test | Result |
+|---|---|
+| RAM boot, `ram-test-init` | shell over USB, 8 CPUs, 3.5 GB, 78 UFS partitions, 25 thermal zones |
+| RAM boot, Duranium | SSH after 33 s, systemd `running`, no failed unit |
+| From `boot_a`, no PC, `systemctl reboot` between them | 6 boots in two rounds of 3, SSH 33 to 42 s after the reset, all `running`. The retry count went from 7 to 4 with the health mark masked; with it on, slot `_a` was marked successful |
+| Against a U-Boot boot of the same image | same units, mounts, Wi-Fi address, sensors and modules. systemd counts 11.4 s instead of 27.4 s (14.7 s of that is firmware and U-Boot). Missing: `systemd-boot-update`, the random seed, `systemd-sysupdate-notify-bootctl` and the root's growfs. ath10k logs an invalid MAC (U-Boot put it in the device tree), but NetworkManager sets the address in use |
+| Kernel that hangs on its first instruction | reset by the stub's watchdog, SSH again after 97 s |
+| `boot_a` that never boots (the probe) | 7 tries, then the ABL started slot b by itself: SSH after 307 s |
+| Load, 15 minutes | 8 busy CPUs and 8 GB reads of the UFS at about 500 MB/s: 82.5 °C at most on a CPU sensor, 15 of 15 pings, still `running`, no new kernel error |
+
+Afterwards `boot_a`, `vendor_boot_a` and `dtbo_a` were written back, slot a booted once through U-Boot, and slot b is active again. All six
+partitions hash as before the tests, and `vbmeta` of both slots was not written.
+
+**What is missing before it could replace U-Boot**
+- Updates: `systemd-sysupdate` writes a UKI to the ESP, which nothing reads here. `boot` and `vendor_boot` of a slot would have to be written
+  with each image, and they are tied to one `/usr` (`usrhash=`). Going back a version would be the ABL's slots, not systemd-boot's entries.
+- `hanoip-ml-abl-slot` prints nothing (it reads U-Boot's copy of the ABL's command line), so the dashboard has no slot. `hanoip-health`
+  still marked the right one, from `/proc/cmdline`.
+- The Alpine rescue in `super` is started by U-Boot: a slot with a direct boot has none.
+
+**Not checked:** the hub, Ethernet and AdGuard Home (the phone was on the PC's cable), a cold start from power off, a power cut, and slot b.
+
+**To repeat it**, on the slot that is not in use, with its three partitions backed up:
+```
+scripts/abl-direct-images duranium.efi base.dtb out --slot a     # base.dtb: the device tree inside the U-Boot image
+for p in boot vendor_boot dtbo; do fastboot flash ${p}_a out/$p.img; done
+fastboot set_active a                                            # also clears "successful": the ABL then counts retries
+fastboot reboot
+```
+
 ## 8. Commands used to reproduce (first attempt)
 ```
 # Running DTB
