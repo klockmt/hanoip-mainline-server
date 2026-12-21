@@ -71,7 +71,8 @@ mainline work: [`MAINLINE.md`](MAINLINE.md). Open work: the GitHub issues, roadm
 - Kernel: `sm7150-mainline/linux` (GitHub). Tested: fuyuki's fork, branch `next` (6.6-rc1), tag `v6.13.4` and tag `v7.1_rc3` (the one pmOS packages today).
 - pmaports: snapshot of the `sm7150-mainline/pmaports` mirror, later updated to the official `main` of 2026-10-13.
 - U-Boot: `sm7150-mainline/u-boot`, branch `sdm845-based` (`qcom_defconfig`), later `tauchgang`. Since 2026-12-20
-  (issue #36) the build starts from upstream U-Boot `v2026.01` and takes the fork's SM7150 work as patches
+  (issue #36) the build starts from upstream U-Boot (`v2026.01`, then `v2026.10`: `MAINLINE.md` 7g, booted
+  from RAM on 2026-12-21) and takes the fork's SM7150 work as patches
   (`MAINLINE.md`, section 7f). That image booted Duranium on the phone from RAM on 2026-12-20 (`fastboot boot`, nothing
   flashed). `boot_a` and `boot_b` still hold builds from the fork.
 - Hardware reference: cool585's repository (`android_kernel_motorola_sm6150`, branch `v18`), used to understand the hanoip overlays and as the downstream kernel.

@@ -39,6 +39,11 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   `U-Boot`, not `U-Boot Tauchgang`. Tested without the phone (`scripts/test-mainline-uboot`), and booted Duranium on
   the phone from RAM (`fastboot boot`, nothing flashed): ABL slot, watchdog and health mark as before. Not written to
   `boot_a`/`boot_b` (#36).
+- The U-Boot base moved on to `v2026.10`, the latest stable release, from `git.u-boot-project.org`. The series shrank
+  to 12 patches: upstream has the dispcc reset, the RPMh done bit and the dwc3 gadget work, and the fastboot-on-UFS
+  patch only touched code the server U-Boot does not build. `QCOM_UFS` is `UFS_QCOM` in `server.config`. The embedded
+  device tree and the environment are unchanged. Tested without the phone (`scripts/test-mainline-uboot`), and booted
+  Duranium on the phone from RAM (`fastboot boot`, nothing flashed) as the `v2026.01` build did (#36).
 - zram swap uses lz4 instead of zstd: 3 to 4 times faster on the phone for about 21 % less compression (#32).
   Needs a new image (`device-motorola-hanoip` `pkgrel 76`).
 - The mainline kernel and the C tools of the device package are built with `-mtune=cortex-a76.cortex-a55`; the

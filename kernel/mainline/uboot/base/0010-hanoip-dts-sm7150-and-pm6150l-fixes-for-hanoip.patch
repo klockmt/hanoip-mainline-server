@@ -4,9 +4,9 @@ Date: Sat, 24 Oct 2026 14:19:34 +0000
 Subject: [PATCH] hanoip: dts: sm7150 and pm6150l fixes for hanoip
 
 ---
- dts/upstream/src/arm64/qcom/pm6150l.dtsi |   19 ++++++++
- dts/upstream/src/arm64/qcom/sm7150.dtsi  |   73 ++++++++++++++++++------------
- 2 files changed, 63 insertions(+), 29 deletions(-)
+  dts/upstream/src/arm64/qcom/pm6150l.dtsi | 19 ++++++
+  dts/upstream/src/arm64/qcom/sm7150.dtsi  | 73 ++++++++++++++----------
+  2 files changed, 63 insertions(+), 29 deletions(-)
 
 diff --git a/dts/upstream/src/arm64/qcom/pm6150l.dtsi b/dts/upstream/src/arm64/qcom/pm6150l.dtsi
 index 334f976f..3ea345b7 100644

@@ -4,11 +4,11 @@ Date: Sat, 24 Oct 2026 14:00:12 +0000
 Subject: [PATCH] hanoip: mach-snapdragon: power down UFS and USB before the kernel
 
 ---
- arch/arm/mach-snapdragon/board.c |  114 ++++++++++++++++++++++++++++++++++++++
- 1 file changed, 114 insertions(+)
+  arch/arm/mach-snapdragon/board.c | 114 +++++++++++++++++++++++++++++++
+  1 file changed, 114 insertions(+)
 
 diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
-index 5fb3240a..b8f8d25f 100644
+index 35735f15..fc66dcee 100644
 --- a/arch/arm/mach-snapdragon/board.c
 +++ b/arch/arm/mach-snapdragon/board.c
 @@ -22,6 +22,7 @@
@@ -28,7 +28,7 @@ index 5fb3240a..b8f8d25f 100644
  
  #include "qcom-priv.h"
  
-@@ -749,3 +752,114 @@ void enable_caches(void)
+@@ -754,3 +757,114 @@ void enable_caches(void)
  	}
  	dcache_enable();
  }

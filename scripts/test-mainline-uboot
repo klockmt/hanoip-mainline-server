@@ -42,7 +42,7 @@ grep -qF 'OFF=$((16 * 1048576))' "$img" && grep -qF 'MAX=$((32 * 1048576))' "$im
 grep -qx '# CONFIG_FASTBOOT_FLASH is not set' "$cfg" || fail "this U-Boot could flash"
 grep -qx 'CONFIG_ENV_DEFAULT_ENV_TEXT_FILE="board/qualcomm/hanoip-server.env"' "$cfg" ||
 	fail "the default environment is not hanoip-server.env (base.config points at the diagnostic one)"
-grep -qx 'CONFIG_QCOM_UFS=y' "$cfg" || fail "no UFS: the kernel in boot_a cannot be read"
+grep -qx 'CONFIG_UFS_QCOM=y' "$cfg" || fail "no UFS: the kernel in boot_a cannot be read"
 # The watchdog starts with U-Boot, nothing feeds it until the kernel and the handoff does not stop it (2026-11-08):
 # a U-Boot that fed it sat at its prompt for good, and his handoff left the kernel without one until stage 1.
 grep -qx '# CONFIG_WATCHDOG is not set' "$cfg" && grep -qx 'CONFIG_WATCHDOG_AUTOSTART=y' "$cfg" ||
@@ -75,7 +75,7 @@ v=$(sed -n 's/^[[:space:]]*o=\$u\/obj-\$n; img=\(u-boot-[^;]*\);.*/\1/p' "$b" | 
 grep -qF '# CONFIG_TOOLS_LIBCRYPTO is not set' "$b" && grep -qF '# CONFIG_TOOLS_KWBIMAGE is not set' "$b" || fail "$b builds the host tools with libcrypto, which does not link against OpenSSL 4"
 # Issue #36: the base is upstream U-Boot (signed tag, pinned commit and tree) plus base/*.patch in order, not the
 # sm7150-mainline fork.
-grep -qx 'UPSTREAM=https://source.denx.de/u-boot/u-boot.git' "$b" || fail "$b does not fetch upstream U-Boot"
+grep -q '^UPSTREAM=https://git.u-boot-project.org/u-boot/u-boot.git' "$b" || fail "$b does not fetch upstream U-Boot"
 ! grep -v '^#' "$b" | grep -q 'github.com/sm7150-mainline' || fail "$b still fetches the sm7150-mainline fork"
 grep -qF 'for p in "$ml"/base/[0-9]*.patch; do git -C "$u/git" apply' "$b" || fail "$b does not apply the base series"
 base=kernel/mainline/uboot/base

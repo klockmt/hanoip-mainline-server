@@ -6,35 +6,35 @@ Subject: [PATCH] hanoip: dts: add the hanoip variants the server builds on
 Only the include chain of sm7150-motorola-hanoip-cam-tres.dts (the
 production U-Boot) and of kernel/mainline/dts/sm7150-motorola-hanoip-server.dts.
 ---
- .../qcom/sm7150-motorola-hanoip-audio-etapa0.dts   |  162 +++++++++++++
- .../qcom/sm7150-motorola-hanoip-audio-etapa1.dts   |   80 ++++++
- .../qcom/sm7150-motorola-hanoip-audio-etapa12.dts  |   62 +++++
- .../qcom/sm7150-motorola-hanoip-audio-etapa13.dts  |   24 ++
- .../qcom/sm7150-motorola-hanoip-audio-etapa14.dts  |   19 +
- .../qcom/sm7150-motorola-hanoip-audio-etapa5.dts   |   36 +++
- .../sm7150-motorola-hanoip-battery-diagnostic.dts  |   63 +++++
- .../qcom/sm7150-motorola-hanoip-cam-etapa1.dts     |   20 ++
- .../qcom/sm7150-motorola-hanoip-cam-s5k4h7.dts     |  139 +++++++++++
- .../arm64/qcom/sm7150-motorola-hanoip-cam-tres.dts |  258 ++++++++++++++++++++
- .../sm7150-motorola-hanoip-clusteridle-test.dts    |   29 ++
- .../sm7150-motorola-hanoip-clusteridle-venus.dts   |   25 ++
- .../sm7150-motorola-hanoip-cpu8-diagnostic.dts     |   14 +
- .../sm7150-motorola-hanoip-cpufreq-diagnostic.dts  |    7 +
- .../sm7150-motorola-hanoip-cpuidle-diagnostic.dts  |    7 +
- ...50-motorola-hanoip-cpuidle-local-diagnostic.dts |    7 +
- .../qcom/sm7150-motorola-hanoip-diagnostic.dts     |   15 +
- .../sm7150-motorola-hanoip-display-diagnostic.dts  |   45 +++
- .../qcom/sm7150-motorola-hanoip-gpu-diagnostic.dts |   16 +
- .../qcom/sm7150-motorola-hanoip-pmos-audio.dts     |   13 +
- .../qcom/sm7150-motorola-hanoip-pmos-audio2.dts    |  116 +++++++++
- .../qcom/sm7150-motorola-hanoip-pmos-audio3.dts    |   22 ++
- .../sm7150-motorola-hanoip-pmos-perif-batt.dts     |   57 ++++
- .../qcom/sm7150-motorola-hanoip-pmos-perif.dts     |   84 +++++++
- .../src/arm64/qcom/sm7150-motorola-hanoip-pmos.dts |   13 +
- .../sm7150-motorola-hanoip-touch-diagnostic.dts    |    9 +
- ...sm7150-motorola-hanoip-ufs-local-diagnostic.dts |   15 +
- .../sm7150-motorola-hanoip-wifi-diagnostic.dts     |   59 +++++
- 28 files changed, 1416 insertions(+)
+  .../sm7150-motorola-hanoip-audio-etapa0.dts   | 162 +++++++++++
+  .../sm7150-motorola-hanoip-audio-etapa1.dts   |  80 ++++++
+  .../sm7150-motorola-hanoip-audio-etapa12.dts  |  62 +++++
+  .../sm7150-motorola-hanoip-audio-etapa13.dts  |  24 ++
+  .../sm7150-motorola-hanoip-audio-etapa14.dts  |  19 ++
+  .../sm7150-motorola-hanoip-audio-etapa5.dts   |  36 +++
+  ...150-motorola-hanoip-battery-diagnostic.dts |  63 +++++
+  .../sm7150-motorola-hanoip-cam-etapa1.dts     |  20 ++
+  .../sm7150-motorola-hanoip-cam-s5k4h7.dts     | 139 ++++++++++
+  .../qcom/sm7150-motorola-hanoip-cam-tres.dts  | 258 ++++++++++++++++++
+  ...m7150-motorola-hanoip-clusteridle-test.dts |  29 ++
+  ...7150-motorola-hanoip-clusteridle-venus.dts |  25 ++
+  ...sm7150-motorola-hanoip-cpu8-diagnostic.dts |  14 +
+  ...150-motorola-hanoip-cpufreq-diagnostic.dts |   7 +
+  ...150-motorola-hanoip-cpuidle-diagnostic.dts |   7 +
+  ...torola-hanoip-cpuidle-local-diagnostic.dts |   7 +
+  .../sm7150-motorola-hanoip-diagnostic.dts     |  15 +
+  ...150-motorola-hanoip-display-diagnostic.dts |  45 +++
+  .../sm7150-motorola-hanoip-gpu-diagnostic.dts |  16 ++
+  .../sm7150-motorola-hanoip-pmos-audio.dts     |  13 +
+  .../sm7150-motorola-hanoip-pmos-audio2.dts    | 116 ++++++++
+  .../sm7150-motorola-hanoip-pmos-audio3.dts    |  22 ++
+  ...sm7150-motorola-hanoip-pmos-perif-batt.dts |  57 ++++
+  .../sm7150-motorola-hanoip-pmos-perif.dts     |  84 ++++++
+  .../qcom/sm7150-motorola-hanoip-pmos.dts      |  13 +
+  ...m7150-motorola-hanoip-touch-diagnostic.dts |   9 +
+  ...0-motorola-hanoip-ufs-local-diagnostic.dts |  15 +
+  ...sm7150-motorola-hanoip-wifi-diagnostic.dts |  59 ++++
+  28 files changed, 1416 insertions(+)
 
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa0.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa0.dts
 new file mode 100644

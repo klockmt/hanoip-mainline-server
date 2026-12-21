@@ -348,7 +348,59 @@ The PMIC thermistor nodes booted here for the first time (the `boot_b` build pre
 Seen during the test and unrelated to U-Boot: on the USB cable, with no hub, Wi-Fi never connects. Both
 NetworkManager Wi-Fi profiles are bound to `connection.interface-name=wlan0`, but the interface is `wld0`. The boots
 earlier that day with the `boot_b` U-Boot show `wld0` too. `adguardhome` being stopped is by design: it runs only while
-`eth0` carries the LAN address (`HOMELAB.md`).
+`eth0` carries the LAN address (`HOMELAB.md`). Both are now issues: Wi-Fi is #59, `quiet_therm` is #60.
+
+## 7g. 2026-12-20: U-Boot moved to v2026.10, the latest stable release
+
+The same day, the base moved from `v2026.01` to `v2026.10`, the latest stable U-Boot release (`v2027.01` was at rc4).
+The commit is `55084065` and the tree `c54aa18f`, both pinned. The URL is `git.u-boot-project.org`, where
+`source.denx.de` now redirects; both hosts give the same commit for the tag. `git verify-tag` gives a good signature
+for `v2026.10` and for `v2026.01`, from EDDSA key `F3CEA8743D60E0192F9B4C7A2BE2A0F50ABFE40A` ("Thomas Rini",
+fetched from keys.openpgp.org; nobody here has certified it). The build checks the pinned commit and tree, not the
+signature.
+
+**The series went from 16 patches to 12** (tree `228aaa82` pinned). The patches keep their names, with new numbers:
+
+| Old patch | Why it left |
+|---|---|
+| 0001 `DISPCC_MDSS_CORE_BCR` | `v2026.10` has it (`dts/upstream`) |
+| 0008 fastboot on every UFS LUN | `fb_mmc.c` is not built: the server U-Boot has `FASTBOOT_FLASH` off, and `scripts/test-mainline-uboot` keeps it off. Upstream also moved that code to `fb_block.c` |
+| 0011 RPMh TCS done bit | `v2026.10` clears `RSC_DRV_IRQ_CLEAR` at the same place |
+| 0013 dwc3 gadget | `v2026.10` has the same `core.h`, `gadget.h`, soft reset, `run_stop` timeouts and `select_utmi_clk` delays. The only thing left was one `dev_err` turned into `dev_dbg` |
+
+The server's own patches (`kernel/mainline/uboot/0001`-`0003`) apply unchanged. One Kconfig symbol was renamed,
+`QCOM_UFS` to `UFS_QCOM` (`server.config`). The build's check that every `server.config` line survives
+`olddefconfig` caught it.
+
+**Upstream changes reviewed** in what this image uses:
+- `qcom_wdt_probe` stops the watchdog. `WATCHDOG_AUTOSTART` starts it again right after the probe (`initr_watchdog`),
+  so U-Boot still hands over a running watchdog.
+- `of_fixup.c` no longer forces USB to high speed when a driver exists for the SuperSpeed PHY. The new
+  `phy-qcom-qmp-combo` only matches `qcom,sc7280-qmp-usb3-dp-phy`, so on `qcom,sm7150-qmp-usb3-dp-phy` the fixup
+  applies as before. The driver is a lead for issue #42.
+- `ufs-qcom.c` sets `core_clk_unipro` from the OPP table in the device tree, with a fallback. `sm7150.dtsi` has
+  `operating-points-v2`.
+- The `efi_boottime.c` changes touch `LoadImage` errors and `Exit` ordering, not the handoff.
+
+**Compared with the `v2026.01` build** (both variants, `SOURCE_DATE_EPOCH` fixed): the embedded DTB is identical byte
+for byte, and the default environment's variables are identical. The `.config` differs only by the rename, the host
+tools' `RSASSA_PSS` rename, and symbols other options select (`DEVRES`, `MMU_PGPROT`, `NET_LEGACY`,
+`SUPPORTS_FW_LOADER`, `DM_GPIO_LOOKUP_LINE_NAME`). `u-boot.bin` grew from 1337864 to 1404232 bytes; the image is 548864
+bytes (sha256 `e706a409` for `u-boot-hanoip-server.img`).
+
+**RAM boot on the phone (2026-12-21, nothing flashed):** run as in 7f, image sha256 `e706a409`, slot b, image
+`26122003`. SSH over USB answered 26 s after `fastboot boot`. DMI reported `U-Boot` `2026.10-dirty` and the kernel
+`EFI v2.11 by Das U-Boot`. `hanoip-ml-abl-slot` gave `_b`, and `/chosen` carried the ABL's slot, `linux,hwrev` and
+`mmi,powerup_reason`. `qcom_wdt` was `active` (20 s), systemd `running` with no failed unit, and `hanoip-health`
+marked slot b successful. The UFS disks were all there, with no UFS, RPMh, dwc3 or QUSB2 error in the kernel log
+(42 warnings, against 44 in the `v2026.01` boot). `nvm-therm-adc` read 27.1 °C.
+
+Seen during the test and unrelated to U-Boot: on the USB cable with no hub, the phone reboots about every 5 minutes,
+with the `boot_b` U-Boot too (boots ending 00:00, 00:06 and 00:11). The cause is `hanoip-sentinel`: with no `eth0`,
+`hanoip-adguard-cable` keeps AdGuard Home stopped by design. The sentinel counts that as AdGuard not answering,
+restarts it (the cable unit stops it again within a second), and asks for `systemctl reboot` 180 s later, at about
+313 s into each boot. Its DNS lookup of Telegram's address also throws `socket.gaierror` every minute when there is
+no network. With Wi-Fi down (#59), only the hub's Ethernet stops the loop.
 
 ## 8. Commands used to reproduce (first attempt)
 ```

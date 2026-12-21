@@ -4,8 +4,8 @@ Date: Sat, 24 Oct 2026 14:00:12 +0000
 Subject: [PATCH] hanoip: bootflow: accept SCSI media
 
 ---
- boot/bootflow.c |    2 +-
- 1 file changed, 1 insertion(+), 1 deletion(-)
+  boot/bootflow.c | 2 +-
+  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/boot/bootflow.c b/boot/bootflow.c
 index d8a4a81a..51e46191 100644

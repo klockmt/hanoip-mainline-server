@@ -4,10 +4,10 @@ Date: Sun, 25 Oct 2026 11:58:39 +0000
 Subject: [PATCH] hanoip: mach-snapdragon: carry the ABL identity to Linux
 
 ---
- arch/arm/mach-snapdragon/Makefile       |    1 
- arch/arm/mach-snapdragon/abl_identity.c |  130 +++++++++++++++++++++++++++++++
- arch/arm/mach-snapdragon/of_fixup.c     |    6 +
- 3 files changed, 135 insertions(+), 2 deletions(-)
+  arch/arm/mach-snapdragon/Makefile       |   1 +
+  arch/arm/mach-snapdragon/abl_identity.c | 130 ++++++++++++++++++++++++
+  arch/arm/mach-snapdragon/of_fixup.c     |   6 +-
+  3 files changed, 135 insertions(+), 2 deletions(-)
 
 diff --git a/arch/arm/mach-snapdragon/Makefile b/arch/arm/mach-snapdragon/Makefile
 index 343e825c..53f94e7e 100644
@@ -155,10 +155,10 @@ index 00000000..b5a661b9
 +	return 0;
 +}
 diff --git a/arch/arm/mach-snapdragon/of_fixup.c b/arch/arm/mach-snapdragon/of_fixup.c
-index eec2c0c7..9857930e 100644
+index 374e6262..680f232b 100644
 --- a/arch/arm/mach-snapdragon/of_fixup.c
 +++ b/arch/arm/mach-snapdragon/of_fixup.c
-@@ -165,7 +165,9 @@ static int qcom_of_fixup_nodes(void * __maybe_unused ctx, struct event *event)
+@@ -281,7 +281,9 @@ static int qcom_of_fixup_nodes(void * __maybe_unused ctx, struct event *event)
  
  EVENT_SPY_FULL(EVT_OF_LIVE_BUILT, qcom_of_fixup_nodes);
  

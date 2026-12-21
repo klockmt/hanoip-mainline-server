@@ -7,8 +7,8 @@ Taken from sm7150-mainline/u-boot f8c04469 (branch tauchgang). Every
 U-Boot the ABL of hanoip has started carried it; it stays until a build
 without it is tried on the phone.
 ---
- .../arm/cpu/armv8/linux-kernel-image-header-vars.h |    2 +-
- 1 file changed, 1 insertion(+), 1 deletion(-)
+  arch/arm/cpu/armv8/linux-kernel-image-header-vars.h | 2 +-
+  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/arch/arm/cpu/armv8/linux-kernel-image-header-vars.h b/arch/arm/cpu/armv8/linux-kernel-image-header-vars.h
 index c6af825d..802d5255 100644

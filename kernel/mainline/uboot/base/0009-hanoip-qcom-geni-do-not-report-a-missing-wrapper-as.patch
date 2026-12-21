@@ -4,8 +4,8 @@ Date: Sat, 24 Oct 2026 14:00:13 +0000
 Subject: [PATCH] hanoip: qcom_geni: do not report a missing wrapper as an error
 
 ---
- drivers/misc/qcom_geni.c |    5 ++++-
- 1 file changed, 4 insertions(+), 1 deletion(-)
+  drivers/misc/qcom_geni.c | 5 ++++-
+  1 file changed, 4 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/misc/qcom_geni.c b/drivers/misc/qcom_geni.c
 index a62ae6a2..ef4c6a71 100644

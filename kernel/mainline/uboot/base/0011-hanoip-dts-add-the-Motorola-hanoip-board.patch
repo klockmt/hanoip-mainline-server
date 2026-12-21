@@ -4,8 +4,8 @@ Date: Sat, 24 Oct 2026 15:12:37 +0000
 Subject: [PATCH] hanoip: dts: add the Motorola hanoip board
 
 ---
- .../src/arm64/qcom/sm7150-motorola-hanoip.dts      |  957 ++++++++++++++++++++
- 1 file changed, 957 insertions(+)
+  .../src/arm64/qcom/sm7150-motorola-hanoip.dts | 957 ++++++++++++++++++
+  1 file changed, 957 insertions(+)
 
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip.dts
 new file mode 100755
