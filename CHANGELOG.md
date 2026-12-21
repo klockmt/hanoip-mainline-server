@@ -19,7 +19,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - `hanoip-health` tells the owner on Telegram, once, when the ABL gave up on the installed slot and started the other one. (#6)
 - The dashboard shows how the phone booted (direct or U-Boot), and the slot on a direct boot too. (#6)
 - `scripts/abl-direct-images` builds `boot`, `vendor_boot` and `dtbo` images that let the phone's own bootloader (ABL) start
-  Duranium with no U-Boot (#6). A proof, not the server's boot: updates still go through U-Boot. On the phone, from slot a:
+  Duranium with no U-Boot (#6). On the phone, from slot a:
   6 boots to a `running` system, about 16 s faster than through U-Boot; a kernel hung on purpose came back by
   itself, and a slot that never boots fell back to slot b. Slot a was then restored. Not tried with the hub. With it come
   `scripts/abl-wrap-image`, `scripts/abl-read-handover` (what the ABL handed over) and `scripts/test-abl-direct`.

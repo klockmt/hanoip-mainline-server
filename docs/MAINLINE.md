@@ -426,8 +426,8 @@ and booted once just before, without the thermistor fix.
 
 ## 7i. 2026-12-21: the ABL boots Duranium itself, with no U-Boot (issue #6)
 
-A proof, not the server's boot: slot a held these images for the tests and then got its partitions back. Slot b (U-Boot) was
-never written. Image `26122004`, its own kernel and initramfs, the device tree of the U-Boot of 7h.
+First a proof (this part), with slot a restored afterwards; then the update path and the way back (end of this section). Slot b (U-Boot)
+was never written. First image `26122004`, its own kernel and initramfs, the device tree of the U-Boot of 7h.
 
 **What the ABL wants** (`MBM-3.0-hanoip_retail-9522caba9cf-23`). Found by swapping one piece at a time under `fastboot boot`, which takes
 `boot` from RAM and `vendor_boot` and `dtbo` from the active slot. A refusal goes back to fastboot and costs no retry.
@@ -446,7 +446,7 @@ never written. Image `26122004`, its own kernel and initramfs, the device tree o
 - EFI variables: systemd finds the disk inside `userdata` through `LoaderDevicePartUUID`. A udev rule in the initramfs names the partition,
   and `root=` and `systemd.mount-extra=` (the ESP on `/boot`) are on the command line.
 - An initramfs that never finds the root is reset after 3 minutes (`hanoip-initrd-deadline.service`): systemd feeds the watchdog there too.
-  This deadline itself was not made to fire.
+  Made to fire in a VM (the phone's kernel and initramfs under QEMU, reset at 186 s) and then on the phone, see below.
 
 **How it was seen.** No UART and no console, so the stub also writes the registers and the device tree it got to `0xaf000000`. That RAM survives a
 reset with some bits flipped (`0x9d800000`, where ramoops is today, does not); three copies and a majority vote mend most of it.
@@ -467,14 +467,27 @@ reset with some bits flipped (`0x9d800000`, where ramoops is today, does not); t
 Afterwards `boot_a`, `vendor_boot_a` and `dtbo_a` were written back, slot a booted once through U-Boot, and slot b is active again. All six
 partitions hash as before the tests, and `vbmeta` of both slots was not written.
 
-**What is missing before it could replace U-Boot**
-- Updates: `systemd-sysupdate` writes a UKI to the ESP, which nothing reads here. `boot` and `vendor_boot` of a slot would have to be written
-  with each image, and they are tied to one `/usr` (`usrhash=`). Going back a version would be the ABL's slots, not systemd-boot's entries.
-- `hanoip-ml-abl-slot` prints nothing (it reads U-Boot's copy of the ABL's command line), so the dashboard has no slot. `hanoip-health`
-  still marked the right one, from `/proc/cmdline`.
-- The Alpine rescue in `super` is started by U-Boot: a slot with a direct boot has none.
+**The second round, same day: updates and the way back.** Images `26122101` and `26122102`, slot a direct, slot b through U-Boot.
+- An update is still `systemd-sysupdate` (`/usr` and the UKI on the ESP), followed by `scripts/slot-update` on the PC: it builds the three images for the
+  slot that is not running and `hanoip-slot-install` writes them, reads them back and makes that slot active. The two go together: until the
+  second one runs, the other slot points at the `/usr` that sysupdate has just replaced, so do not reboot in between.
+- `hanoip-slot switch` does what `fastboot set_active` does. Applied to copies of the phone's tables it gave the bytes the ABL wrote, both ways, apart
+  from the tries; then live, read back before the reboot.
+- The ABL starts a slot marked successful for ever. The first broken version on purpose restarted for 9 minutes that way and
+  needed fastboot by hand. Since then `hanoip-health` gives the running slot 3 tries back and leaves out the mark.
 
-**Not checked:** the hub, Ethernet and AdGuard Home (the phone was on the PC's cable), a cold start from power off, a power cut, and slot b.
+| Test | Result |
+|---|---|
+| `hanoip-slot switch`, no cable, b to a, a to b, b to a | SSH after 49, 42 and 50 s, `running` each time |
+| `systemd-sysupdate` while running a direct boot | installed, and booted from slot b |
+| `scripts/slot-update`, end to end | slot a written, active and booted |
+| A version that had booted and no longer finds its `/usr` | 3 resets by the deadline, then slot b by itself: SSH after 641 s. Slot a ends up unbootable, slot b marked successful, the owner's message sent |
+| `sysrq b` while writing 200 MB, 3 times | SSH after 25 s, `running`, ext4 journal recovered, no failed unit |
+| `fastboot boot` of the U-Boot image with slot a direct | Duranium through U-Boot |
+| The same with `ml_boot` patched to skip EFI | the Alpine root in `super`. It needs its kernel 16 MiB into `boot` of the active slot: `hanoip-slot-install` writes less than that and leaves it alone |
+
+**Not checked:** the hub, Ethernet and AdGuard Home on a direct boot (the phone was on the PC's cable), a cold start from power off, a power cut
+in the middle of writing a partition table, and a direct boot from slot b.
 
 **To repeat it**, on the slot that is not in use, with its three partitions backed up:
 ```
