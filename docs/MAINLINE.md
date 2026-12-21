@@ -400,7 +400,8 @@ with the `boot_b` U-Boot too (boots ending 00:00, 00:06 and 00:11). The cause is
 `hanoip-adguard-cable` keeps AdGuard Home stopped by design. The sentinel counts that as AdGuard not answering,
 restarts it (the cable unit stops it again within a second), and asks for `systemctl reboot` 180 s later, at about
 313 s into each boot. Its DNS lookup of Telegram's address also throws `socket.gaierror` every minute when there is
-no network. With Wi-Fi down (#59), only the hub's Ethernet stops the loop.
+no network. With Wi-Fi down (#59), only the hub's Ethernet stops the loop. Both are fixed in image `26122004` (#59, #61;
+`DURANIUM.md`).
 
 ## 8. Commands used to reproduce (first attempt)
 ```

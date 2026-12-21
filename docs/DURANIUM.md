@@ -691,5 +691,9 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
 - **Boot, off the hub.** `IMAGE_VERSION=26122004`, `running`, nothing failed, slot `_b` marked successful, the boot
   counter cleared. `wlan0` (from `10-hanoip-wlan.link`) connected by itself. At 732 s, still the same boot: SSH over the
   tailnet, a name resolved, AdGuard stopped by design, no restart or reboot asked by the sentinel.
-- **Not checked on `26122004`:** the hub (Ethernet, AdGuard starting, Wi-Fi going off and back). The sentinel still
-  logs a `socket.gaierror` traceback when it looks up Telegram's address before the network is up; it is harmless.
+- **Hub plugged and unplugged live, in the same boot.** Plugged: `eth0` at 1000 Mbit/s with the LAN DNS address and the
+  default route, AdGuard started by itself and answered a query from the PC, Wi-Fi went off. Unplugged: `eth0` gone at
+  1335 s, AdGuard stopped at 1339 s, Wi-Fi connected again at 1346 s (about 12 s without a network), SSH over the
+  tailnet, no restart or reboot asked by the sentinel.
+- **Known and harmless:** the sentinel logs a `socket.gaierror` traceback when it looks up Telegram's address before the
+  network is up.
