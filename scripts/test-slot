@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests hanoip-slot-switch (issue #6) on made-up UFS LUNs in files: no phone, no root. The expected tables follow what
+"""Tests hanoip-slot (issue #6) on made-up UFS LUNs in files: no phone, no root. The expected tables follow what
 `fastboot set_active` left on the phone on 2026-12-21, in both directions."""
 import ctypes
 import os
@@ -13,7 +13,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
-SCRIPT = os.path.join(HERE, "..", "pmaports", "device", "testing", "device-motorola-hanoip", "hanoip-slot-switch")
+SCRIPT = os.path.join(HERE, "..", "pmaports", "device", "testing", "device-motorola-hanoip", "hanoip-slot")
 SLOT = runpy.run_path(SCRIPT)
 BLOCKS = 64
 IDLE_TYPE = b"\x77" * 16
@@ -122,7 +122,7 @@ class SwitchTest(unittest.TestCase):
                 lun = FakeBootLun(SLOT["BOOT_LUN"][old])
                 SLOT["switch"](self.tables(), lun, new)
                 self.assertEqual(lun.lun, SLOT["BOOT_LUN"][new])
-                self.assertEqual(self.flags(f"boot_{new}"), (b"boot".ljust(16, b"\1"), 0x17))  # priority 3, active, 2 tries
+                self.assertEqual(self.flags(f"boot_{new}"), (b"boot".ljust(16, b"\1"), 0x1F))  # priority 3, active, 3 tries
                 self.assertEqual(self.flags(f"boot_{old}"), (IDLE_TYPE, 0x72))  # priority 2, still marked good
                 self.assertEqual(self.flags(f"abl_{new}"), (b"abl".ljust(16, b"\1"), 0x7F))
                 self.assertEqual(self.flags(f"abl_{old}"), (IDLE_TYPE, 0x7B))
@@ -150,12 +150,37 @@ class SwitchTest(unittest.TestCase):
         self.refuses(FakeBootLun(0), "a", "boot LUN is 0")
         self.refuses(FakeBootLun(1), "b", "not the active one")
 
-    def test_the_running_slot_must_be_marked_good(self) -> None:
-        self.luns("b")
-        table = next(t for t in self.tables() if t.disk == self.path("f"))
-        table.entries[table.partitions()["boot_b"] + SLOT["FLAGS"]] = 0x37
+    def set_flags(self, lun: str, name: str, flags: int) -> None:
+        table = next(t for t in self.tables() if t.disk == self.path(lun))
+        table.entries[table.partitions()[name] + SLOT["FLAGS"]] = flags
         table.write(bytes(table.entries))
-        self.refuses(FakeBootLun(2), "a", "not marked good")
+
+    def test_the_slot_left_behind_can_be_fallen_back_to(self) -> None:
+        """hanoip-slot good leaves the running slot without the successful mark, and the ABL only falls back to one that has it."""
+        self.luns("b")
+        self.set_flags("f", "boot_b", 0x1F)
+        SLOT["switch"](self.tables(), FakeBootLun(2), "a")
+        self.assertEqual(self.flags("boot_b")[1], 0x5A)
+
+    def test_a_good_slot_keeps_its_tries_while_the_other_can_take_over(self) -> None:
+        """Seen on 2026-12-21: the ABL started slot a, marked successful and without its /usr, again and again."""
+        for flags, other, want in ((0x0F, 0x72, 0x1F), (0x77, 0x72, 0x1F), (0x0F, 0xB2, 0x5F), (0x0F, 0x3A, 0x5F), (0x0F, 0xF2, 0x5F)):
+            with self.subTest(flags=flags, other=other):
+                self.luns("a")
+                self.set_flags("e", "boot_a", flags)
+                self.set_flags("f", "boot_b", other)
+                before = self.contents()
+                SLOT["good"](self.tables(), "a", dry_run=True)
+                self.assertEqual(self.contents(), before)
+                SLOT["good"](self.tables(), "a")
+                self.assertEqual((self.flags("boot_a")[1], self.flags("boot_b")[1]), (want, other))
+                self.assertEqual({lun for lun, disk in self.contents().items() if disk != before[lun]}, {"e"})
+
+    def test_a_slot_that_is_not_running_is_not_good(self) -> None:
+        before = self.luns("b")
+        with self.assertRaisesRegex(SLOT["SlotError"], "not the active one"):
+            SLOT["good"](self.tables(), "a")
+        self.assertEqual(self.contents(), before)
 
     def test_a_damaged_table_is_refused(self) -> None:
         for at, says in ((2 * 4096 + 60, "wrong checksum"), (4096, "no partition table")):
@@ -177,7 +202,7 @@ class SwitchTest(unittest.TestCase):
             SLOT["UfsBootLun"]("/dev/null", FakeUfs(response=0xF7)).read()
 
     def test_only_a_and_b_are_slots(self) -> None:
-        for args in ([], ["c"], ["_a"], ["a", "b"]):
+        for args in ([], ["a"], ["switch"], ["good", ""], ["switch", "_a"], ["good", "a", "b"], ["bad", "a"]):
             self.assertEqual(subprocess.run([sys.executable, "-B", SCRIPT, *args], capture_output=True, check=False).returncode, 2)
 
 

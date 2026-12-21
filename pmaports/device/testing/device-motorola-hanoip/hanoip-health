@@ -34,7 +34,8 @@ while :; do
 	if reachable; then
 		# The slot the ABL started, not qbootctl's "current": that one is read from the image's command line, always _a.
 		slot=$(hanoip-ml-abl-slot 2>/dev/null)
-		qbootctl -m ${slot#_} && logger -t hanoip-health "slot marked successful" || logger -t hanoip-health "qbootctl -m failed"
+		# hanoip-slot good keeps the ABL counting; qbootctl -m, which stops it, only when that fails.
+		{ hanoip-slot good "${slot#_}" || qbootctl -m ${slot#_}; } && logger -t hanoip-health "slot marked successful" || logger -t hanoip-health "the slot could not be marked"
 		touch "${HANOIP_UP:-/run/hanoip-up}"
 		tell_fallback "${slot#_}"
 		exit 0

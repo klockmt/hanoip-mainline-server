@@ -159,7 +159,7 @@ def slot_successful():
     for line in reversed(out.splitlines()):
         if line == "slot marked successful":
             return True
-        if line == "qbootctl -m failed":
+        if line == "the slot could not be marked":
             return False
     return None
 

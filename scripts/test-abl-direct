@@ -51,7 +51,6 @@ def fake_uki(sections: list[tuple[str, bytes]]) -> bytes:
 
 def cpio(name: str) -> bytes:
     with tempfile.TemporaryDirectory() as tmp:
-        os.makedirs(os.path.dirname(os.path.join(tmp, name)), exist_ok=True)
         with open(os.path.join(tmp, name), "w") as f:
             f.write(name)
         return subprocess.run(["cpio", "-o", "-H", "newc", "--quiet"], cwd=tmp, input=name.encode() + b"\n", check=True,
@@ -94,7 +93,7 @@ class DirectImagesTest(unittest.TestCase):
         return os.path.join(self.dir.name, name)
 
     def build(self, *extra: str, initrd: bytes | None = None) -> subprocess.CompletedProcess[str]:
-        uki = fake_uki([(".linux", fake_image()), (".initrd", initrd or gzip.compress(cpio("usr/bin/qbootctl")) + b"\0\0" + cpio("second")),
+        uki = fake_uki([(".linux", fake_image()), (".initrd", initrd or gzip.compress(cpio("first")) + b"\0\0" + cpio("second")),
                         (".cmdline", b"quiet androidboot.slot_suffix=_a usrhash=1234 rw\0"), (".cmdline", b"rescue")])
         IMAGES["write_file"](self.path("uki.efi"), uki)
         return subprocess.run([os.path.join(HERE, "abl-direct-images"), self.path("uki.efi"), self.dtb, self.path("out"), *extra],
@@ -133,17 +132,8 @@ class DirectImagesTest(unittest.TestCase):
         self.assertEqual(self.build("--slot", "a").returncode, 0)
         self.unpack()
         files = subprocess.run(["zstd", "-dcq", self.path("vb/vendor_ramdisk")], capture_output=True, check=True).stdout
-        for name in (b"usr/bin/qbootctl", b"second", b"rules.d/98-hanoip-nested-gpt.rules", b"sysinit.target.wants/hanoip-initrd-deadline.service"):
+        for name in (b"first", b"second", b"rules.d/98-hanoip-nested-gpt.rules", b"sysinit.target.wants/hanoip-initrd-deadline.service"):
             self.assertIn(name, files)
-        listing = subprocess.run(["cpio", "-itv", "--quiet"], input=files[files.rindex(b"070701", 0, files.index(b"98-hanoip")):],
-                                 capture_output=True, check=True).stdout.decode()
-        script = next(line for line in listing.splitlines() if line.endswith("usr/bin/hanoip-initrd-deadline"))
-        self.assertTrue(script.startswith("-rwxr-xr-x"), script)
-
-    def test_an_initramfs_without_qbootctl_is_refused(self) -> None:
-        done = self.build("--slot", "a", initrd=gzip.compress(cpio("second")))
-        self.assertNotEqual(done.returncode, 0)
-        self.assertIn("no qbootctl", done.stderr)
 
     def test_dtbo_has_one_overlay_for_this_board(self) -> None:
         self.assertEqual(self.build("--slot", "a").returncode, 0)

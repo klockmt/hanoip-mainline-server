@@ -132,7 +132,7 @@ source="
 	hanoip.preset
 	hanoip-health
 	hanoip-slot-install
-	hanoip-slot-switch
+	hanoip-slot
 	hanoip-health.service
 	hanoip-ethernet-wifi
 	hanoip-ethernet-wifi.service
@@ -269,7 +269,7 @@ package() {
 	install -Dm644 "$srcdir/hanoip-usb-recover.service" "$pkgdir/etc/systemd/system/hanoip-usb-recover.service"
 	install -Dm755 "$srcdir/hanoip-health" "$pkgdir/usr/bin/hanoip-health"
 	install -Dm755 "$srcdir/hanoip-slot-install" "$pkgdir/usr/bin/hanoip-slot-install"
-	install -Dm755 "$srcdir/hanoip-slot-switch" "$pkgdir/usr/bin/hanoip-slot-switch"
+	install -Dm755 "$srcdir/hanoip-slot" "$pkgdir/usr/bin/hanoip-slot"
 	install -Dm644 "$srcdir/hanoip-health.service" "$pkgdir/etc/systemd/system/hanoip-health.service"
 	# Wi-Fi off while eth0 carries the server (a poll loop: the NM dispatcher misses boot without eth0 and lost addresses).
 	install -Dm755 "$srcdir/hanoip-ethernet-wifi" "$pkgdir/usr/bin/hanoip-ethernet-wifi"
@@ -400,7 +400,7 @@ mainline() {
 		usr/bin/hanoip-usb-gadget etc/systemd/system/hanoip-usb-gadget.service \
 		usr/bin/hanoip-usb-role etc/systemd/system/hanoip-usb-role.service etc/systemd/system/hanoip-usb-role-watch.service \
 		usr/bin/hanoip-usb-recover etc/systemd/system/hanoip-usb-recover.service \
-		usr/bin/hanoip-health usr/bin/hanoip-slot-install usr/bin/hanoip-slot-switch etc/systemd/system/hanoip-health.service \
+		usr/bin/hanoip-health usr/bin/hanoip-slot-install usr/bin/hanoip-slot etc/systemd/system/hanoip-health.service \
 		usr/bin/hanoip-ethernet-wifi etc/systemd/system/hanoip-ethernet-wifi.service usr/lib/systemd/network/10-hanoip-usb-eth.link \
 		usr/lib/systemd/network/10-hanoip-wlan.link \
 		usr/lib/udev/rules.d/90-hanoip-ufs.rules \
@@ -462,7 +462,7 @@ f2b7787554884dcc204745d1779bfab3e0ac64e0b8d86d4bb93e6cd9b41e859ffddec076beceb5bc
 9ae6d893c333d8e3b489ab0b5ed6025fed1f810aba7bb55d709326bcd79f99a6ece215baa04e66c1da28dee5862dbd3367d18249f388d15de692b08b578183d9  hanoip-sentinel
 1a740fb2e04351b8d0136647804739253e0e0db866f4a9666d947b261195fa18f5d80ff1725b3e148b2317842c95f3a586d57ae1bcd7a481dd90f3904e96e734  hanoip-sentinel.service
 87a8e049f674df72c57264257165ac976cb078a5eef3486db0ad3a316ce5a8014e2bd2fddce25e6fc52fa5dca06abcf524f5aa3169523bdbb371dbb82ae47932  hanoip-sentinel.conf
-d3f034e19edb9de72f80b93f3078eb9024833ab1247a9f064cdc8040bc772c6fefff131d2f709ea8111e792f3f7c9eb9522ff61ecde471a7a31e82ce59ca0d26  hanoip-dashboard
+325766754b5581eff807ac9ac2550d061f54ade8311e687df2c279676c120eda839fbdbb02bdfda29f88500702e5537215763bd057fb4bc1ef4dfaedf0bbe165  hanoip-dashboard
 633788b5dac04f7d7cd287fc6c1cac28eecc42fae6f5670386582c40287737de5980f9c75aefb1ddcab2043de22e908baa6975cf36e4ab16f4db8b379d0ea0f5  hanoip-dashboard.service
 6f615e1603f9090067e49fb94d2e326ecb2ea4f608b1616a8437fdc420d7d0e39098f451b66a7c15b889a027bb459ce0635feb4451832bf3d628da71c6261487  hanoip-boot-entries
 52b6d84c83ff54f9393a9ff66fc54c59c4beaaa94072b864d539fd39f6566240041b325fd926aa9612eaae4d84548f124786d8b5a2d943e43153200845d4c7fd  hanoip-boot-entries.service
@@ -514,9 +514,9 @@ b0bf18d5039d61e5479202ba56670d10cc3d81685a3d19b7690327fcbd7e2062792a389bfbad60a0
 fa97eb75b7ad03db47e786cd3ed17b6de5b21d08f9e3c56ac1194e1d608467c34742fec7ce5e754520573fdb83fc6ca60feb7370c3136ae6e98394381470d2de  hanoip-usb-recover
 25ac21de9a1deb9312966fe377d064bb1fd958d498c60470a906d25b78da47dabe3612ab6cf975816c4f8ced53db214e24737c47e9fd6970da29dcf66fb6d437  hanoip-usb-recover.service
 ee14c119b8f611be042fcbdc4e8be0db31f703a7d22d0b3bd48736be9aa94b8989ad69a2e3758123046b833554bcadcd34f84e0255f668cb2375a53e0a1892b1  hanoip.preset
-b0c306d6528fbf3efae333c3f53fb5f590e4dec3d6ebaab02fac0c5bb525dfb999c2eb5c6ef0606b92b2c0d7f7bdd59e761859137ec99f2982beee714f334f73  hanoip-health
-8f0ec14288b6eb0b2d3f079b4ca277f51d5d741f889d97f9b75b643fdfa94c2822d06dc7f686d84e81323d96b6e060382e7874df052f0b6857a60f775a3c39bd  hanoip-slot-install
-ab575dda754c7f9512fc700344ee189f5caeef7ca18176ebb5b1547cff4f24d724ee816f59cae7e7f59e1f1a891c857a147b7244b006ae4502033f1bc2cff5dc  hanoip-slot-switch
+5232e9b4cca564449cd073e20f3e34bd4a3d91ac170186f76bb43c85d0b6ac258692359752b404770bbac8fe1b6d2cd7fd1015b7b29436368c8ec50ac5eb9010  hanoip-health
+2b77d2bfbcda3e1e60fe17e53431951aafe0a613dac37eae01d56a6473dce99ff1510d553c67a80006a1dd1d6243e9081bb3be0aee39aa165cd9e94f54d902aa  hanoip-slot-install
+be0d9c299072202edc791370bbd06a4d0079dde42a3dc6d0855f2019939121038b0e0bc710e26a5942e6737d51cf641016f94bad0aa843d335ecf50224dcb0e0  hanoip-slot
 f7a55fa78f777b6bd8f59faed0370ce2a4147db68e41f93136c13384ccee61b9121c3fb02edc2f4515f5ccd18fc5150bd51426ba629e3becd9efbab92fc7a192  hanoip-health.service
 0b2c775e319d7ef348689fab38568468c33b1474ac4f478c0ec889ed102e2e8bcc7f20ee6752d820a761202157196b83a9dd1e6df10419a86fda4756d9143161  hanoip-ethernet-wifi
 ab229eef59dbb417ba1d87af51acd391cc710588996bf0bb95b90a74edf2f73314d680ea5c2361be668ffdcb4459a37f0394da8d8596da0c3838e659bb848412  hanoip-ethernet-wifi.service

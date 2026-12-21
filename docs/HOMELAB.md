@@ -74,7 +74,7 @@ a boot without them is still a clean boot.
 | `hanoip-thermal` | From 40 °C pauses charging, from 45 °C caps the CPU, at 55 °C warns on Telegram and powers off | `docs/BATTERY.md` |
 | `hanoip-bot` | The Telegram bot: `/up`, `/status`, `/status -h`, `/status -t=MIN -g=MIN`, `/stop`, `/notes` (lists them); only the owner's private chat. Its secrets are in `/etc/hanoip/telegram.env`, restored by `scripts/restore-server` | `hanoip-bot --alert TEXT` sends one message |
 | `hanoip-led` | The notification LED | `systemctl status hanoip-led` |
-| `hanoip-health` (a one-shot at boot, not a daemon) | Once sshd runs and the phone has an address (`usb0` 172.16.42.1, or `wlan0` or `eth0`), runs `qbootctl -m` for the slot the ABL started. If that has not happened within 600 s of the kernel start, it reboots (`reboot -f`), so the ABL counts a failed boot. The Ethernet-only path is still open (#28) | `journalctl -u hanoip-health`; `fastboot getvar slot-successful:b` |
+| `hanoip-health` (a one-shot at boot, not a daemon) | Once sshd runs and the phone has an address (`usb0` 172.16.42.1, or `wlan0` or `eth0`), gives the slot the ABL started its tries back (`hanoip-slot good`). If that has not happened within 600 s of the kernel start, it reboots (`reboot -f`), so the ABL counts a failed boot. The Ethernet-only path is still open (#28) | `journalctl -u hanoip-health`; `fastboot getvar slot-successful:b` |
 | `hanoip-usb-gadget` | The USB network (NCM) to the PC | `ip link` shows `usb0` |
 | `hanoip-modem` and its helpers (qrtr, pd-mapper, tqftpserv, rmtfs) | Brings the modem up, which runs the Wi-Fi firmware (subpackage `device-motorola-hanoip-modem`) | `dmesg` shows `icnss: WLAN FW is ready` |
 | `tailscaled` | The tailnet | `tailscale status` |

@@ -184,6 +184,12 @@ FAKE_SLOT=_b FAKE_SSHD=1 FAKE_USB=1 health 20
 grep -qx 'qbootctl -m b' "$calls" || fail "a boot from slot b did not mark slot b good"
 FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
 grep -qx 'qbootctl -m a' "$calls" || fail "a boot from slot a did not mark slot a good"
+# A slot marked successful is started for ever by the ABL, even when it stopped booting (2026-12-21): hanoip-slot gives the tries
+# back instead, and qbootctl -m is only for when it fails.
+printf '#!/bin/sh\necho "hanoip-slot $*" >> "%s"\n' "$calls" > "$bin/hanoip-slot"; chmod +x "$bin/hanoip-slot"
+FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
+grep -qx 'hanoip-slot good a' "$calls" && ! grep -q '^qbootctl' "$calls" || fail "the running slot was marked successful, so the ABL would never give it up"
+rm "$bin/hanoip-slot"
 # hanoip-slot-install records the slot it expects; the owner hears once when the ABL came up from the other one, and again at
 # the next boot only if the message did not go out.
 printf '#!/bin/sh\necho "alert $*" >> "%s"\n[ -z "${FAKE_OFFLINE:-}" ]\n' "$calls" > "$bin/fake-alert"; chmod +x "$bin/fake-alert"

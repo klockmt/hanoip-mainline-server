@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs a direct-boot image (scripts/abl-direct-images, issue #6) in the slot that is not running and makes the ABL start
-# it next. hanoip-slot-switch gives that slot two tries and leaves the running one marked good, so a version that never
-# reaches hanoip-health falls back to this one by itself. The running slot is never written.
+# it next. `hanoip-slot switch` gives that slot a few tries, so a version that never reaches hanoip-health falls back to the
+# running one by itself. The running slot is never written.
 # Usage: hanoip-slot-install DIR       DIR holds boot.img, vendor_boot.img, dtbo.img and SHA256SUMS
 #        hanoip-slot-install --switch  only start the other slot next, as it is (going back a version)
 # Run systemd-sysupdate first: the image is tied to one /usr by its usrhash=. DRY_RUN=1 checks everything and writes nothing.
@@ -54,14 +54,14 @@ _a) current=a target=b ;;
 _b) current=b target=a ;;
 *) die "the running slot is '$current': expected _a or _b" ;;
 esac
-# The ABL only falls back to a slot that is marked good.
-qbootctl -n "$current" | grep -q 'is marked successful' || die "slot $current is not marked good yet: there would be nothing to fall back to"
+# Only a slot that works may become the fallback.
+[ -e "${HANOIP_UP:-/run/hanoip-up}" ] || die "hanoip-health has not found this boot good yet: there would be nothing to fall back to"
 if [ "$dir" != --switch ]; then
 	check_image
-	DRY_RUN=1 hanoip-slot-switch "$target" >/dev/null || die "the switch would fail: nothing was written"
+	DRY_RUN=1 hanoip-slot switch "$target" >/dev/null || die "the switch would fail: nothing was written"
 	for p in boot vendor_boot dtbo; do write_partition "$p"; done
 fi
-run hanoip-slot-switch "$target"
+run hanoip-slot switch "$target"
 [ -z "${DRY_RUN:-}" ] || exit 0
 mkdir -p "$(dirname "$expected")"
 echo "$target" > "$expected" # hanoip-health tells the owner when another slot comes up

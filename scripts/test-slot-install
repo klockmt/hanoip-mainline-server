@@ -1,7 +1,6 @@
 #!/bin/sh
 # Tests the A/B switch of the direct boot (issue #6) without the phone: which slot is running (hanoip-ml-abl-slot), what
-# hanoip-slot-install refuses, writes and records, and what the initramfs does when it finds no root. Files stand in for
-# the partitions; qbootctl is a stand-in that knows which slots are good and logs what would change.
+# hanoip-slot-install refuses, writes and records. Files stand in for the partitions; hanoip-slot has its own test (test-slot).
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -13,18 +12,9 @@ bin=$tmp/bin calls=$tmp/calls disk=$tmp/disk img=$tmp/img expected=$tmp/state/ex
 mkdir -p "$bin" "$disk/by-partlabel" "$disk/by-partuuid" "$img"
 usr=11111111222233334444555555555555 verity=66666666777788889999aaaaaaaaaaaa
 
-cat > "$bin/qbootctl" <<EOF
-#!/bin/sh
-case \$1 in
--n) case " \${FAKE_GOOD:-} " in *" \$2 "*) echo "SLOT _\$2: is marked successful" ;; *) echo "SLOT _\$2: is not marked successful" ;; esac ;;
--b) case " \${FAKE_BAD:-} " in *" \$2 "*) echo "SLOT _\$2: is not marked bootable" ;; *) echo "SLOT _\$2: is marked bootable" ;; esac ;;
-*) echo "qbootctl \$*" >> "$calls" ;;
-esac
-EOF
 printf '#!/bin/sh\necho "_${FAKE_SLOT:-b}"\n' > "$bin/hanoip-ml-abl-slot"
 printf '#!/bin/sh\necho "blockdev $*" >> "%s"\n[ -z "${FAKE_ROT:-}" ] || printf X | dd of="$2" bs=1 conv=notrunc 2>/dev/null\n' "$calls" > "$bin/blockdev"
-printf '#!/bin/sh\n[ -z "${FAKE_STUCK:-}" ] || exit 1\n[ -n "${DRY_RUN:-}" ] || echo "hanoip-slot-switch $*" >> "%s"\n' "$calls" > "$bin/hanoip-slot-switch"
-printf '#!/bin/sh\necho "systemctl $*" >> "%s"\n' "$calls" > "$bin/systemctl"
+printf '#!/bin/sh\n[ -z "${FAKE_STUCK:-}" ] || exit 1\n[ -n "${DRY_RUN:-}" ] || echo "hanoip-slot $*" >> "%s"\n' "$calls" > "$bin/hanoip-slot"
 chmod +x "$bin"/*
 export PATH=$bin:$PATH
 
@@ -52,16 +42,16 @@ reset() {
 	rm -rf "$tmp/state"; : > "$calls"
 	image a
 }
-install_slot() { HANOIP_DISK_DIR=$disk HANOIP_SLOT_EXPECTED=$expected sh "$d/hanoip-slot-install" "$@" > "$tmp/out" 2>&1; }
-untouched() { for f in "$disk"/by-partlabel/*; do cmp -s -n 8192 "$f" /dev/zero || return 1; done; ! grep -q '^hanoip-slot-switch' "$calls" && [ ! -e "$expected" ]; }
-export FAKE_GOOD="a b"
+install_slot() { HANOIP_UP=${FAKE_UP:-$tmp/up} HANOIP_DISK_DIR=$disk HANOIP_SLOT_EXPECTED=$expected sh "$d/hanoip-slot-install" "$@" > "$tmp/out" 2>&1; }
+untouched() { for f in "$disk"/by-partlabel/*; do cmp -s -n 8192 "$f" /dev/zero || return 1; done; ! grep -q '^hanoip-slot switch' "$calls" && [ ! -e "$expected" ]; }
+: > "$tmp/up"
 
 reset; install_slot "$img" || fail "a good image was refused"
 for p in boot vendor_boot dtbo; do
 	head -c "$(stat -c %s "$img/$p.img")" "$disk/by-partlabel/${p}_a" | cmp -s - "$img/$p.img" || fail "${p}_a does not hold the image"
 	cmp -s -n 8192 "$disk/by-partlabel/${p}_b" /dev/zero || fail "the running slot's ${p}_b was written"
 done
-[ "$(tail -1 "$calls")" = "hanoip-slot-switch a" ] || fail "the new slot was not made active, or not as the last step"
+[ "$(tail -1 "$calls")" = "hanoip-slot switch a" ] || fail "the new slot was not made active, or not as the last step"
 [ "$(cat "$expected")" = a ] || fail "the slot that should come up was not recorded"
 
 reset; image b; if install_slot "$img" || ! untouched; then fail "an image built for the running slot was accepted"; fi
@@ -69,20 +59,10 @@ reset; echo changed > "$img/boot.img"; if install_slot "$img" || ! untouched; th
 reset; sed -i '/dtbo/d' "$img/SHA256SUMS"; if install_slot "$img" || ! untouched; then fail "a file with no hash was accepted"; fi
 reset; rm "$disk/by-partuuid/66666666-7777-8888-9999-aaaaaaaaaaaa"
 if install_slot "$img" || ! untouched; then fail "an image whose /usr is not installed was accepted"; fi
-reset; if FAKE_GOOD=a install_slot "$img" || ! untouched; then fail "it ran with the running slot not marked good (nothing to fall back to)"; fi
+reset; if FAKE_UP=$tmp/none install_slot "$img" || ! untouched; then fail "it ran before hanoip-health found this boot good (nothing to fall back to)"; fi
 reset; if FAKE_STUCK=1 install_slot "$img" || ! untouched; then fail "it wrote although the slot could not be switched afterwards"; fi
-reset; if FAKE_ROT=1 install_slot "$img" || grep -q '^hanoip-slot-switch' "$calls"; then fail "a partition that reads back wrong was made active"; fi
+reset; if FAKE_ROT=1 install_slot "$img" || grep -q '^hanoip-slot switch' "$calls"; then fail "a partition that reads back wrong was made active"; fi
 reset; DRY_RUN=1 install_slot "$img" && untouched || fail "DRY_RUN=1 changed something"
 reset; install_slot --switch || fail "--switch failed"
-[ "$(cat "$calls")" = "hanoip-slot-switch a" ] && [ "$(cat "$expected")" = a ] || fail "--switch did not only change the active slot"
-
-# --- the initramfs that finds no root ---
-deadline() {
-	: > "$calls"
-	HANOIP_DEADLINE=0 HANOIP_KMSG=$tmp/kmsg HANOIP_CMDLINE=$tmp/cmdline sh "$root/kernel/mainline/abl/hanoip-initrd-deadline"
-	[ "$(tail -1 "$calls")" = "systemctl reboot -ff" ] || fail "the initramfs deadline did not reset the phone"
-}
-deadline; grep -qx 'qbootctl -u a' "$calls" || fail "a slot with no root was not given up although the other one is good"
-FAKE_GOOD=a deadline; ! grep -q 'qbootctl -u' "$calls" || fail "the last good slot was given up: the ABL would stop in fastboot"
-FAKE_BAD=b deadline; ! grep -q 'qbootctl -u' "$calls" || fail "the slot was given up for one that is marked unbootable"
+[ "$(cat "$calls")" = "hanoip-slot switch a" ] && [ "$(cat "$expected")" = a ] || fail "--switch did not only change the active slot"
 echo "ok    test-slot-install"

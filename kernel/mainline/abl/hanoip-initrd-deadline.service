@@ -1,5 +1,5 @@
 # Goes into the initramfs of a direct boot (issue #6). systemd feeds the hardware watchdog there too, so an initramfs that never
-# finds the root would sit still for good. The script resets the phone after 3 minutes. The switch to the
+# finds the root would sit still for good. After 3 minutes reset, and the ABL counts a failed boot. The switch to the
 # real root stops this unit.
 [Unit]
 Description=Reset the phone if the initramfs does not reach the root
@@ -8,4 +8,4 @@ Conflicts=shutdown.target initrd-switch-root.target
 Before=initrd-switch-root.target
 
 [Service]
-ExecStart=/usr/bin/hanoip-initrd-deadline
+ExecStart=/bin/sh -c 'sleep 180; echo "hanoip: no root after 180 s, rebooting" > /dev/kmsg; systemctl reboot -ff'

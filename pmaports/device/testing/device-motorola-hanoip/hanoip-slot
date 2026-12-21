@@ -1,14 +1,19 @@
 #!/usr/bin/python3
-"""Makes the ABL start the other slot at the next boot, as `fastboot set_active` does, with no cable (issue #6).
+"""The ABL's A/B state from the running phone, with no cable (issue #6).
 
-qbootctl -s cannot do it here: it looks for boot_a and boot_b in one partition table, and this phone keeps each slot in its
-own UFS LUN. What the ABL changes was read from the tables before and after `fastboot set_active` (2026-12-21):
+  hanoip-slot switch a|b   the ABL starts that slot next, with a few tries, and comes back to the running one if it fails
+  hanoip-slot good a|b     the running slot works: hanoip-health calls it at every boot
+DRY_RUN=1 checks everything and writes nothing.
+
+switch does what `fastboot set_active` does. qbootctl -s cannot: it looks for boot_a and boot_b in one partition table, and this
+phone keeps each slot in its own UFS LUN. Read from the tables before and after `fastboot set_active` (2026-12-21):
   - every a/b partition swaps its type GUID with its twin, and the active bit moves to the new slot;
-  - boot of the new slot gets the highest priority, its tries and no successful or unbootable mark; boot of the old slot only
-    loses priority, so it stays marked good and the ABL falls back to it when the tries run out;
+  - boot of the new slot gets the highest priority, its tries and no successful or unbootable mark; boot of the old slot loses
+    priority and is marked successful, because the ABL falls back to nothing else;
   - the UFS boot LUN is 1 for slot a and 2 for slot b.
+good does not mark the slot successful, as qbootctl -m does, while the other slot could take over: the ABL starts a successful
+slot for ever, even when it stopped booting (seen on 2026-12-21). It only gives the tries back.
 Everything is checked before the first write, every table is read back, and a failure puts the old state back.
-Usage: hanoip-slot-switch a|b      DRY_RUN=1 checks everything and writes nothing
 """
 import ctypes
 import fcntl
@@ -19,7 +24,7 @@ import zlib
 
 BLOCK = 4096
 ENTRY = 128
-TRIES = 2
+TRIES = 3
 FLAGS = 54  # the byte of an entry with the ABL's bits
 PRIORITY, ACTIVE, TRIES_SHIFT, SUCCESSFUL, UNBOOTABLE = 0x03, 0x04, 3, 0x40, 0x80
 BOOT_LUN = {"a": 1, "b": 2}
@@ -136,10 +141,24 @@ def plan(tables: list[PartitionTable], new: str) -> None:
         to[t + FLAGS] |= ACTIVE
         since[s + FLAGS] &= ~ACTIVE
     (to, t), (since, s) = where[f"boot_{new}"], where[f"boot_{old}"]
-    if since[s + FLAGS] & (SUCCESSFUL | UNBOOTABLE) != SUCCESSFUL:
-        raise SlotError(f"slot {old} is not marked good: there would be nothing to fall back to")
     to[t + FLAGS] = PRIORITY | ACTIVE | TRIES << TRIES_SHIFT
-    since[s + FLAGS] = since[s + FLAGS] & ~PRIORITY | PRIORITY - 1
+    since[s + FLAGS] = since[s + FLAGS] & ~(PRIORITY | UNBOOTABLE) | PRIORITY - 1 | SUCCESSFUL
+
+
+def restore(tables: list[PartitionTable]) -> None:
+    for table in tables:
+        table.write(table.copies[0][2])
+
+
+def store(tables: list[PartitionTable]) -> None:
+    """Writes the tables that changed; a failure puts all of them back."""
+    try:
+        for table in tables:
+            if table.entries != table.copies[0][2]:
+                table.write(bytes(table.entries))
+    except (OSError, SlotError):
+        restore(tables)
+        raise
 
 
 def switch(tables: list[PartitionTable], boot_lun: UfsBootLun, new: str, dry_run: bool = False) -> None:
@@ -150,18 +169,29 @@ def switch(tables: list[PartitionTable], boot_lun: UfsBootLun, new: str, dry_run
     plan(tables, new)
     if dry_run:
         return
+    store(tables)
     try:
-        for table in tables:
-            table.write(bytes(table.entries))
         boot_lun.write(BOOT_LUN[new])
         if boot_lun.read() != BOOT_LUN[new]:
             raise SlotError("the UFS boot LUN did not change")
     except (OSError, SlotError):
-        for table in tables:
-            table.write(table.copies[0][2])
+        restore(tables)
         if boot_lun.read() != before:
             boot_lun.write(before)
         raise
+
+
+def good(tables: list[PartitionTable], slot: str, dry_run: bool = False) -> str:
+    """Gives the running slot its tries back; with no other slot to go to it is marked successful, so the ABL never gives it up."""
+    where = {name: (table, at + FLAGS) for table in tables for name, at in table.partitions().items()}
+    (own, at), (other, other_at) = where[f"boot_{slot}"], where[f"boot_{'b' if slot == 'a' else 'a'}"]
+    if not own.entries[at] & ACTIVE:
+        raise SlotError(f"slot {slot} is not the active one")
+    fallback = other.entries[other_at] & (SUCCESSFUL | UNBOOTABLE) == SUCCESSFUL
+    own.entries[at] = PRIORITY | ACTIVE | TRIES << TRIES_SHIFT | (0 if fallback else SUCCESSFUL)
+    if not dry_run:
+        store(tables)
+    return f"{TRIES} tries, then the other slot" if fallback else "no other slot is good, never given up"
 
 
 def tables_of(by_label: str) -> list[PartitionTable]:
@@ -170,16 +200,21 @@ def tables_of(by_label: str) -> list[PartitionTable]:
 
 
 def main() -> int:
-    if len(sys.argv) != 2 or sys.argv[1] not in BOOT_LUN:
-        print("usage: hanoip-slot-switch a|b", file=sys.stderr)
+    if len(sys.argv) != 3 or sys.argv[1] not in ("switch", "good") or sys.argv[2] not in BOOT_LUN:
+        print("usage: hanoip-slot switch|good a|b", file=sys.stderr)
         return 2
-    dry_run = bool(os.environ.get("DRY_RUN"))
+    command, slot, dry_run = sys.argv[1], sys.argv[2], bool(os.environ.get("DRY_RUN"))
     try:
-        switch(tables_of("/dev/disk/by-partlabel"), UfsBootLun(), sys.argv[1], dry_run)
+        tables = tables_of("/dev/disk/by-partlabel")
+        if command == "switch":
+            switch(tables, UfsBootLun(), slot, dry_run)
+            state = f"starts next, {TRIES} tries"
+        else:
+            state = good(tables, slot, dry_run)
     except (OSError, SlotError) as error:
-        print(f"hanoip-slot-switch: {error}", file=sys.stderr)
+        print(f"hanoip-slot: {error}", file=sys.stderr)
         return 1
-    print(f"slot {sys.argv[1]} {'could be' if dry_run else 'is'} the active slot, with {TRIES} tries")
+    print(f"{'dry run: ' if dry_run else ''}slot {slot}: {state}")
     return 0
 
 
