@@ -10,10 +10,63 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-21
+
+U-Boot is now built from upstream U-Boot, DNS answers faster under load, and the phone stays up with no hub on the
+cable. It was tested as image `26122004` (device package `pkgrel 77`, kernel `pkgrel 4`), started by U-Boot `v2026.10`
+from `boot_b`. The major version changes because Samba, Syncthing and the NAS disk are gone, not because of a new base.
+
+What changed for the user:
+- **Removed: Samba, Syncthing and the NAS disk mounts.** Clients of the share have no server to reach after this update.
+  Nothing migrates, and the data stays on the disk.
+- U-Boot is upstream `v2026.10` plus 12 patches of this repository, no longer a build of the `sm7150-mainline` fork.
+- Off the hub, Wi-Fi connects by itself and the phone no longer reboots every 5 minutes.
+- Ethernet comes back by itself when the hub drops the USB host role.
+- AdGuard answers cached names faster: at 1000 queries/s the p99 went from 14.4 to about 4 ms, and with every CPU busy
+  from 37 to between 6.6 and 9.1 ms.
+- UFS clock scaling is off, because it was blocked during a disk stall, and the sentinel sends the kernel log to
+  Telegram when the disk stalls.
+- The flash wear is shown in words on the dashboard, and a Telegram message tells when it gets worse.
+- The body temperature reads the case thermistor, not the PMIC die.
+- The kernel ticks at 250 Hz with lazy preemption, and zram uses lz4.
+
+A new image does not bring everything: the AdGuard settings are set by running `scripts/adguard-install`, and the body
+temperature needs the new U-Boot in the boot partition, since the device tree is inside it.
+
+How it was tested: every change in the image, the kernel and U-Boot has its `scripts/test-*` (run by
+`scripts/check-repo`, without the phone). On the phone: image `26122004` boots with no failed unit and its slot is marked
+good; off the hub it stayed up for 12 minutes, over Wi-Fi and the tailnet; the hub was then plugged and unplugged in the
+same boot, and Ethernet, AdGuard and Wi-Fi took turns by themselves. U-Boot `v2026.10` was started from RAM first, then
+written to `boot_b`, and booted normally from there. The DNS, scheduler, zram and filesystem figures were measured on
+the phone.
+
+Known issues:
+- Not tested on the phone, only without it:
+  - U-Boot `v2026.10` with the hub plugged at boot, or starting the Alpine rescue root, and the device tree's server variant
+    with the thermistor fix;
+  - the recovery of a hub that dies (`HC died`) with `hanoip-usb-recover`;
+  - a wear message really sent, and `hanoip-bot --alert` when Telegram fails;
+  - `n/a` network rates with no default route;
+  - the sentinel with a hung AdGuard since the fix of #61. When nothing listens on AdGuard's port it leaves it to systemd;
+  - `restore-server` without the Samba and Syncthing steps, `scripts/build-mainline-kernel` with `-mtune` (the phone's kernel comes
+    from the package build), and the last fix of `bench-fs-ufs crash` (results synced before the reset).
+- `boot_a` keeps the previous U-Boot, where the body temperature is still the PMIC die.
+- Why the hub drops the host role under a heavy transfer is not known (#56). Two real drops were recovered with the
+  script run by hand; on an image, only a drop made by hand.
+- No real disk stall has been seen with the new report, and the 14 days of watching for one with clock scaling off,
+  which started on 2026-12-15, are not over (#52). pstore still keeps nothing across a reset.
+- Not measured: the kernel with and without `-mtune`, a 100 Hz tick, zram under memory pressure, and what the wake-up
+  limit on the big cores costs in heat and battery.
+- USB 3 SuperSpeed still does not link (#42), and the NCM stall fix of v1.1.0 is still not proven (#2).
+- The images were built with workarounds for Alpine edge that are not in the scripts (`docs/DURANIUM.md`, image
+  `26121502`).
+- The U-Boot build checks the pinned commit and tree of the tag, not its signature, which was checked by hand.
+
 ### Added
 - `hanoip-flash-guard` tells the owner on Telegram, once a day at most, when the phone's UFS is more worn than what was
   last told: life used (steps of 10 %) or spare blocks (warning at 80 % used, critical at 90 %). Tested without the
-  phone by `scripts/test-flash-guard`; it needs a new image (`device-motorola-hanoip` `pkgrel 74`). (#58)
+  phone by `scripts/test-flash-guard`. On the phone since image `26122001` (`device-motorola-hanoip` `pkgrel 74`): the
+  timer runs and one check ended without error; no message was due yet, so none was sent. (#58)
 - `scripts/bench-fs-ufs` compares filesystems and mount options on the phone's UFS by measurement (#33): fio 4K random
   and sequential writes (direct, and with `fsync` after every write), 4K random reads, 2000 small files with `fsync`
   and 3000 SQLite commits. Each arm (`ext4`, `f2fs`, or `ext4:lazytime,discard` for mount options) is a fresh
@@ -31,26 +84,24 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   test, with the disk idle and under writes.
 
 ### Changed
-- `scripts/build-mainline-uboot` builds U-Boot from upstream U-Boot (the signed tag `v2026.01`, commit and tree
-  pinned) plus a series of 16 patches in `kernel/mainline/uboot/base`, instead of the `sm7150-mainline/u-boot` fork
-  (`v2026.01-rc3` plus its changes) with two board diffs. The fork's SM7150 device tree, `blkmap` hex fix and text
-  offset are patches 0001-0004; the board work is split by topic. Compared with the fork build, the embedded device
-  tree (production and server variant), `.config` and default environment are identical; the SMBIOS vendor reads
-  `U-Boot`, not `U-Boot Tauchgang`. Tested without the phone (`scripts/test-mainline-uboot`), and booted Duranium on
-  the phone from RAM (`fastboot boot`, nothing flashed): ABL slot, watchdog and health mark as before. Not written to
-  `boot_a`/`boot_b` (#36).
-- The U-Boot base moved on to `v2026.10`, the latest stable release, from `git.u-boot-project.org`. The series shrank
-  to 12 patches: upstream has the dispcc reset, the RPMh done bit and the dwc3 gadget work, and the fastboot-on-UFS
-  patch only touched code the server U-Boot does not build. `QCOM_UFS` is `UFS_QCOM` in `server.config`. The embedded
-  device tree and the environment are unchanged. Tested without the phone (`scripts/test-mainline-uboot`), and booted
-  Duranium on the phone from RAM as the `v2026.01` build did. Written to `boot_b` on 2026-12-21, with the thermistor
-  fix of #60; `boot_a` keeps the previous build (#36).
+- `scripts/build-mainline-uboot` builds U-Boot from upstream U-Boot (the signed tag `v2026.10`, the latest stable release,
+  commit and tree pinned) plus a series of 12 patches in `kernel/mainline/uboot/base`, instead of the
+  `sm7150-mainline/u-boot` fork (`v2026.01-rc3` plus its changes) with two board diffs. The fork's SM7150 device tree,
+  `blkmap` hex fix and text offset are patches 0001-0003; the board work is split by topic. The change of base left the
+  embedded device tree and the default environment's variables as they were in the fork build; the SMBIOS vendor reads
+  `U-Boot`, not `U-Boot Tauchgang`. `QCOM_UFS` is `UFS_QCOM` in `server.config`. Tested without the phone
+  (`scripts/test-mainline-uboot`), and booted Duranium on the phone from RAM (`fastboot boot`): ABL slot, watchdog and
+  health mark as before. In `boot_b` since 2026-12-21, with the thermistor fix of #60, and booted from there; `boot_a`
+  keeps the previous build. (#36)
 - zram swap uses lz4 instead of zstd: 3 to 4 times faster on the phone for about 21 % less compression (#32).
-  Needs a new image (`device-motorola-hanoip` `pkgrel 76`).
+  On the phone since image `26122003` (`device-motorola-hanoip` `pkgrel 76`).
 - The mainline kernel and the C tools of the device package are built with `-mtune=cortex-a76.cortex-a55`; the
-  instruction set does not change. In userspace zstd the gain measured was 0 to 3 %; the kernel was not measured. (#38)
-- The dashboard shows the flash wear in words (such as "30 a 40 % usada" and "normal") instead of the raw numbers. (#58)
-- `hanoip-bot --alert` exits 1 when Telegram did not take the message.
+  instruction set does not change. In userspace zstd the gain measured was 0 to 3 %; the kernel was not measured.
+  On the phone since image `26122003` (kernel `pkgrel 4`). (#38)
+- The dashboard shows the flash wear in words (such as "30 a 40 % usada" and "normal") instead of the raw numbers.
+  Tested by `scripts/test-dashboard-page`, and seen working by the owner on image `26122001`. (#58)
+- `hanoip-bot --alert` exits 1 when Telegram did not take the message, so `hanoip-flash-guard` can send it again. Tested
+  without the phone (`scripts/test-bot`).
 - The Ethernet of the hub uses `fq_codel` instead of `pfifo_fast` (#55). The kernel had no `fq_codel`: it is built in
   now and is the default queue. During a heavy transfer from the phone the DNS answers waited behind it in a
   1000-packet queue and some were dropped (2819 of 4000 once, on 2026-12-17, with the hub dropping at the same time).
@@ -97,17 +148,17 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   taken and never answered still leads to the restart and the reboot. Tested without the phone (`scripts/test-sentinel`)
   and on it, off the hub (image `26122004`): 12 minutes up with no restart asked. (#61)
 - `hanoip-status` shows `n/a` for the network rates when there is no default route, instead of `0 kbit/s`. Tested
-  without the phone by `scripts/test-status`; on the phone it needs a new image (`device-motorola-hanoip` `pkgrel 75`).
-  (#46)
+  without the phone by `scripts/test-status`. In the image since `26122002` (`device-motorola-hanoip` `pkgrel 75`), where
+  only the rates with a route were seen. (#46)
 - Ethernet comes back by itself when the hub loses the USB host role (#54). On 2026-12-17 a power dip on the hub (a fan
   switched on) dropped the host role while the hub stayed on the cable, and Ethernet, the tailnet and AdGuard stayed
   gone until a replug. `hanoip-usb-role watch` now reconnects the Type-C port when no PC takes the gadget within
   20 s (at most 3 times an hour), and `hanoip-usb-recover` sees a hub of any make (it looked for the old hub's id).
   Device package `pkgrel 71`. Tested by `scripts/test-duranium-boot` and on the phone, with the new script run from
   `/run`: the host role dropped by hand came back after 29 s, with `eth0` at 480 Mbit/s, and two real drops of the
-  hub during a heavy transfer from the phone came back after about 50 s each, with no replug. In image `26121801`; a
-  new drop with that image was not seen yet.
-  Why the hub drops under a heavy transfer is still open.
+  hub during a heavy transfer from the phone came back after about 50 s each, with no replug. On image
+  `26121801` the role dropped by hand came back too, in 31 s; a real drop was not seen there yet. Why the hub drops
+  under a heavy transfer is still open (#56).
 - The kernel log of a stuck disk now reaches Telegram (#53). After each of its two reports (30 s stuck, and just
   before it crashes the kernel), `hanoip-sentinel` asks the kernel for the blocked tasks' stacks (sysrq `w`) and
   sends the kernel log, read from memory (`/dev/kmsg`), as a file (`hanoip-kernel-stuck-*.txt`,
@@ -122,14 +173,14 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   after 90 s. The sentinel's storage report now also says whether the UFS clock scales (`ufs_clkscale=`). Built and
   tested without the phone (`scripts/test-sentinel`) (#52). On the phone since 2026-12-15 in image `26121502`
   (device `pkgrel 70`): `clkscale_enable` reads 0 and the UFS clocks run at their top rate.
-
 - `hanoip-usb-recover` recovers only the USB hub under the Type-C port, which carries the Ethernet (#28). It no longer
-  stops or unmounts anything, and it waits for the hub alone.
+  stops or unmounts anything, and it waits for the hub alone. Tested without the phone (`scripts/test-duranium-boot`);
+  whether it brings a dead hub back is not proven on the phone.
 
 ### Removed
 - Samba, Syncthing and the NAS disk mounts. The services, their firewall rule, the mount units, the `hdshare` and `syncthing`
   users, the dashboard's NAS and Samba fields and the restore steps for them are gone from the device package and the scripts.
-  Device package `pkgrel 73`. The disk and its data were not touched. The phone runs image `26121801` until a new image is delivered. Issue #27 stays open.
+  Device package `pkgrel 73`. The disk and its data were not touched. In the image since `26122001`. (#19, #27)
 
 ## [1.1.0] - 2026-12-06
 
@@ -520,7 +571,9 @@ The downstream 4.14 server as it runs on the phone, tagged before the mainline w
 ### Added
 - First release: a working phone with boot, screen, kernel and device package only.
 
-[Unreleased]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/klockmt/hanoip-mainline-server/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.1.0...v2.0.0
+[1.1.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v0.2.2...v1.0.0
 [0.2.2]: https://github.com/klockmt/hanoip-mainline-server/compare/v0.2.1...v0.2.2
