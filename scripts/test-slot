@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Tests hanoip-slot (issue #6) on made-up UFS LUNs in files: no phone, no root. The expected tables follow what
+`fastboot set_active` left on the phone on 2026-12-21, in both directions."""
+import ctypes
+import os
+import runpy
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+SCRIPT = os.path.join(HERE, "..", "pmaports", "device", "testing", "device-motorola-hanoip", "hanoip-slot")
+SLOT = runpy.run_path(SCRIPT)
+BLOCKS = 64
+IDLE_TYPE = b"\x77" * 16
+# The two LUNs of each slot: the type GUIDs of the xbl are the same in both slots, the others' are not.
+LUNS = {"e": ("a", ("abl", "boot", "vendor_boot", "dtbo", "vbmeta")), "f": ("b", ("abl", "boot", "vendor_boot", "dtbo", "vbmeta")),
+        "c": ("a", ("xbl",)), "d": ("b", ("xbl",))}
+
+
+class FakeBootLun:
+    """bBootLunEn, which may refuse to change."""
+
+    def __init__(self, lun: int, stuck: bool = False) -> None:
+        self.lun, self.stuck = lun, stuck
+
+    def read(self) -> int:
+        return self.lun
+
+    def write(self, lun: int) -> None:
+        if not self.stuck:
+            self.lun = lun
+
+
+class FakeUfs:
+    """The kernel's side of the BSG node: decodes sg_io_v4 and ufs_bsg_request and keeps bBootLunEn."""
+
+    def __init__(self, response: int = 0) -> None:
+        self.lun, self.response = 2, response
+
+    def __call__(self, fd: int, command: int, sg: bytearray) -> None:
+        guard, protocol, subprotocol, size, request = struct.unpack_from("=i3IQ", sg)
+        reply_size, reply = struct.unpack_from("=IQ", sg, 44)
+        assert (command, guard, protocol, subprotocol, size, reply_size) == (0x2285, ord("Q"), 0, 2, 36, 40), sg
+        raw = ctypes.string_at(request, size)
+        assert struct.unpack_from("=I", raw)[0] == 0x16 and raw[4] == 0x16 and raw[17:20] == bytes(3), raw
+        function, opcode, value = raw[9], raw[16], struct.unpack_from(">I", raw, 24)[0]
+        assert (opcode, function) in ((3, 0x01), (4, 0x81)), raw
+        if opcode == 4 and not self.response:
+            self.lun = value
+        answer = bytearray(40)
+        answer[14] = self.response
+        struct.pack_into(">I", answer, 28, self.lun)
+        ctypes.memmove(reply, bytes(answer), 40)
+
+
+def entry(name: str, active: bool) -> bytes:
+    pair = name[:-2]
+    kind = pair.encode().ljust(16, b"\1") if active or pair == "xbl" else IDLE_TYPE
+    flags = (0x77 if active else 0x72) if pair == "boot" else (0x7F if active else 0x7B)
+    return kind + bytes(16) + bytes(22) + bytes([flags, 0x10]) + name.encode("utf-16le").ljust(72, b"\0")
+
+
+def gpt(names: list[str], active: bool) -> bytes:
+    """A whole LUN: both copies of the table, with a partition's content in between."""
+    entries = b"".join(entry(name, active) for name in names) + bytes(128)
+    disk = bytearray(os.urandom(4096) * BLOCKS)
+    for block, at in ((1, 2), (BLOCKS - 1, BLOCKS - 5)):
+        head = b"EFI PART" + struct.pack("<4I", 0x10000, 92, 0, 0) + bytes(48) + struct.pack("<Q3I", at, len(entries) // 128, 128,
+                                                                                          zlib.crc32(entries))
+        head = head[:16] + struct.pack("<I", zlib.crc32(head)) + head[20:]
+        disk[block * 4096:(block + 1) * 4096] = head.ljust(4096, b"\0")
+        disk[at * 4096:at * 4096 + len(entries)] = entries
+    return bytes(disk)
+
+
+class SwitchTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def luns(self, active: str) -> dict[str, bytes]:
+        for lun, (slot, pairs) in LUNS.items():
+            with open(self.path(lun), "wb") as f:
+                f.write(gpt([f"{pair}_{slot}" for pair in pairs], slot == active))
+        return self.contents()
+
+    def path(self, lun: str) -> str:
+        return os.path.join(self.dir.name, "sd" + lun)
+
+    def contents(self) -> dict[str, bytes]:
+        found = {}
+        for lun in LUNS:
+            with open(self.path(lun), "rb") as f:
+                found[lun] = f.read()
+        return found
+
+    def tables(self) -> list:
+        return [SLOT["PartitionTable"](self.path(lun)) for lun in LUNS]
+
+    def flags(self, name: str) -> tuple[bytes, int]:
+        for table in self.tables():
+            at = table.partitions().get(name)
+            if at is not None:
+                return bytes(table.entries[at:at + 16]), table.entries[at + SLOT["FLAGS"]]
+        raise AssertionError(f"no partition {name}")
+
+    def refuses(self, lun: FakeBootLun, new: str, says: str) -> None:
+        before = self.contents()
+        with self.assertRaisesRegex(SLOT["SlotError"], says):
+            SLOT["switch"](self.tables(), lun, new)
+        self.assertEqual(self.contents(), before)
+
+    def test_the_tables_become_the_ones_the_abl_writes(self) -> None:
+        for old, new in (("b", "a"), ("a", "b")):
+            with self.subTest(new=new):
+                self.luns(old)
+                lun = FakeBootLun(SLOT["BOOT_LUN"][old])
+                SLOT["switch"](self.tables(), lun, new)
+                self.assertEqual(lun.lun, SLOT["BOOT_LUN"][new])
+                self.assertEqual(self.flags(f"boot_{new}"), (b"boot".ljust(16, b"\1"), 0x1F))  # priority 3, active, 3 tries
+                self.assertEqual(self.flags(f"boot_{old}"), (IDLE_TYPE, 0x72))  # priority 2, still marked good
+                self.assertEqual(self.flags(f"abl_{new}"), (b"abl".ljust(16, b"\1"), 0x7F))
+                self.assertEqual(self.flags(f"abl_{old}"), (IDLE_TYPE, 0x7B))
+                self.assertEqual(self.flags(f"xbl_{old}"), (b"xbl".ljust(16, b"\1"), 0x7B))
+
+    def test_nothing_outside_the_tables_is_written(self) -> None:
+        before = self.luns("b")
+        SLOT["switch"](self.tables(), FakeBootLun(2), "a")
+        for lun, disk in self.contents().items():
+            self.assertEqual(disk[:4096], before[lun][:4096])
+            self.assertEqual(disk[3 * 4096:(BLOCKS - 5) * 4096], before[lun][3 * 4096:(BLOCKS - 5) * 4096])
+
+    def test_a_dry_run_writes_nothing(self) -> None:
+        before, lun = self.luns("b"), FakeBootLun(2)
+        SLOT["switch"](self.tables(), lun, "a", dry_run=True)
+        self.assertEqual((self.contents(), lun.lun), (before, 2))
+
+    def test_a_boot_lun_that_does_not_change_puts_the_tables_back(self) -> None:
+        self.luns("b")
+        self.refuses(FakeBootLun(2, stuck=True), "a", "did not change")
+
+    def test_a_state_the_abl_would_not_leave_is_refused(self) -> None:
+        self.luns("b")
+        self.refuses(FakeBootLun(2), "b", "active already")
+        self.refuses(FakeBootLun(0), "a", "boot LUN is 0")
+        self.refuses(FakeBootLun(1), "b", "not the active one")
+
+    def set_flags(self, lun: str, name: str, flags: int) -> None:
+        table = next(t for t in self.tables() if t.disk == self.path(lun))
+        table.entries[table.partitions()[name] + SLOT["FLAGS"]] = flags
+        table.write(bytes(table.entries))
+
+    def test_the_slot_left_behind_can_be_fallen_back_to(self) -> None:
+        """hanoip-slot good leaves the running slot without the successful mark, and the ABL only falls back to one that has it."""
+        self.luns("b")
+        self.set_flags("f", "boot_b", 0x1F)
+        SLOT["switch"](self.tables(), FakeBootLun(2), "a")
+        self.assertEqual(self.flags("boot_b")[1], 0x5A)
+
+    def test_a_good_slot_keeps_its_tries_while_the_other_can_take_over(self) -> None:
+        """Seen on 2026-12-21: the ABL started slot a, marked successful and without its /usr, again and again."""
+        for flags, other, want in ((0x0F, 0x72, 0x1F), (0x77, 0x72, 0x1F), (0x0F, 0xB2, 0x5F), (0x0F, 0x3A, 0x5F), (0x0F, 0xF2, 0x5F)):
+            with self.subTest(flags=flags, other=other):
+                self.luns("a")
+                self.set_flags("e", "boot_a", flags)
+                self.set_flags("f", "boot_b", other)
+                before = self.contents()
+                SLOT["good"](self.tables(), "a", dry_run=True)
+                self.assertEqual(self.contents(), before)
+                SLOT["good"](self.tables(), "a")
+                self.assertEqual((self.flags("boot_a")[1], self.flags("boot_b")[1]), (want, other))
+                self.assertEqual({lun for lun, disk in self.contents().items() if disk != before[lun]}, {"e"})
+
+    def test_a_slot_that_is_not_running_is_not_good(self) -> None:
+        before = self.luns("b")
+        with self.assertRaisesRegex(SLOT["SlotError"], "not the active one"):
+            SLOT["good"](self.tables(), "a")
+        self.assertEqual(self.contents(), before)
+
+    def test_a_damaged_table_is_refused(self) -> None:
+        for at, says in ((2 * 4096 + 60, "wrong checksum"), (4096, "no partition table")):
+            with self.subTest(says=says):
+                self.luns("b")
+                with open(self.path("e"), "r+b") as f:
+                    f.seek(at)
+                    f.write(b"\xff")
+                with self.assertRaisesRegex(SLOT["SlotError"], says):
+                    self.tables()
+
+    def test_the_boot_lun_is_read_and_written_with_the_kernel_structures(self) -> None:
+        self.assertEqual(struct.calcsize(SLOT["UfsBootLun"].SG_IO_V4), 160)
+        lun = SLOT["UfsBootLun"]("/dev/null", FakeUfs())
+        self.assertEqual(lun.read(), 2)
+        lun.write(1)
+        self.assertEqual(lun.read(), 1)
+        with self.assertRaisesRegex(SLOT["SlotError"], "refused"):
+            SLOT["UfsBootLun"]("/dev/null", FakeUfs(response=0xF7)).read()
+
+    def test_only_a_and_b_are_slots(self) -> None:
+        for args in ([], ["a"], ["switch"], ["good", ""], ["switch", "_a"], ["good", "a", "b"], ["bad", "a"]):
+            self.assertEqual(subprocess.run([sys.executable, "-B", SCRIPT, *args], capture_output=True, check=False).returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

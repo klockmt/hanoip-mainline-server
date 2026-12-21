@@ -129,14 +129,22 @@ def zram():
             "used_gb": None if data is None else round(data / GIB, 2)}
 
 
+def boot_mode():
+    """What started the kernel: "u-boot" leaves its EFI services behind, "direct" is the ABL by itself (issue #6)."""
+    if not os.path.isdir(f"{SYS}/firmware"):
+        return None
+    return "u-boot" if os.path.isdir(f"{SYS}/firmware/efi") else "direct"
+
+
 @safe
 def boot_slot():
-    # The slot the ABL started, from the U-Boot's copy of its command line (hanoip-ml-abl-slot does the same);
-    # /proc/cmdline is not used: it always names _a. Only the slot suffix is read, never the rest of the line.
-    raw = read(os.environ.get("HANOIP_DT_ABL_ARGS", f"{PROC}/device-tree/chosen/u-boot,abl-bootargs"))
+    # The slot the ABL started, from the U-Boot's copy of its command line (hanoip-ml-abl-slot does the same).
+    # /proc/cmdline is used only on a direct boot: with U-Boot it always names _a. Only the slot suffix is read.
+    direct = boot_mode() == "direct"
+    raw = read(f"{PROC}/cmdline" if direct else os.environ.get("HANOIP_DT_ABL_ARGS", f"{PROC}/device-tree/chosen/u-boot,abl-bootargs"))
     if raw is None:
         return None
-    for item in re.split(rb"[\x00 ]", raw):
+    for item in re.split(rb"[\x00\s]", raw):
         if item.startswith(b"androidboot.slot_suffix="):
             return {b"_a": "a", b"_b": "b"}.get(item.split(b"=", 1)[1])
     return None
@@ -151,7 +159,7 @@ def slot_successful():
     for line in reversed(out.splitlines()):
         if line == "slot marked successful":
             return True
-        if line == "qbootctl -m failed":
+        if line == "the slot could not be marked":
             return False
     return None
 
@@ -850,7 +858,7 @@ def collect_slow():
         "status_text": status,
         "metrics": slow_metrics,
         "system": {"reboots": reboots(), "time": time_sync()},
-        "boot": {"slot": boot_slot(), "slot_successful": slot_successful(), "rollback": rollback()},
+        "boot": {"slot": boot_slot(), "mode": boot_mode(), "slot_successful": slot_successful(), "rollback": rollback()},
         "storage": {"backup": backup()},
         "network": {"wifi": wifi(), "ethernet": {"up": ethernet_up()},
                     "tailscale": {"up": tailscale_up(st), "peers": tailscale_peers(st)}, "dns": dns_probe()},

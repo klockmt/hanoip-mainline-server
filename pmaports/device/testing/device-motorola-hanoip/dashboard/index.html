@@ -354,6 +354,7 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		</div>
 		<dl class="kv">
 			<div><dt>Slot ativo</dt><dd data-k="boot.slot">n/a</dd></div>
+			<div><dt>Arranque</dt><dd data-k="boot.mode">n/a</dd></div>
 			<div><dt>Marcado como bom</dt><dd data-k="boot.ok">n/a</dd></div>
 		</dl>
 	</section>
@@ -986,6 +987,8 @@ h1, h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; line-h
 		Object.keys(SLOT).forEach(function (k) { SLOT[k].setAttribute('aria-current', k === slot ? 'true' : 'false'); });
 		put('boot.word', slot === 'a' || slot === 'b' ? 'Slot ' + slot.toUpperCase() : NA);
 		put('boot.slot', slot === 'a' || slot === 'b' ? slot.toUpperCase() : NA);
+		var mode = get(d, 'boot.mode');
+		put('boot.mode', mode === 'direct' ? 'direto' : mode === 'u-boot' ? 'U-Boot' : NA);
 		var sok = get(d, 'boot.slot_successful');
 		put('boot.ok', sok === true ? 'sim' : sok === false ? 'não' : NA);
 

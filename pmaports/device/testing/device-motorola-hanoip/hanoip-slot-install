@@ -1,0 +1,69 @@
+#!/bin/sh
+# Installs a direct-boot image (scripts/abl-direct-images, issue #6) in the slot that is not running and makes the ABL start
+# it next. `hanoip-slot switch` gives that slot a few tries, so a version that never reaches hanoip-health falls back to the
+# running one by itself. The running slot is never written.
+# Usage: hanoip-slot-install DIR       DIR holds boot.img, vendor_boot.img, dtbo.img and SHA256SUMS
+#        hanoip-slot-install --switch  only start the other slot next, as it is (going back a version)
+# Run systemd-sysupdate first: the image is tied to one /usr by its usrhash=. DRY_RUN=1 checks everything and writes nothing.
+set -eu
+disk=${HANOIP_DISK_DIR:-/dev/disk}
+expected=${HANOIP_SLOT_EXPECTED:-/var/lib/hanoip/expected-slot}
+die() { echo "hanoip-slot-install: $*" >&2; exit 1; }
+run() { if [ -n "${DRY_RUN:-}" ]; then echo "+ $*"; else "$@"; fi; }
+
+# The command line of a vendor_boot header v3: 2048 bytes after the magic and five numbers.
+cmdline_option() {
+	dd if="$1" bs=1 skip=28 count=2048 2>/dev/null | tr '\0 ' '\n\n' | sed -n "s/^$2=//p" | head -1
+}
+
+check_usr() { # the /usr and its verity of this image, by the partition UUIDs its root hash gives them
+	hash=$(cmdline_option "$dir/vendor_boot.img" usrhash)
+	[ ${#hash} -eq 64 ] || die "usrhash='$hash' in vendor_boot.img: expected 64 hex digits"
+	for half in "$(echo "$hash" | cut -c1-32)" "$(echo "$hash" | cut -c33-64)"; do
+		uuid=$(echo "$half" | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/')
+		[ -e "$disk/by-partuuid/$uuid" ] || die "no partition $uuid: this image's /usr is not installed (systemd-sysupdate first)"
+	done
+}
+
+check_image() {
+	[ -f "$dir/SHA256SUMS" ] || die "no SHA256SUMS in $dir"
+	for p in boot vendor_boot dtbo; do
+		grep -q " $p\.img\$" "$dir/SHA256SUMS" || die "$p.img is not in $dir/SHA256SUMS"
+		[ -b "$disk/by-partlabel/${p}_$target" ] || [ -n "${HANOIP_DISK_DIR:-}" ] || die "no partition ${p}_$target"
+	done
+	(cd "$dir" && sha256sum -c --quiet SHA256SUMS) || die "the files in $dir are not the ones that were built"
+	built=$(cmdline_option "$dir/vendor_boot.img" androidboot.slot_suffix)
+	[ "$built" = "_$target" ] || die "the image was built for slot '$built': expected _$target, the slot that is not running"
+	check_usr
+}
+
+write_partition() {
+	img=$dir/$1.img dev=$disk/by-partlabel/$1_$target
+	run dd if="$img" of="$dev" bs=1M conv=fsync,notrunc status=none
+	run blockdev --flushbufs "$dev" # so the check below reads the UFS and not the cache
+	[ -z "${DRY_RUN:-}" ] || return 0
+	head -c "$(stat -c %s "$img")" "$dev" | cmp -s - "$img" || die "$1_$target does not read back as written: slot $current stays active"
+	echo "$1_$target written and read back"
+}
+
+[ $# -eq 1 ] || die "usage: hanoip-slot-install DIR | --switch"
+dir=$1
+current=$(hanoip-ml-abl-slot)
+case $current in
+_a) current=a target=b ;;
+_b) current=b target=a ;;
+*) die "the running slot is '$current': expected _a or _b" ;;
+esac
+# Only a slot that works may become the fallback.
+[ -e "${HANOIP_UP:-/run/hanoip-up}" ] || die "hanoip-health has not found this boot good yet: there would be nothing to fall back to"
+if [ "$dir" != --switch ]; then
+	check_image
+	DRY_RUN=1 hanoip-slot switch "$target" >/dev/null || die "the switch would fail: nothing was written"
+	for p in boot vendor_boot dtbo; do write_partition "$p"; done
+fi
+run hanoip-slot switch "$target"
+[ -z "${DRY_RUN:-}" ] || exit 0
+mkdir -p "$(dirname "$expected")"
+echo "$target" > "$expected" # hanoip-health tells the owner when another slot comes up
+sync
+echo "slot $target starts at the next boot"

@@ -1,0 +1,222 @@
+#!/usr/bin/python3
+"""The ABL's A/B state from the running phone, with no cable (issue #6).
+
+  hanoip-slot switch a|b   the ABL starts that slot next, with a few tries, and comes back to the running one if it fails
+  hanoip-slot good a|b     the running slot works: hanoip-health calls it at every boot
+DRY_RUN=1 checks everything and writes nothing.
+
+switch does what `fastboot set_active` does. qbootctl -s cannot: it looks for boot_a and boot_b in one partition table, and this
+phone keeps each slot in its own UFS LUN. Read from the tables before and after `fastboot set_active` (2026-12-21):
+  - every a/b partition swaps its type GUID with its twin, and the active bit moves to the new slot;
+  - boot of the new slot gets the highest priority, its tries and no successful or unbootable mark; boot of the old slot loses
+    priority and is marked successful, because the ABL falls back to nothing else;
+  - the UFS boot LUN is 1 for slot a and 2 for slot b.
+good does not mark the slot successful, as qbootctl -m does, while the other slot could take over: the ABL starts a successful
+slot for ever, even when it stopped booting (seen on 2026-12-21). It only gives the tries back.
+Everything is checked before the first write, every table is read back, and a failure puts the old state back.
+"""
+import ctypes
+import fcntl
+import os
+import struct
+import sys
+import zlib
+
+BLOCK = 4096
+ENTRY = 128
+TRIES = 3
+FLAGS = 54  # the byte of an entry with the ABL's bits
+PRIORITY, ACTIVE, TRIES_SHIFT, SUCCESSFUL, UNBOOTABLE = 0x03, 0x04, 3, 0x40, 0x80
+BOOT_LUN = {"a": 1, "b": 2}
+# One partition of each LUN that holds a slot: LUN 4 and 5, and LUN 1 and 2 with the xbl.
+ANCHORS = ("boot_a", "boot_b", "xbl_a", "xbl_b")
+
+
+class SlotError(Exception):
+    """The slot was not switched."""
+
+
+class UfsBootLun:
+    """The UFS attribute bBootLunEn, through the kernel's BSG node (CONFIG_SCSI_UFS_BSG)."""
+
+    NODE = "/dev/bsg/ufs-bsg0"
+    SG_IO = 0x2285
+    SG_IO_V4 = "=iIII2Q4IQ4I2Q2IQ8I2iQ2I"
+    QUERY_REQUEST, IDN_BOOT_LUN = 0x16, 0
+    READ, WRITE = (0x03, 0x01), (0x04, 0x81)  # the query's opcode and function
+
+    def __init__(self, node: str = NODE, ioctl=fcntl.ioctl) -> None:
+        self.node, self.ioctl = node, ioctl
+
+    def query(self, kind: tuple[int, int], value: int) -> int:
+        opcode, function = kind
+        upiu = struct.pack(">12B", self.QUERY_REQUEST, 0, 0, 0, 0, function, *bytes(6))
+        upiu += struct.pack(">4B2H3I", opcode, self.IDN_BOOT_LUN, 0, 0, 0, 0, value, 0, 0)
+        request = ctypes.create_string_buffer(struct.pack("=I", self.QUERY_REQUEST) + upiu, 36)
+        reply = ctypes.create_string_buffer(40)
+        sg = bytearray(struct.pack(self.SG_IO_V4, ord("Q"), 0, 2, 36, ctypes.addressof(request), 0, 0, 0, 0, 40,
+                                   ctypes.addressof(reply), *[0] * 22))
+        fd = os.open(self.node, os.O_RDWR)
+        try:
+            self.ioctl(fd, self.SG_IO, sg)
+        finally:
+            os.close(fd)
+        result, info, response = struct.unpack_from("=i", reply, 0)[0], struct.unpack_from("=I", sg, 124)[0], reply.raw[14]
+        if result or info or response:
+            raise SlotError(f"the UFS refused the query: result {result}, info {info}, response {response:#x}")
+        return struct.unpack_from(">I", reply, 28)[0]
+
+    def read(self) -> int:
+        return self.query(self.READ, 0)
+
+    def write(self, lun: int) -> None:
+        self.query(self.WRITE, lun)
+
+
+class PartitionTable:
+    """Both copies of the GPT of one LUN. Only partition entries and checksums are ever changed."""
+
+    def __init__(self, disk: str) -> None:
+        self.disk = disk
+        with open(disk, "rb") as f:
+            blocks = f.seek(0, os.SEEK_END) // BLOCK
+            self.copies = [self.load(f, 1), self.load(f, blocks - 1)]
+        if self.copies[0][2] != self.copies[1][2]:
+            raise SlotError(f"{disk}: the two partition tables differ")
+        self.entries = bytearray(self.copies[0][2])
+
+    def load(self, f, block: int) -> tuple[int, bytes, bytes]:
+        f.seek(block * BLOCK)
+        header = f.read(BLOCK)
+        size, own_sum = struct.unpack_from("<2I", header, 12)
+        at, count, entry, entries_sum = struct.unpack_from("<Q3I", header, 72)
+        if header[:8] != b"EFI PART" or size != 92 or entry != ENTRY or not 0 < count <= 128:
+            raise SlotError(f"{self.disk}: no partition table as expected in block {block}")
+        f.seek(at * BLOCK)
+        entries = f.read(count * ENTRY)
+        if zlib.crc32(header[:16] + bytes(4) + header[20:size]) != own_sum or zlib.crc32(entries) != entries_sum:
+            raise SlotError(f"{self.disk}: wrong checksum in the partition table of block {block}")
+        return block, header, entries
+
+    def partitions(self) -> dict[str, int]:
+        """Name to offset in the entries."""
+        found = {}
+        for at in range(0, len(self.entries), ENTRY):
+            if any(self.entries[at:at + 16]):
+                found[self.entries[at + 56:at + ENTRY].decode("utf-16le").rstrip("\0")] = at
+        return found
+
+    def write(self, entries: bytes) -> None:
+        """Writes the entries to the backup copy, then to the primary one, and reads both back."""
+        with open(self.disk, "r+b") as f:
+            for block, header, _ in reversed(self.copies):
+                new = bytearray(header)
+                struct.pack_into("<I", new, 88, zlib.crc32(entries))
+                struct.pack_into("<I", new, 16, zlib.crc32(new[:16] + bytes(4) + new[20:92]))
+                f.seek(struct.unpack_from("<Q", header, 72)[0] * BLOCK)
+                f.write(entries)
+                f.seek(block * BLOCK)
+                f.write(new)
+                f.flush()
+                os.fsync(f.fileno())
+            os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+            for block, _, _ in self.copies:
+                if self.load(f, block)[2] != entries:
+                    raise SlotError(f"{self.disk}: block {block} does not read back as written")
+
+
+def plan(tables: list[PartitionTable], new: str) -> None:
+    """Changes the entries in memory from the running slot to the new one; refuses a state the ABL would not have left."""
+    old = "b" if new == "a" else "a"
+    where = {name: (table.entries, at) for table in tables for name, at in table.partitions().items()}
+    pairs = [name[:-2] for name in where if name.endswith("_a") and name[:-2] + "_b" in where]
+    missing = {"boot", "vendor_boot", "dtbo", "vbmeta", "abl", "xbl"} - set(pairs)
+    if missing:
+        raise SlotError(f"no a/b pair for {sorted(missing)}")
+    for pair in pairs:
+        (to, t), (since, s) = where[f"{pair}_{new}"], where[f"{pair}_{old}"]
+        if to[t + FLAGS] & ACTIVE or not since[s + FLAGS] & ACTIVE:
+            raise SlotError(f"{pair}: slot {old} is not the active one: expected it to be, in every partition")
+        to[t:t + 16], since[s:s + 16] = since[s:s + 16], to[t:t + 16]
+        to[t + FLAGS] |= ACTIVE
+        since[s + FLAGS] &= ~ACTIVE
+    (to, t), (since, s) = where[f"boot_{new}"], where[f"boot_{old}"]
+    to[t + FLAGS] = PRIORITY | ACTIVE | TRIES << TRIES_SHIFT
+    since[s + FLAGS] = since[s + FLAGS] & ~(PRIORITY | UNBOOTABLE) | PRIORITY - 1 | SUCCESSFUL
+
+
+def restore(tables: list[PartitionTable]) -> None:
+    for table in tables:
+        table.write(table.copies[0][2])
+
+
+def store(tables: list[PartitionTable]) -> None:
+    """Writes the tables that changed; a failure puts all of them back."""
+    try:
+        for table in tables:
+            if table.entries != table.copies[0][2]:
+                table.write(bytes(table.entries))
+    except (OSError, SlotError):
+        restore(tables)
+        raise
+
+
+def switch(tables: list[PartitionTable], boot_lun: UfsBootLun, new: str, dry_run: bool = False) -> None:
+    """For example switch(tables_of("/dev/disk/by-partlabel"), UfsBootLun(), "a")."""
+    before = boot_lun.read()
+    if before != BOOT_LUN["b" if new == "a" else "a"]:
+        raise SlotError(f"the UFS boot LUN is {before}: slot {new} is active already, or the state is unknown")
+    plan(tables, new)
+    if dry_run:
+        return
+    store(tables)
+    try:
+        boot_lun.write(BOOT_LUN[new])
+        if boot_lun.read() != BOOT_LUN[new]:
+            raise SlotError("the UFS boot LUN did not change")
+    except (OSError, SlotError):
+        restore(tables)
+        if boot_lun.read() != before:
+            boot_lun.write(before)
+        raise
+
+
+def good(tables: list[PartitionTable], slot: str, dry_run: bool = False) -> str:
+    """Gives the running slot its tries back; with no other slot to go to it is marked successful, so the ABL never gives it up."""
+    where = {name: (table, at + FLAGS) for table in tables for name, at in table.partitions().items()}
+    (own, at), (other, other_at) = where[f"boot_{slot}"], where[f"boot_{'b' if slot == 'a' else 'a'}"]
+    if not own.entries[at] & ACTIVE:
+        raise SlotError(f"slot {slot} is not the active one")
+    fallback = other.entries[other_at] & (SUCCESSFUL | UNBOOTABLE) == SUCCESSFUL
+    own.entries[at] = PRIORITY | ACTIVE | TRIES << TRIES_SHIFT | (0 if fallback else SUCCESSFUL)
+    if not dry_run:
+        store(tables)
+    return f"{TRIES} tries, then the other slot" if fallback else "no other slot is good, never given up"
+
+
+def tables_of(by_label: str) -> list[PartitionTable]:
+    disks = {os.path.realpath(os.path.join(by_label, name)).rstrip("0123456789") for name in ANCHORS}
+    return [PartitionTable(disk) for disk in sorted(disks)]
+
+
+def main() -> int:
+    if len(sys.argv) != 3 or sys.argv[1] not in ("switch", "good") or sys.argv[2] not in BOOT_LUN:
+        print("usage: hanoip-slot switch|good a|b", file=sys.stderr)
+        return 2
+    command, slot, dry_run = sys.argv[1], sys.argv[2], bool(os.environ.get("DRY_RUN"))
+    try:
+        tables = tables_of("/dev/disk/by-partlabel")
+        if command == "switch":
+            switch(tables, UfsBootLun(), slot, dry_run)
+            state = f"starts next, {TRIES} tries"
+        else:
+            state = good(tables, slot, dry_run)
+    except (OSError, SlotError) as error:
+        print(f"hanoip-slot: {error}", file=sys.stderr)
+        return 1
+    print(f"{'dry run: ' if dry_run else ''}slot {slot}: {state}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

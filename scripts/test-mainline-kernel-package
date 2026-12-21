@@ -111,6 +111,8 @@ done
 for o in CONFIG_NET_SCH_FQ_CODEL=y CONFIG_NET_SCH_DEFAULT=y CONFIG_DEFAULT_FQ_CODEL=y 'CONFIG_DEFAULT_NET_SCH="fq_codel"'; do
 	grep -qxF "$o" "$ml/server.config" || fail "server.config lacks $o (issue #55)"
 done
+# Switching slots with no cable (issue #6): qbootctl -s failed on 2026-11-11 because the kernel had no way to the UFS boot LUN.
+grep -qx CONFIG_SCSI_UFS_BSG=y "$ml/server.config" || fail "server.config lacks CONFIG_SCSI_UFS_BSG=y (issue #6)"
 # Tuned for the SoC's scheduling (#38), with the same baseline ISA: -mtune only, never -mcpu or -march=native.
 tune=-mtune=cortex-a76.cortex-a55
 for f in "$apk" scripts/build-mainline-kernel; do
