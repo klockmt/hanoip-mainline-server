@@ -119,6 +119,8 @@ roleenv sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while 
 mkdir -p "$cfgr/usb_gadget/hanoip"; echo > "$cfgr/usb_gadget/hanoip/UDC"; usbrole yes "not attached"
 roleenv env HANOIP_WAIT=20 sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
 grep -qx 'systemctl restart hanoip-usb-gadget' "$calls" && [ "$(cat "$role")" = device ] || fail "the gadget was left unbound after the host role ended (a PC on the cable sees no phone)"
+# A boot with the hub skips the DHCP server (it needs a UDC), so the PC saw the phone and got no address (2026-12-21).
+grep -qx 'systemctl restart unudhcpd@usb0' "$calls" || fail "the gadget came back without the DHCP server (the PC gets no address)"
 echo a600000.usb > "$cfgr/usb_gadget/hanoip/UDC"; : > "$calls"
 roleenv env HANOIP_WAIT=20 sh "$d/hanoip-usb-role" watch || fail "the USB role script failed while watching"
 ! grep -q 'restart hanoip-usb-gadget' "$calls" || fail "a gadget that is bound was restarted (it takes usb0 down)"

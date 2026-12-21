@@ -17,12 +17,10 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   scripts for them keep the limit. (#2)
 
 ### Fixed
-- A PC plugged in after the hub reaches the phone over USB again. A boot with the hub unbinds the network gadget to take the host role, and nothing
-  bound it again when that role ended by itself, so the PC saw no phone, and 20 s later `hanoip-usb-role watch` took it for a hub and went
-  back to the host role. The watch now starts the gadget again, and `hanoip-usb-gadget` no longer fails on a second run
-  (configfs refuses to replace its link). Tested by `scripts/test-duranium-boot`, and on the phone with the scripts run from `/var/tmp` and the
-  roles changed by hand: usable after 3 s in 3 of 3 rounds, and never with the old script. The swap itself was not repeated. It
-  needs an image with device package `pkgrel 80`.
+- A PC plugged in after a boot with the hub reaches the phone over USB again. Such a boot leaves the network gadget off, and nothing started it when
+  the hub left, so the PC saw no phone, and 20 s later `hanoip-usb-role watch` took it for a hub and went back to the host role. The watch now
+  starts the gadget again, with the DHCP server that boot had skipped, and `hanoip-usb-gadget` no longer fails on a second run
+  (configfs refuses to replace its link). It needs an image with device package `pkgrel 81`.
 
 ## [3.0.0] - 2026-12-21
 
