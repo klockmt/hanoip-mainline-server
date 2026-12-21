@@ -485,9 +485,11 @@ partitions hash as before the tests, and `vbmeta` of both slots was not written.
 | `sysrq b` while writing 200 MB, 3 times | SSH after 25 s, `running`, ext4 journal recovered, no failed unit |
 | `fastboot boot` of the U-Boot image with slot a direct | Duranium through U-Boot |
 | The same with `ml_boot` patched to skip EFI | the Alpine root in `super`. It needs its kernel 16 MiB into `boot` of the active slot: `hanoip-slot-install` writes less than that and leaves it alone |
+| Hub plugged, booted with it (after the power button was held: `bootreason=hardware_reset`) | `eth0` at 1 Gbit/s, Wi-Fi off by itself, AdGuard Home answered 1000 of 1000 queries for a cached name (p50 3.0 ms, p99 5.3 ms, one after the other), 400 MB each way at 29 and 38 MB/s with no USB reset |
+| `poweroff` with the hub giving power | the phone turned itself on again (`bootreason=charger`), kernel 14 s after the shutdown, `running`, `eth0` and AdGuard Home up |
 
-**Not checked:** the hub, Ethernet and AdGuard Home on a direct boot (the phone was on the PC's cable), a cold start from power off, a power cut
-in the middle of writing a partition table, and a direct boot from slot b.
+**Not checked:** a power cut in the middle of writing a partition table, a start with the button from fully off and no power on the cable, and a direct
+boot from slot b.
 
 **To repeat it**, on the slot that is not in use, with its three partitions backed up:
 ```
