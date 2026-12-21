@@ -14,6 +14,8 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - `hanoip-slot-install` and `scripts/slot-update` install a direct boot (no U-Boot) in the slot that is not running: hashes, slot
   and `/usr` checked first, every partition read back, and only then the new slot made active, with one try. The running
   slot is never written and stays as the fallback. `hanoip-slot-install --switch` goes back a version. (#6)
+- `hanoip-slot-switch` makes the other slot active from the running phone, as `fastboot set_active` does. `qbootctl -s` cannot: it
+  expects both slots in one partition table and this phone has each in its own UFS LUN. (#6)
 - `hanoip-health` tells the owner on Telegram, once, when the ABL gave up on the installed slot and started the other one. (#6)
 - The dashboard shows how the phone booted (direct or U-Boot), and the slot on a direct boot too. (#6)
 - `scripts/abl-direct-images` builds `boot`, `vendor_boot` and `dtbo` images that let the phone's own bootloader (ABL) start
@@ -41,7 +43,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   test, with the disk idle and under writes.
 
 ### Changed
-- The kernel has `CONFIG_SCSI_UFS_BSG`, so `qbootctl -s` can change the active slot from the running phone, with no cable
+- The kernel has `CONFIG_SCSI_UFS_BSG`, so the UFS boot LUN, which goes with the active slot, can be changed from the running phone
   (`linux-motorola-hanoip-mainline` `pkgrel 5`). (#6)
 - A direct boot whose initramfs finds no root gives its slot up when the other one is good; before, a slot already marked good
   restarted for ever. The initramfs carries `qbootctl` for it. (#6)

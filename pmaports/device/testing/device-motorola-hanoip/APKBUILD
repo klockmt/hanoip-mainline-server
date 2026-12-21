@@ -4,7 +4,7 @@
 pkgname=device-motorola-hanoip
 pkgdesc="Motorola Moto G (60)"
 pkgver=0
-pkgrel=78
+pkgrel=79
 _qrtr_rev=29e36ae164389580a0f8ea7a7fdb728140ae978d
 _pdmapper_rev=5ecd2fe926aca7abfe40724177f63b942cff3947
 url="https://postmarketos.org"
@@ -132,6 +132,7 @@ source="
 	hanoip.preset
 	hanoip-health
 	hanoip-slot-install
+	hanoip-slot-switch
 	hanoip-health.service
 	hanoip-ethernet-wifi
 	hanoip-ethernet-wifi.service
@@ -268,6 +269,7 @@ package() {
 	install -Dm644 "$srcdir/hanoip-usb-recover.service" "$pkgdir/etc/systemd/system/hanoip-usb-recover.service"
 	install -Dm755 "$srcdir/hanoip-health" "$pkgdir/usr/bin/hanoip-health"
 	install -Dm755 "$srcdir/hanoip-slot-install" "$pkgdir/usr/bin/hanoip-slot-install"
+	install -Dm755 "$srcdir/hanoip-slot-switch" "$pkgdir/usr/bin/hanoip-slot-switch"
 	install -Dm644 "$srcdir/hanoip-health.service" "$pkgdir/etc/systemd/system/hanoip-health.service"
 	# Wi-Fi off while eth0 carries the server (a poll loop: the NM dispatcher misses boot without eth0 and lost addresses).
 	install -Dm755 "$srcdir/hanoip-ethernet-wifi" "$pkgdir/usr/bin/hanoip-ethernet-wifi"
@@ -398,7 +400,7 @@ mainline() {
 		usr/bin/hanoip-usb-gadget etc/systemd/system/hanoip-usb-gadget.service \
 		usr/bin/hanoip-usb-role etc/systemd/system/hanoip-usb-role.service etc/systemd/system/hanoip-usb-role-watch.service \
 		usr/bin/hanoip-usb-recover etc/systemd/system/hanoip-usb-recover.service \
-		usr/bin/hanoip-health usr/bin/hanoip-slot-install etc/systemd/system/hanoip-health.service \
+		usr/bin/hanoip-health usr/bin/hanoip-slot-install usr/bin/hanoip-slot-switch etc/systemd/system/hanoip-health.service \
 		usr/bin/hanoip-ethernet-wifi etc/systemd/system/hanoip-ethernet-wifi.service usr/lib/systemd/network/10-hanoip-usb-eth.link \
 		usr/lib/systemd/network/10-hanoip-wlan.link \
 		usr/lib/udev/rules.d/90-hanoip-ufs.rules \
@@ -513,7 +515,8 @@ fa97eb75b7ad03db47e786cd3ed17b6de5b21d08f9e3c56ac1194e1d608467c34742fec7ce5e7545
 25ac21de9a1deb9312966fe377d064bb1fd958d498c60470a906d25b78da47dabe3612ab6cf975816c4f8ced53db214e24737c47e9fd6970da29dcf66fb6d437  hanoip-usb-recover.service
 ee14c119b8f611be042fcbdc4e8be0db31f703a7d22d0b3bd48736be9aa94b8989ad69a2e3758123046b833554bcadcd34f84e0255f668cb2375a53e0a1892b1  hanoip.preset
 b0c306d6528fbf3efae333c3f53fb5f590e4dec3d6ebaab02fac0c5bb525dfb999c2eb5c6ef0606b92b2c0d7f7bdd59e761859137ec99f2982beee714f334f73  hanoip-health
-f000362a383996687901e2f4153c20738ad87d220e5402702f0c8d24872da215cac6aff180dc24204d7659ec1cb4c36620d88e0816ca57ad108cbd29eda5aaec  hanoip-slot-install
+8f0ec14288b6eb0b2d3f079b4ca277f51d5d741f889d97f9b75b643fdfa94c2822d06dc7f686d84e81323d96b6e060382e7874df052f0b6857a60f775a3c39bd  hanoip-slot-install
+ab575dda754c7f9512fc700344ee189f5caeef7ca18176ebb5b1547cff4f24d724ee816f59cae7e7f59e1f1a891c857a147b7244b006ae4502033f1bc2cff5dc  hanoip-slot-switch
 f7a55fa78f777b6bd8f59faed0370ce2a4147db68e41f93136c13384ccee61b9121c3fb02edc2f4515f5ccd18fc5150bd51426ba629e3becd9efbab92fc7a192  hanoip-health.service
 0b2c775e319d7ef348689fab38568468c33b1474ac4f478c0ec889ed102e2e8bcc7f20ee6752d820a761202157196b83a9dd1e6df10419a86fda4756d9143161  hanoip-ethernet-wifi
 ab229eef59dbb417ba1d87af51acd391cc710588996bf0bb95b90a74edf2f73314d680ea5c2361be668ffdcb4459a37f0394da8d8596da0c3838e659bb848412  hanoip-ethernet-wifi.service
