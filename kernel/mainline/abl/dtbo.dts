@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * The only entry of the dtbo of a direct boot (issue #6). The ABL refuses to boot without an overlay for this board (msm-id
+ * SM7150, board-id 0x4c 0xb200, as in the stock dtbo) and gives up when it cannot be applied; the stock ones need labels that
+ * only the 4.14 device tree has. This one changes nothing but the root's model, which Motorola's ABL checks: without "hanoip"
+ * it goes back to fastboot. Its code wants __fixups__ here and __symbols__ in the base, even empty.
+ */
+/dts-v1/;
+/plugin/;
+/ {
+	model = "hanoip";
+	qcom,msm-id = <0x16d 0x0>;
+	qcom,board-id = <0x4c 0xb200>;
+
+	fragment@0 {
+		target-path = "/";
+		__overlay__ {
+		};
+	};
+
+	__fixups__ {
+	};
+};

@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Builds the images that let the ABL start Duranium's kernel itself, with no U-Boot (issue #6, docs/MAINLINE.md).
+
+From a Duranium UKI and the device tree the phone runs with it writes, into OUT_DIR:
+  boot.img         header v3: the UKI's kernel, out of its EFI zboot wrapper, behind the entry stub
+  vendor_boot.img  header v3: the UKI's initramfs plus a udev rule and a deadline, the device tree and the command line
+  dtbo.img         one overlay that changes nothing (kernel/mainline/abl/dtbo.dts)
+Nothing touches the phone.
+Usage: scripts/abl-direct-images UKI.efi BASE.dtb OUT_DIR --slot a|b [--ramdisk FILE] [--cmdline "MORE OPTIONS"]
+  --slot goes into the command line: images built for one slot must not be flashed to the other.
+  --ramdisk replaces the UKI's initramfs and command line, e.g. with the disk-less test of kernel/mainline/ram-test-init.
+"""
+import argparse
+import gzip
+import io
+import os
+import runpy
+import struct
+import subprocess
+import tempfile
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ABL = os.path.join(HERE, "..", "kernel", "mainline", "abl")
+RULE = "98-hanoip-nested-gpt.rules"
+DEADLINE = "hanoip-initrd-deadline.service"
+MIB = 1 << 20
+BOOT_PARTITION = 64 * MIB
+# The ABL puts the kernel at 0x80080000 and both ramdisks at the end of the same buffer, which stops at 0x85700000; the
+# device tree goes 2 MiB + 4 KiB under them.
+LOAD_BUFFER = 0x85700000 - 0x80080000
+FDT_GAP = 2 * MIB + 4096
+VENDOR_CMDLINE_MAX = 2047
+# Motorola's ABL refuses a device tree with any other model (tried on the phone, 2026-12-20).
+ABL_MODEL = "Qualcomm Technologies, Inc. SDMMAGPIE SoC"
+# The systemd in the initramfs finds the root through EFI variables when nothing names it. The LUKS layer opens by itself (crypttab).
+ESP_OPTIONS = "nosuid,nodev,noexec,nosymfollow,fmask=0177,dmask=0077,noauto,x-systemd.automount,x-systemd.idle-timeout=120"
+DIRECT_CMDLINE = f"root=/dev/mapper/root systemd.mount-extra=PARTLABEL=esp:/boot:vfat:{ESP_OPTIONS}"
+
+
+def pe_sections(uki: bytes) -> dict[str, bytes]:
+    """The first section of each name, e.g. pe_sections(uki)[".cmdline"]. A UKI's later ones belong to its other profiles."""
+    pe = struct.unpack_from("<I", uki, 0x3C)[0]
+    if uki[pe:pe + 4] != b"PE\0\0":
+        raise SystemExit("not a PE file: expected a UKI (.efi)")
+    count, optional = struct.unpack_from("<H", uki, pe + 6)[0], struct.unpack_from("<H", uki, pe + 20)[0]
+    found: dict[str, bytes] = {}
+    for i in range(count):
+        at = pe + 24 + optional + 40 * i
+        name = uki[at:at + 8].rstrip(b"\0").decode()
+        size, _, raw_size, raw = struct.unpack_from("<4I", uki, at + 8)
+        found.setdefault(name, uki[raw:raw + min(size, raw_size)])
+    return found
+
+
+def unwrap_zboot(kernel: bytes) -> bytes:
+    """The raw Image inside an EFI zboot kernel: the ABL cannot run the wrapper."""
+    if kernel[4:8] != b"zimg":
+        return kernel
+    offset, size = struct.unpack_from("<2I", kernel, 8)
+    kind = kernel[24:32].rstrip(b"\0")
+    payload = kernel[offset:offset + size]
+    if kind == b"gzip":
+        return gzip.decompress(payload)
+    if kind == b"zstd":
+        return subprocess.run(["zstd", "-dcq"], input=payload, check=True, capture_output=True).stdout
+    raise SystemExit(f"zboot payload is {kind!r}: expected gzip or zstd")
+
+
+def unpack_initrd(initrd: bytes) -> bytes:
+    """Every cpio of an initramfs, uncompressed and one after the other."""
+    out = io.BytesIO()
+    while initrd := initrd.lstrip(b"\0"):
+        if initrd[:2] == b"\x1f\x8b":
+            stream = zlib.decompressobj(31)
+            out.write(stream.decompress(initrd))
+            initrd = stream.unused_data
+        elif initrd[:4] == b"0707":
+            end = (initrd.index(b"TRAILER!!!") + 11 + 3) & ~3
+            out.write(initrd[:end])
+            initrd = initrd[end:]
+        else:
+            raise SystemExit(f"initramfs part starts with {initrd[:4].hex()}: expected gzip or cpio")
+        out.write(bytes(-out.tell() % 512))
+    return out.getvalue()
+
+
+def extra_cpio(tmp: str) -> bytes:
+    """A cpio with what the initramfs of a direct boot needs on top of the UKI's: the udev rule and the deadline."""
+    root = os.path.join(tmp, "initrd")
+    units = os.path.join(root, "usr", "lib", "systemd", "system")
+    for source, target in ((RULE, os.path.join(root, "usr", "lib", "udev", "rules.d")), (DEADLINE, units)):
+        os.makedirs(target)
+        with open(os.path.join(ABL, source), "rb") as f:
+            write_file(os.path.join(target, source), f.read())
+    os.makedirs(os.path.join(units, "sysinit.target.wants"))
+    os.symlink(f"../{DEADLINE}", os.path.join(units, "sysinit.target.wants", DEADLINE))
+    names = [f"usr/lib/udev/rules.d/{RULE}", f"usr/lib/systemd/system/{DEADLINE}",
+             f"usr/lib/systemd/system/sysinit.target.wants/{DEADLINE}"]
+    return subprocess.run(["cpio", "-o", "-H", "newc", "-R", "0:0", "--quiet"], cwd=root,
+                          input="".join(n + "\n" for n in names).encode(), check=True, capture_output=True).stdout
+
+
+def direct_dtb(base: str, out: str) -> None:
+    """The base device tree plus what the ABL wants in it, with ramoops where a reset keeps the RAM."""
+    with open(base, "rb") as src, open(out, "wb") as dst:
+        dst.write(src.read())
+    new, old = "/reserved-memory/ramoops@af000000", "/reserved-memory/ramoops@9d800000"
+    for args in (
+        ["-t", "s", out, "/", "model", ABL_MODEL],
+        ["-t", "x", out, "/", "qcom,msm-id", "16d", "0"],
+        ["-t", "x", out, "/", "qcom,board-id", "0", "0"],
+        ["-c", out, "/__symbols__"],
+        ["-d", out, "/chosen", "bootargs"],
+        ["-d", out, old, "compatible", "record-size", "pmsg-size", "console-size"],
+        ["-c", out, new],
+        ["-t", "s", out, new, "compatible", "ramoops"],
+        ["-t", "x", out, new, "reg", "0", "af000000", "0", "400000"],
+        ["-t", "x", out, new, "record-size", "80000"],
+        ["-t", "x", out, new, "console-size", "100000"],
+        ["-t", "x", out, new, "pmsg-size", "200000"],
+    ):
+        subprocess.run(["fdtput", *args], check=True)
+
+
+def dtbo_image(tmp: str) -> bytes:
+    """The overlay in the container of a dtbo partition (version 0, one entry)."""
+    blob = os.path.join(tmp, "empty.dtbo")
+    subprocess.run(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", blob, os.path.join(ABL, "dtbo.dts")], check=True)
+    with open(blob, "rb") as f:
+        overlay = f.read()
+    header = struct.pack(">8I", 0xD7B7AB1E, 64 + len(overlay), 32, 32, 1, 32, 4096, 0)
+    return header + struct.pack(">8I", len(overlay), 64, 0, 0, 0, 0, 0, 0) + overlay
+
+
+def direct_cmdline(uki_cmdline: str, slot: str) -> str:
+    """The UKI's command line for one slot: the ABL does not add androidboot.slot_suffix when there is a root=."""
+    kept = [o for o in uki_cmdline.split() if not o.startswith("androidboot.slot_suffix=")]
+    return " ".join([*kept, f"androidboot.slot_suffix=_{slot}", DIRECT_CMDLINE])
+
+
+def write_file(path: str, content: bytes) -> str:
+    with open(path, "wb") as f:
+        f.write(content)
+    return path
+
+
+def make_images(args: argparse.Namespace, tmp: str) -> None:
+    with open(args.uki, "rb") as f:
+        uki = pe_sections(f.read())
+    wrapper = runpy.run_path(os.path.join(HERE, "abl-wrap-image"))
+    image = wrapper["wrap"](unwrap_zboot(uki[".linux"]), wrapper["build_stub"](probe=False))
+    if args.ramdisk:
+        with open(args.ramdisk, "rb") as f:
+            ramdisk, cmdline = f.read(), ""
+    else:
+        cpio = unpack_initrd(uki[".initrd"]) + extra_cpio(tmp)
+        ramdisk = subprocess.run(["zstd", "-19", "-T0", "-cq"], input=cpio, check=True, capture_output=True).stdout
+        cmdline = direct_cmdline(uki[".cmdline"].rstrip(b"\0").decode(), args.slot)
+    cmdline = f"{cmdline} {args.cmdline}".strip()
+    if len(cmdline) > VENDOR_CMDLINE_MAX:
+        raise SystemExit(f"command line has {len(cmdline)} characters: expected at most {VENDOR_CMDLINE_MAX}")
+    need = len(image) + FDT_GAP + len(ramdisk)
+    if need > LOAD_BUFFER:
+        raise SystemExit(f"kernel, device tree and initramfs need {need} bytes: the ABL's buffer has {LOAD_BUFFER}")
+    out = {name: os.path.join(args.out, name + ".img") for name in ("boot", "vendor_boot", "dtbo")}
+    kernel = write_file(os.path.join(tmp, "Image.gz"), gzip.compress(image, 9, mtime=0))
+    dtb = os.path.join(tmp, "direct.dtb")
+    direct_dtb(args.dtb, dtb)
+    subprocess.run(["mkbootimg", "--header_version", "3", "--kernel", kernel, "--os_version", "14.0.0", "--os_patch_level",
+                    "2026-07", "-o", out["boot"]], check=True)
+    subprocess.run(["mkbootimg", "--header_version", "3", "--pagesize", "4096", "--base", "0", "--kernel_offset", "0x8000",
+                    "--ramdisk_offset", "0x1000000", "--tags_offset", "0x100", "--dtb_offset", "0x1f00000", "--dtb", dtb,
+                    "--vendor_ramdisk", write_file(os.path.join(tmp, "ramdisk"), ramdisk), "--vendor_cmdline", cmdline,
+                    "--vendor_boot", out["vendor_boot"]], check=True)
+    write_file(out["dtbo"], dtbo_image(tmp))
+    for path in out.values():
+        size = os.path.getsize(path)
+        if size > BOOT_PARTITION:
+            raise SystemExit(f"{path} has {size} bytes: the partition has {BOOT_PARTITION}")
+        print(f"{path} ({size} bytes)")
+    print(f"{LOAD_BUFFER - need} bytes free in the ABL's load buffer")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("uki")
+    parser.add_argument("dtb")
+    parser.add_argument("out")
+    parser.add_argument("--slot", choices=("a", "b"), required=True)
+    parser.add_argument("--ramdisk")
+    parser.add_argument("--cmdline", default="")
+    args = parser.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        make_images(args, tmp)
+
+
+if __name__ == "__main__":
+    main()

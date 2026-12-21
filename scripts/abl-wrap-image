@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Puts kernel/mainline/abl/entry-stub.c in front of an arm64 Image, for a kernel the ABL starts with no U-Boot (issue #6).
+
+The stub goes after the kernel, in memory the kernel never reserves (it is done by then), and the header's branch goes to it.
+Usage: scripts/abl-wrap-image IMAGE OUT      arm the watchdog, log the handover, go on to the kernel
+       scripts/abl-wrap-image --probe OUT    log the handover and reset; no kernel in it
+"""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STUB = os.path.join(HERE, "..", "kernel", "mainline", "abl", "entry-stub.c")
+CROSS = os.environ.get("CROSS_COMPILE", "aarch64-linux-gnu-")
+HEADER = "<2I3Q3Q4sI"  # code0 code1 text_offset image_size flags res2-4 magic res5
+MAGIC = b"ARM\x64"
+NOP = 0xD503201F
+PROBE_IMAGE_SIZE = 0x200000
+LINKER_SCRIPT = "SECTIONS { .text 0 : { *(.text.entry) *(.text*) *(.rodata*) } /DISCARD/ : { *(.comment) *(.note*) } }"
+
+
+def build_stub(probe: bool) -> bytes:
+    """Compiles the stub to a flat binary whose first byte is its entry point."""
+    with tempfile.TemporaryDirectory() as tmp:
+        elf, flat = os.path.join(tmp, "stub.elf"), os.path.join(tmp, "stub.bin")
+        script = os.path.join(tmp, "stub.ld")
+        with open(script, "w") as f:
+            f.write(LINKER_SCRIPT)
+        flags = ["-Os", "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-fno-builtin", "-nostdlib", "-static", "-fno-pic",
+                 "-mcmodel=tiny", "-mgeneral-regs-only", "-mstrict-align", "-fno-stack-protector", "-mbranch-protection=none",
+                 "-fno-asynchronous-unwind-tables", "-Wl,--build-id=none", "-Wl,-T," + script]
+        flags += ["-DPROBE_ONLY"] if probe else []
+        subprocess.run([CROSS + "gcc", *flags, "-o", elf, STUB], check=True)
+        sections = subprocess.run([CROSS + "size", "-A", elf], check=True, capture_output=True, text=True).stdout
+        if any(line.split()[:1] in ([".data"], [".bss"], [".got"]) and int(line.split()[1]) for line in sections.splitlines()):
+            sys.exit("the stub has writable data or a GOT: it must run from any address")
+        subprocess.run([CROSS + "objcopy", "-O", "binary", elf, flat], check=True)
+        with open(flat, "rb") as f:
+            return f.read()
+
+
+def branch(offset: int) -> int:
+    """The `b` instruction for a byte offset, e.g. branch(64) == 0x14000010."""
+    if offset % 4 or not -(1 << 27) <= offset < 1 << 27:
+        sys.exit(f"branch offset {offset} is not a multiple of 4 within 128 MiB")
+    return 0x14000000 | (offset >> 2 & 0x3FFFFFF)
+
+
+def branch_target(word: int, at: int) -> int:
+    """Where the `b` instruction at byte `at` goes."""
+    if word >> 26 != 0b000101:
+        sys.exit(f"instruction {word:#x} at {at} is not a branch: not an arm64 Image this script knows")
+    imm = word & 0x3FFFFFF
+    return at + ((imm ^ 0x2000000) - 0x2000000) * 4
+
+
+def wrap(image: bytes, stub: bytes) -> bytes:
+    """Appends the stub to the Image and sends the header's branch through it."""
+    head = list(struct.unpack_from(HEADER, image))
+    if head[8] != MAGIC:
+        sys.exit(f"magic {head[8]!r} at 56 is not {MAGIC!r}: pass a raw arm64 Image, not a zboot or a compressed one")
+    at = (max(len(image), head[3]) + 63) & ~63  # after the BSS too, when image_size counts one
+    head[3] = at + len(stub)
+    entry = branch_target(head[1], 4)
+    head[1] = branch(at - 4)
+    stub = stub[:8] + struct.pack("<q", entry - at) + stub[16:]
+    return struct.pack(HEADER, *head) + image[64:] + bytes(at - len(image)) + stub
+
+
+def probe_image(stub: bytes) -> bytes:
+    """An Image with only the stub in it."""
+    return struct.pack(HEADER, NOP, branch(60), 0, PROBE_IMAGE_SIZE, 0xA, 0, 0, 0, MAGIC, 0) + stub
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    source, out = sys.argv[1:]
+    if source == "--probe":
+        result = probe_image(build_stub(probe=True))
+    else:
+        with open(source, "rb") as f:
+            result = wrap(f.read(), build_stub(probe=False))
+    with open(out, "wb") as f:
+        f.write(result)
+    print(f"{out} ({len(result)} bytes)")
+
+
+if __name__ == "__main__":
+    main()

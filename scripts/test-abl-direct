@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Tests the images of a direct boot from the ABL (issue #6) with a made-up UKI and device tree: no phone, no kernel build."""
+import gzip
+import os
+import runpy
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+WRAP = runpy.run_path(os.path.join(HERE, "abl-wrap-image"))
+IMAGES = runpy.run_path(os.path.join(HERE, "abl-direct-images"))
+HANDOVER = runpy.run_path(os.path.join(HERE, "abl-read-handover"))
+IMAGE_SIZE = 0x3000
+ENTRY = 0x400
+BASE_DTS = """/dts-v1/;
+/ {
+	#address-cells = <2>; #size-cells = <2>;
+	model = "Motorola Moto G60"; compatible = "motorola,hanoip", "qcom,sm7150";
+	chosen { bootargs = "earlycon"; };
+	memory@80000000 { device_type = "memory"; reg = <0 0x80000000 0 0>; };
+	reserved-memory {
+		#address-cells = <2>; #size-cells = <2>; ranges;
+		ramoops@9d800000 {
+			compatible = "ramoops"; reg = <0 0x9d800000 0 0x400000>;
+			record-size = <0x80000>; pmsg-size = <0x200000>; console-size = <0x100000>;
+		};
+	};
+};
+"""
+
+
+def fake_image() -> bytes:
+    """An arm64 Image header (with a BSS the file does not hold) and a branch to ENTRY."""
+    head = struct.pack(WRAP["HEADER"], WRAP["NOP"], WRAP["branch"](ENTRY - 4), 0, IMAGE_SIZE, 0xA, 0, 0, 0, WRAP["MAGIC"], 0)
+    return head + bytes(0x2000 - len(head))
+
+
+def fake_uki(sections: list[tuple[str, bytes]]) -> bytes:
+    """A PE file with just enough headers for its sections to be found."""
+    table, body, at = b"", b"", 0x400
+    for name, content in sections:
+        table += name.encode().ljust(8, b"\0") + struct.pack("<4I", len(content), 0, len(content), at + len(body)) + bytes(16)
+        body += content
+    head = b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 0x40) + b"PE\0\0" + struct.pack("<2H", 0xAA64, len(sections)) + bytes(16)
+    return (head + table).ljust(at, b"\0") + body
+
+
+def cpio(name: str) -> bytes:
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, name), "w") as f:
+            f.write(name)
+        return subprocess.run(["cpio", "-o", "-H", "newc", "--quiet"], cwd=tmp, input=name.encode() + b"\n", check=True,
+                              capture_output=True).stdout
+
+
+class WrapTest(unittest.TestCase):
+    def test_header_goes_to_the_stub_and_the_stub_back_to_the_kernel(self) -> None:
+        stub = WRAP["build_stub"](probe=False)
+        wrapped = WRAP["wrap"](fake_image(), stub)
+        head = struct.unpack_from(WRAP["HEADER"], wrapped)
+        at = WRAP["branch_target"](head[1], 4)
+        self.assertEqual(at, IMAGE_SIZE, "the stub must sit after the BSS")
+        self.assertEqual(at + struct.unpack_from("<q", wrapped, at + 8)[0], ENTRY)
+        self.assertEqual(head[3], len(wrapped))
+
+    def test_a_kernel_that_is_not_a_raw_image_is_refused(self) -> None:
+        with self.assertRaises(SystemExit):
+            WRAP["wrap"](gzip.compress(fake_image()), b"")
+
+    def test_the_stub_starts_the_watchdog_and_only_the_probe_resets(self) -> None:
+        with open(WRAP["STUB"], encoding="utf-8") as f:
+            source = f.read()
+        self.assertIn("start_watchdog();", source)
+        psci_reset, kernel, probe = struct.pack("<I", 0x84000009), WRAP["build_stub"](probe=False), WRAP["build_stub"](probe=True)
+        smc = struct.pack("<I", 0xD4000003)
+        self.assertNotIn(smc, kernel)
+        self.assertNotIn(psci_reset, kernel)
+        self.assertIn(smc, probe)
+
+
+class DirectImagesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.dtb = self.path("base.dtb")
+        subprocess.run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", self.dtb], input=BASE_DTS.encode(), check=True)
+
+    def path(self, name: str) -> str:
+        return os.path.join(self.dir.name, name)
+
+    def build(self, *extra: str, initrd: bytes | None = None) -> subprocess.CompletedProcess[str]:
+        uki = fake_uki([(".linux", fake_image()), (".initrd", initrd or gzip.compress(cpio("first")) + b"\0\0" + cpio("second")),
+                        (".cmdline", b"quiet androidboot.slot_suffix=_a usrhash=1234 rw\0"), (".cmdline", b"rescue")])
+        IMAGES["write_file"](self.path("uki.efi"), uki)
+        return subprocess.run([os.path.join(HERE, "abl-direct-images"), self.path("uki.efi"), self.dtb, self.path("out"), *extra],
+                              capture_output=True, text=True, check=False)
+
+    def unpack(self) -> str:
+        done = subprocess.run(["unpack_bootimg", "--boot_img", self.path("out/vendor_boot.img"), "--out", self.path("vb")],
+                              capture_output=True, text=True, check=True)
+        return next(line for line in done.stdout.splitlines() if "command line" in line)
+
+    def prop(self, node: str, name: str) -> str:
+        return subprocess.run(["fdtget", "-tx" if name.startswith(("qcom", "reg")) else "-ts", self.path("vb/dtb"), node, name],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_command_line_names_the_slot_it_was_built_for(self) -> None:
+        self.assertEqual(self.build("--slot", "b", "--cmdline", "extra=1").returncode, 0)
+        options = self.unpack().split()
+        self.assertIn("androidboot.slot_suffix=_b", options)
+        self.assertNotIn("androidboot.slot_suffix=_a", options)
+        self.assertIn("root=/dev/mapper/root", options)  # without root= the ABL adds "ro init=/init"
+        self.assertIn("usrhash=1234", options)
+        self.assertIn("extra=1", options)
+        self.assertNotIn("rescue", options)
+
+    def test_device_tree_has_what_the_abl_checks(self) -> None:
+        self.assertEqual(self.build("--slot", "a").returncode, 0)
+        self.unpack()
+        self.assertEqual(self.prop("/", "model"), IMAGES["ABL_MODEL"])
+        self.assertEqual(self.prop("/", "qcom,msm-id"), "16d 0")
+        self.assertEqual(self.prop("/", "qcom,board-id"), "0 0")
+        self.assertEqual(self.prop("/reserved-memory/ramoops@af000000", "reg"), "0 af000000 0 400000")
+        nodes = subprocess.run(["fdtget", "-l", self.path("vb/dtb"), "/"], capture_output=True, text=True, check=True).stdout
+        self.assertIn("__symbols__", nodes.split())
+
+    def test_initramfs_keeps_the_uki_files_and_gains_ours(self) -> None:
+        self.assertEqual(self.build("--slot", "a").returncode, 0)
+        self.unpack()
+        files = subprocess.run(["zstd", "-dcq", self.path("vb/vendor_ramdisk")], capture_output=True, check=True).stdout
+        for name in (b"first", b"second", b"rules.d/98-hanoip-nested-gpt.rules", b"sysinit.target.wants/hanoip-initrd-deadline.service"):
+            self.assertIn(name, files)
+
+    def test_dtbo_has_one_overlay_for_this_board(self) -> None:
+        self.assertEqual(self.build("--slot", "a").returncode, 0)
+        with open(self.path("out/dtbo.img"), "rb") as f:
+            dtbo = f.read()
+        self.assertEqual(struct.unpack_from(">I", dtbo)[0], 0xD7B7AB1E)
+        self.assertEqual(struct.unpack_from(">I", dtbo, 16)[0], 1)
+        size, offset = struct.unpack_from(">2I", dtbo, 32)
+        overlay = IMAGES["write_file"](self.path("ov.dtbo"), dtbo[offset:offset + size])
+        for name, value in (("qcom,board-id", "4c b200"), ("qcom,msm-id", "16d 0")):
+            got = subprocess.run(["fdtget", "-tx", overlay, "/", name], capture_output=True, text=True, check=True).stdout
+            self.assertEqual(got.strip(), value)
+        got = subprocess.run(["fdtget", overlay, "/", "model"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(got.strip(), "hanoip")
+
+    def test_an_initramfs_over_the_load_buffer_is_refused(self) -> None:
+        big = IMAGES["write_file"](self.path("big"), os.urandom(IMAGES["LOAD_BUFFER"]))
+        done = self.build("--slot", "a", "--ramdisk", big)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("the ABL's buffer has", done.stderr)
+
+    def test_the_slot_is_required(self) -> None:
+        self.assertNotEqual(self.build().returncode, 0)
+
+
+class HandoverTest(unittest.TestCase):
+    def test_the_vote_mends_bits_that_flipped_in_one_copy(self) -> None:
+        fdt = b"\xd0\x0d\xfe\xed" + os.urandom(0x8000 - 4)
+        copies = [bytearray(fdt) for _ in range(3)]
+        for number, copy in enumerate(copies):
+            copy[number * 100] ^= 0x10
+        ram = bytearray(0x400000)
+        start = HANDOVER["PMSG"] + HANDOVER["ZONE_HEADER"]
+        ram[start:start + 3 * len(fdt)] = b"".join(copies)
+        self.assertEqual(HANDOVER["find_fdt"](bytes(ram)), fdt)
+
+
+if __name__ == "__main__":
+    unittest.main()

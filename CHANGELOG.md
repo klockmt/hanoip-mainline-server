@@ -11,6 +11,11 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 ## [Unreleased]
 
 ### Added
+- `scripts/abl-direct-images` builds `boot`, `vendor_boot` and `dtbo` images that let the phone's own bootloader (ABL) start
+  Duranium with no U-Boot (#6). A proof, not the server's boot: updates still go through U-Boot. On the phone, from slot a:
+  6 boots to a `running` system, about 16 s faster than through U-Boot; a kernel hung on purpose came back by
+  itself, and a slot that never boots fell back to slot b. Slot a was then restored. Not tried with the hub. With it come
+  `scripts/abl-wrap-image`, `scripts/abl-read-handover` (what the ABL handed over) and `scripts/test-abl-direct`.
 - `hanoip-flash-guard` tells the owner on Telegram, once a day at most, when the phone's UFS is more worn than what was
   last told: life used (steps of 10 %) or spare blocks (warning at 80 % used, critical at 90 %). Tested without the
   phone by `scripts/test-flash-guard`; it needs a new image (`device-motorola-hanoip` `pkgrel 74`). (#58)
