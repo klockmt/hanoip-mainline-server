@@ -184,6 +184,20 @@ FAKE_SLOT=_b FAKE_SSHD=1 FAKE_USB=1 health 20
 grep -qx 'qbootctl -m b' "$calls" || fail "a boot from slot b did not mark slot b good"
 FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
 grep -qx 'qbootctl -m a' "$calls" || fail "a boot from slot a did not mark slot a good"
+# hanoip-slot-install records the slot it expects; the owner hears once when the ABL came up from the other one, and again at
+# the next boot only if the message did not go out.
+printf '#!/bin/sh\necho "alert $*" >> "%s"\n[ -z "${FAKE_OFFLINE:-}" ]\n' "$calls" > "$bin/fake-alert"; chmod +x "$bin/fake-alert"
+export HANOIP_SLOT_EXPECTED="$tmp/expected-slot" HANOIP_ALERT_CMD=fake-alert
+echo b > "$tmp/expected-slot"
+FAKE_SLOT=_b FAKE_SSHD=1 FAKE_USB=1 health 20
+! grep -q '^alert' "$calls" || fail "the slot that was expected came up and the owner was told of a fallback"
+FAKE_OFFLINE=1 FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
+[ "$(cat "$tmp/expected-slot")" = b ] && [ "$(grep -c '^alert' "$calls")" = 20 ] || fail "a fallback that could not be told was forgotten"
+FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
+[ "$(grep -c '^alert' "$calls")" = 1 ] && grep -q '^alert Slot b did not come up' "$calls" || fail "a fallback to the other slot was not told once"
+FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
+! grep -q '^alert' "$calls" || fail "the same fallback was told again at the next boot"
+unset HANOIP_SLOT_EXPECTED HANOIP_ALERT_CMD
 FAKE_SSHD= FAKE_USB=1 health 20
 ! grep -q '^qbootctl' "$calls" && grep -qx 'reboot -f' "$calls" || fail "a phone with no sshd was marked good, or never rebooted"
 FAKE_SSHD=1 FAKE_USB= FAKE_WLAN= FAKE_ETH= health 20
