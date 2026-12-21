@@ -10,6 +10,41 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-21
+
+The phone's own bootloader (the ABL) now starts the server itself: U-Boot is out of the boot path. It was tested as image `26122102`
+(device package `pkgrel 79`, kernel `pkgrel 5`), in both slots. The major version changes because an update made the old way, with
+`systemd-sysupdate` alone, no longer changes what the phone starts.
+
+What changed for the user:
+- **An update has two halves.** `systemd-sysupdate` writes the new `/usr`, then `scripts/slot-update` writes the kernel and the initramfs into the
+  slot that is not running. Do not reboot between the two: until the second one runs, the phone has no fallback.
+- **Going back a version** is the other slot, `hanoip-slot-install --switch` and a reboot, no longer an entry of systemd-boot.
+- A version that stops booting is given up after three tries and the other slot starts by itself, with a Telegram message.
+- The phone changes slots without the cable, which `qbootctl -s` could not do here.
+- A boot is about 16 s faster: systemd counts 11.4 s instead of 27.4 s, with no hub plugged.
+- The dashboard shows the slot and whether the boot was direct.
+
+From v2.0.0: install an image with device package `pkgrel 79` with `systemd-sysupdate` and boot it through U-Boot as before, then run `scripts/slot-update`,
+reboot, and run it once more from the new slot. Keep the U-Boot image on the PC: it is the rescue.
+
+How it was tested: `scripts/check-repo` runs the tests of every script without the phone. On the phone, on 2026-12-21:
+- each slot written from the other one and booted, over the USB cable and over the tailnet;
+- a slot broken on purpose, so that it does not find its `/usr`: three resets, then the other slot by itself, SSH after 641 and 640 s, in
+  both directions;
+- the slot switch compared byte by byte with what `fastboot set_active` writes, then used live;
+- three resets with `sysrq b` while writing, one with the power button held, and a `poweroff`: all came back to `running`;
+- the hub: Ethernet at 1 Gbit/s, 1000 of 1000 queries answered by AdGuard Home, 400 MB each way;
+- the rescue with the cable: `fastboot boot` of the U-Boot image started Duranium, and a version patched by hand started the Alpine root in `super`.
+
+Known issues:
+- Not tested: a power cut while a partition table is being written (it happens at every good boot and at every slot switch; both copies have a
+  checksum and the backup is written first), and a start with the button from fully off with no power on the cable.
+- With power on the cable, `poweroff` turns the phone off and on again.
+- A version that does not find its `/usr` keeps the server down for about 11 minutes before the other slot starts.
+- No script builds the U-Boot image that goes straight to the Alpine rescue root.
+- The known issues of v2.0.0 that are not about U-Boot in the boot partitions still hold.
+
 ### Added
 - `hanoip-slot-install` and `scripts/slot-update` install a direct boot (no U-Boot) in the slot that is not running: hashes, slot
   and `/usr` checked first, every partition read back, and only then the new slot made active, with three tries. The running
@@ -25,6 +60,9 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   `scripts/abl-wrap-image`, `scripts/abl-read-handover` (what the ABL handed over) and `scripts/test-abl-direct`.
 
 ### Changed
+- Updating takes a second step: after `systemd-sysupdate`, `scripts/slot-update` writes the slot that is not running
+  (`docs/HOMELAB.md`, "Updating the phone"). U-Boot is no longer in the boot partitions of the author's phone; it stays in the repository as
+  the source of the device tree and as the rescue from the PC. (#6)
 - The kernel has `CONFIG_SCSI_UFS_BSG`, so the UFS boot LUN, which goes with the active slot, can be changed from the running phone
   (`linux-motorola-hanoip-mainline` `pkgrel 5`). (#6)
 - `hanoip-health` gives the running slot its three tries back (`hanoip-slot good`) instead of marking it successful while the other
@@ -592,7 +630,8 @@ The downstream 4.14 server as it runs on the phone, tagged before the mainline w
 ### Added
 - First release: a working phone with boot, screen, kernel and device package only.
 
-[Unreleased]: https://github.com/klockmt/hanoip-mainline-server/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/klockmt/hanoip-mainline-server/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.1.0...v2.0.0
 [1.1.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.0.0...v1.0.1

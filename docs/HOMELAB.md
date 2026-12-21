@@ -349,7 +349,9 @@ root) shows what it would send.
 
 ## Updating the phone
 
-Duranium updates are A/B images through `systemd-sysupdate`. The device package and the kernel are built on the PC with
+An update has two halves: `systemd-sysupdate` writes the new `/usr`, and `scripts/slot-update` writes the kernel, the initramfs and the command
+line into `boot`, `vendor_boot` and `dtbo` of the slot that is not running, because the ABL starts the phone from there and reads nothing from the ESP.
+The device package and the kernel are built on the PC with
 pmbootstrap, which asks for your sudo password, so the person runs it. Done once for `26111201`:
 
 ```sh
@@ -363,26 +365,36 @@ that `pkgrel` reads the new value, compress the `usr` and `usr-verity` files wit
 `/var/tmp/hanoip-update/` on the phone at 1 MB/s (`pv -L 1m`). Compare the hashes on both ends, then:
 
 ```sh
-scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate update'   # writes the free pair (the other slot)
+scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate update'   # writes the free /usr pair
+scripts/slot-update IMAGE.efi BASE.dtb                            # writes the slot that is not running and makes it the next one
 scripts/hanoip-sudo reboot
 ```
+
+- `BASE.dtb` is the device tree inside the U-Boot image (`docs/MAINLINE.md`, section 7i).
+- **Do not reboot between the two.** `systemd-sysupdate` replaces the `/usr` of the other slot, so until `slot-update` has written that slot the phone
+  has no fallback. After `sysupdate` alone, the phone keeps starting the old version.
+- **To go back a version:** `scripts/hanoip-sudo 'hanoip-slot-install --switch'` and reboot. The other slot starts as it is.
+- A new version has three tries. If it never becomes reachable the ABL starts the other slot (about 11 minutes when it does not find its `/usr`)
+  and `hanoip-health` tells the owner on Telegram.
 
 After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in the /etc overlay". `/etc` is an overlay
 (the image's confext below, the phone's changes in `/var/lib/extensions.mutable/etc`); a directory first created on the
 phone where the image had none hides that directory in every later image. `--fix` clears it (then reboot).
 
-- The new image goes to the **free** slot; the installed one stays as the fallback (`26111103` is the fallback for
-  `26111201`). Judge the slot by `/usr/bin/hanoip-ml-abl-slot`, not `/proc/cmdline` (which always says `_a`).
-- A flash of `boot`, `vendor_boot` or `userdata` is not part of an update. `userdata` is written only from the rescue
+- The installed version stays in the slot it runs from, which is never written. `/usr/bin/hanoip-ml-abl-slot` says which one that is.
+- `userdata` is not part of an update. It is written only from the rescue
   root with `scripts/duranium-write-userdata`, which erases it: run `scripts/restore-server` after every write.
 - Scripts that change something take `DRY_RUN=1` (print and stop). `scripts/check-repo` is the gate before every commit;
   `scripts/test-*` need no phone.
 
 ## Getting it back
 
-- **Slot b is not marked successful** after a bad boot: the ABL then marks it unbootable and switches to the other slot.
-  Check first with `fastboot getvar slot-unbootable:b`, then `fastboot set_active b` and `fastboot reboot`. `boot_a` still
-  has the previous U-Boot, and the Alpine root in `super` is the last resort (see [`DURANIUM.md`](DURANIUM.md)).
+- **A slot that failed its three tries** is marked unbootable and the ABL starts the other one. `scripts/slot-update` writes it again. By hand:
+  check with `fastboot getvar slot-unbootable:b`, then `fastboot set_active b` and `fastboot reboot`.
+- **Neither slot starts:** with the cable, `fastboot boot` the U-Boot image kept on the PC. It starts Duranium from `userdata` with the UKI on the ESP.
+  The Alpine root in `super` is the last resort: U-Boot goes to it when Duranium's EFI fails (tested on 2026-12-21 with an image patched by hand to
+  skip EFI; no script builds that one).
+- **`poweroff` with power on the cable** turns the phone off and on again. To keep it off, unplug it.
 - **A bad image**: the phone does not come back over the network. Hold Volume Down while powering on, or use fastboot,
   and set the other slot active. The backups of `boot_b` and `vendor_boot` are on the PC in `$HANOIP_BACKUP_DIR`; a phone
   that does not boot cannot hand its own backup back, which is why they live on the PC.
@@ -417,7 +429,7 @@ phone where the image had none hides that directory in every later image. `--fix
     (4 MiB at `0x9d800000`, console and `/dev/pmsg0`; the console zone only gets what passes `quiet`, errors and worse).
     It depends on the reset: after a panic it held the oops once (`docs/DURANIUM.md`, the fbcon oops of 2026-11-11) but not after the sysrq panic of 2026-12-06 (the journal had it, the disk being fine), after a
     clean `systemctl reboot` it was empty, and with `/sys/kernel/reboot/mode` set to `warm` too (2026-12-06): the
-    kernel resets through U-Boot's EFI runtime ("Remapping and enabling EFI services"), which ignores the mode. Keeping
+    kernel reset through U-Boot's EFI runtime ("Remapping and enabling EFI services"), which ignores the mode. Keeping
     it would need ramoops moved (the stock recovery's `0xaf000000` survived a reboot) in U-Boot's device tree, which
     the kernel uses: a new U-Boot in `boot_a`/`boot_b`.
   - The kernel's hang detectors (kernel `pkgrel 2`): a task in D state for 120 s, a soft or hard CPU lockup and a stalled

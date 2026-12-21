@@ -7,6 +7,9 @@ it touches the phone, evidence written into `docs/MAINLINE.md`.
 
 ## Current state (2026-11-14, release v1.0.0)
 
+**Since v3.0.0 (2026-12-21) the ABL starts Duranium itself:** U-Boot, `blkmap`, systemd-boot and its entries are out of the boot path, and the
+fallback is the other slot. [`MAINLINE.md`](MAINLINE.md) 7i has how, [`HOMELAB.md`](HOMELAB.md) how to update. What follows was written before that.
+
 Duranium is the running server: image `26111401` (device package `pkgrel 57`, kernel 7.3.0) in `userdata`, `26111304` as
 the fallback, delivered with `systemd-sysupdate`. Everything below is the plan and the dated log of how it got there;
 where an older section says "not built" or "still open", the later sections and [`STATUS.md`](STATUS.md) hold. The most

@@ -1,8 +1,8 @@
 # Moto G60 (hanoip), mainline Linux and Duranium: where it stands
 
-State on 2026-12-21 (release v2.0.0). The phone runs as a headless server on Linux 7.3 from kernel.org with Duranium
-(postmarketOS with systemd, immutable `/usr`, A/B updates), image `26122004`, started by U-Boot `v2026.10` from
-`boot_b`, and everything is published on GitHub with the scripts to rebuild and update it. Many rows were checked on
+State on 2026-12-21 (release v3.0.0). The phone runs as a headless server on Linux 7.3 from kernel.org with Duranium
+(postmarketOS with systemd, immutable `/usr`, A/B updates), image `26122102`, started by the ABL itself from
+either slot, with no U-Boot, and everything is published on GitHub with the scripts to rebuild and update it. Many rows were checked on
 an earlier image, which they name. The rows below that say "4.14" describe the earlier downstream server, frozen as
 v0.2.2; the Duranium and mainline rows at the bottom are the running system. How the phone is run:
 [`HOMELAB.md`](HOMELAB.md). What broke and where it is kept from breaking again: [`PITFALLS.md`](PITFALLS.md). The
