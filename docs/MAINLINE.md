@@ -488,8 +488,12 @@ partitions hash as before the tests, and `vbmeta` of both slots was not written.
 | Hub plugged, booted with it (after the power button was held: `bootreason=hardware_reset`) | `eth0` at 1 Gbit/s, Wi-Fi off by itself, AdGuard Home answered 1000 of 1000 queries for a cached name (p50 3.0 ms, p99 5.3 ms, one after the other), 400 MB each way at 29 and 38 MB/s with no USB reset |
 | `poweroff` with the hub giving power | the phone turned itself on again (`bootreason=charger`), kernel 14 s after the shutdown, `running`, `eth0` and AdGuard Home up |
 
-**Not checked:** a power cut in the middle of writing a partition table, a start with the button from fully off and no power on the cable, and a direct
-boot from slot b.
+**Both slots are direct since 2026-12-21.** `scripts/slot-update`, run from slot a over the tailnet with the hub plugged, wrote image `26122102` to
+slot b: SSH after 50 s, `running`, `eth0`, AdGuard Home and the bot up. U-Boot is no longer on the phone. Its image is on the PC: `boot` of slot b as it was,
+started with `fastboot boot` when a rescue is needed. The Alpine kernel 16 MiB into `boot` is still in both slots.
+
+**Not checked:** a power cut in the middle of writing a partition table, a start with the button from fully off and no power on the cable, and the
+fallback from slot b to slot a with both direct.
 
 **To repeat it**, on the slot that is not in use, with its three partitions backed up:
 ```
