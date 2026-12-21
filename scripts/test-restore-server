@@ -45,8 +45,7 @@ n=$(ls "$T" | grep -c '^stdin' || true)
 echo "user=$HANOIP_USER cmd=$*" >> "$T/calls"
 cat > "$T/stdin.$n"
 EOF2
-printf '#!/bin/sh\ncat\n' > "$dir/bin/pv"
-chmod +x "$dir/scripts/hanoip-ssh" "$dir/bin/pv"
+chmod +x "$dir/scripts/hanoip-ssh"
 runit() { (cd "$dir" && T=$dir PATH="$dir/bin:$PATH" HANOIP_SERVER_BACKUP="$dir/backup.tar.gz" sh scripts/restore-server "$@" 2>&1); }
 
 # --- the listing of a dry run ---

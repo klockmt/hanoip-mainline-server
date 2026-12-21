@@ -187,7 +187,7 @@ I want to be clear about what has and has not been run end to end.
 - The bootloader only runs **Android boot header v3**; the DTB, initramfs and cmdline live in `vendor_boot`, not in `boot`.
 - The ramdisk must be **LZ4 legacy**; gzip or zstd leave the phone stuck on the Motorola logo.
 - The UFS has **4096-byte sectors**: the rootfs GPT must match, and the 4.14 loop driver needs patch `0001` to see its partitions.
-- Large continuous transfers over the USB network gadget bring it down; `scripts/push-firmware` limits itself to 1 MB/s.
+- On the 4.14 server, large continuous transfers over the USB network gadget bring it down; `scripts/push-firmware` limits itself to 1 MB/s. Duranium held full speed (issue #2).
 - **The A/B slot must be marked successful at every boot** (`qbootctl`, installed by the device package), or after ~7 reboots the bootloader invalidates the slot and switches to the other one. Recover with `fastboot getvar slot-unbootable:b` (check first), `fastboot set_active b`, `fastboot reboot`.
 - The bootloader rewrites every `console=` to `console=null`; patch `0004` turns that into the screen console, and `0005` draws it on the bootloader's framebuffer (the MSM fbdev emulation cannot work with this driver).
 - The modem firmware needs SMEM item 134 (`mmi_unit_info`), created by `CONFIG_MMI_INFO` (+ `CONFIG_MMI_ANNOTATE`); without it Wi-Fi crashes ~0.7 s after WLFW connects. `scripts/test-kernel-config` checks the options.

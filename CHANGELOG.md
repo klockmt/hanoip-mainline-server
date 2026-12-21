@@ -10,6 +10,12 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+### Changed
+- `slot-update`, `restore-server` and `bench-fs-ufs push`, which only talk to the running Duranium, copy at full speed instead of 1 MB/s. On its
+  7.3 kernel, with the NCM timer fix, the USB network held 32 MiB/s to the phone and 40 MiB/s from it, and 10 minutes of two copies each
+  way at once (24 GB): every hash right, 1198 of 1198 pings answered. The 4.14 server and the Alpine rescue root were not tested, so the
+  scripts for them keep the limit. (#2)
+
 ### Fixed
 - A PC plugged in after the hub reaches the phone over USB again. A boot with the hub unbinds the network gadget to take the host role, and nothing
   bound it again when that role ended by itself, so the PC saw no phone, and 20 s later `hanoip-usb-role watch` took it for a hub and went

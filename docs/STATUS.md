@@ -128,9 +128,8 @@ Open items, from the USB 3 and NCM work of 2026-11-29. Each one says what it nee
   Needs: the cable and the phone on the notebook.
 - **Patches 0197 to 0200 boot** since kernel pkgrel 1 (built 2026-11-29 from the 200-patch tree `81dacd70`), on the phone in
   every image since `26120503`; SuperSpeed still does not link (#42).
-- **NCM stall (issue #2).** Patch 0200 fixes the timer, but nothing measures the stall after it. The check in
-  `scripts/test-mainline-kernel-package` verifies the patch text, not the behaviour. Needs: a 20 MB transfer throttled with
-  `pv -L 1m`, with `ip -s link show usb0` before and after, on a kernel that has 0200. The issue stays open.
+- **NCM stall (issue #2).** Not seen on Duranium with the timer patch: full speed, and 24 GB in 10 minutes with copies both ways at once (2026-12-21).
+  7.3 without the patch, the 4.14 and the Alpine rescue root were not tested.
 - **Hub 1 result (issue #41).** The notes do not record a result for hub 1. The USB 2 pendrive test on the hub port was
   dropped by the user. Needs: a new test only if the hub is tried again.
 - **Debug kernel as default.** The ESP entry `hanoip-dbg3-test.conf` boots first, with the fallback `hanoip-dbg-test.conf`.

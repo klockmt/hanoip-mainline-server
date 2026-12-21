@@ -1,7 +1,8 @@
 #!/bin/sh
-# A transfer over the USB (NCM) network that runs at full speed takes the link down until a reboot (issue #2, cause
-# unknown), so every script that feeds data to a command on the phone through hanoip-ssh must go through `pv -L`.
-# A small config file is exempt with a `# small` comment on the line. Lines that only echo a dry run, comments and
+# On the 4.14 server a transfer over the USB (NCM) network at full speed took the link down until a reboot (issue #2), so every
+# script that feeds data to a command on the phone through hanoip-ssh must go through `pv -L`. Two exemptions, each a comment on
+# the line: `# small` for a small config file, `# duranium` for a script that only talks to the running Duranium, whose 7.3
+# kernel held full speed both ways on 2026-12-21. The 4.14 and the Alpine rescue root were not tested, so they keep the limit. Lines that only echo a dry run, comments and
 # tests are skipped; hanoip-sudo is not a data path (it sends the command and the password, nothing else).
 set -eu
 cd "$(dirname "$0")/.."
@@ -12,7 +13,7 @@ unthrottled() {
 	for f in "$@"; do
 		awk -v f="$f" '
 			{ line = line $0; if (sub(/\\$/, "", line)) next
-			  if (line !~ /^[ \t]*(#|echo)/ && line ~ /(hanoip-ssh|ssh_)([ "'"'"']|$)/ && line !~ /pv -L/ && line !~ /# small/ &&
+			  if (line !~ /^[ \t]*(#|echo)/ && line ~ /(hanoip-ssh|ssh_)([ "'"'"']|$)/ && line !~ /pv -L/ && line !~ /# (small|duranium)/ &&
 			      (line ~ /\|[ \t]*("?[^|]*\/)?(hanoip-ssh|ssh_)/ || line ~ /[^<]<[ \t]*[^<(]/))
 			      print f ": " line
 			  line = "" }' "$f"
@@ -34,6 +35,7 @@ cat > "$dir/good" <<'FIX'
 pv -L 1m < "$img" | ssh_ 'cat > /tmp/x'
 tar -cf - lib | pv -L 1m | "$dir/hanoip-ssh" 'cat > /tmp/m'
 hanoip-ssh 'tee /x' < "$conf"  # small
+tar -cf - lib | pv | "$dir/hanoip-ssh" 'tar -x' # duranium
 echo "+ tar x | hanoip-ssh 'tar -x'"
 hanoip-ssh 'cat /etc/os-release' | head -1
 hanoip-ssh 'uptime'
