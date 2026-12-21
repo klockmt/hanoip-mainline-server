@@ -388,7 +388,19 @@ tools' `RSASSA_PSS` rename, and symbols other options select (`DEVRES`, `MMU_PGP
 `SUPPORTS_FW_LOADER`, `DM_GPIO_LOOKUP_LINE_NAME`). `u-boot.bin` grew from 1337864 to 1404232 bytes; the image is 548864
 bytes (sha256 `e706a409` for `u-boot-hanoip-server.img`).
 
-**Not done yet:** the RAM boot on the phone.
+**RAM boot on the phone (2026-12-21, nothing flashed):** run as in 7f, image sha256 `e706a409`, slot b, image
+`26122003`. SSH over USB answered 26 s after `fastboot boot`. DMI reported `U-Boot` `2026.10-dirty` and the kernel
+`EFI v2.11 by Das U-Boot`. `hanoip-ml-abl-slot` gave `_b`, and `/chosen` carried the ABL's slot, `linux,hwrev` and
+`mmi,powerup_reason`. `qcom_wdt` was `active` (20 s), systemd `running` with no failed unit, and `hanoip-health`
+marked slot b successful. The UFS disks were all there, with no UFS, RPMh, dwc3 or QUSB2 error in the kernel log
+(42 warnings, against 44 in the `v2026.01` boot). `nvm-therm-adc` read 27.1 °C.
+
+Seen during the test and unrelated to U-Boot: on the USB cable with no hub, the phone reboots about every 5 minutes,
+with the `boot_b` U-Boot too (boots ending 00:00, 00:06 and 00:11). The cause is `hanoip-sentinel`: with no `eth0`,
+`hanoip-adguard-cable` keeps AdGuard Home stopped by design. The sentinel counts that as AdGuard not answering,
+restarts it (the cable unit stops it again within a second), and asks for `systemctl reboot` 180 s later, at about
+313 s into each boot. Its DNS lookup of Telegram's address also throws `socket.gaierror` every minute when there is
+no network. With Wi-Fi down (#59), only the hub's Ethernet stops the loop.
 
 ## 8. Commands used to reproduce (first attempt)
 ```
