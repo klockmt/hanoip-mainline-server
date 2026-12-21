@@ -410,3 +410,277 @@ Continues "USB 3 on the server, the next checks (2026-11-27, issue #42)". The fa
   0xa6a6a6a6 read.
 - **Not done.** A behavioural test for patch 0200. The pitfalls row for the NCM symptom (row 30) names patch 0200 and the 
   kernel-package check; that check verifies the patch text and does not reproduce the stall. The tests above are still open.
+
+## DNS latency, the 250 Hz tick and fq_codel (2026-12-17 to 2026-12-18, issues #51, #54, #55)
+
+How it was measured: an open-loop load of cached names (50 names, round robin) from a LAN PC to AdGuard, 20 s a run,
+medians of 3 runs, the phone cooled below 47 °C between runs, a run left out when `eth0` dropped. CPU load is
+`stress-ng --cpu 8`. Numbers are milliseconds. The PC compiled nothing during a run.
+
+| Settings | 50 q/s idle p50 / p99 | 1000 q/s idle p99 | 1000 q/s, 8 CPUs busy p50 / p99 / p99.9 |
+|---|---|---|---|
+| Before: HZ 1000, full preemption, log batch 1000, pfifo_fast | 3.19 / 4.76 | 14.4 | 3.01 / 37.2 / 61.5 |
+| PM QoS 100 us on every CPU | 2.66 / 4.09 | 15.0 | 2.99 / 36.3 / 57.8 |
+| xHCI interrupt on CPU 6 alone | 3.89 / 5.62 | 14.1 | 2.39 / 7.8 / 19.3 |
+| xHCI interrupt on CPU 6 and PM QoS on CPUs 6, 7 | 2.72 / 4.07 | 13.6 | 2.26 / 9.9 / 58.1 |
+| Log batch (`size_memory`) 100, interrupt on CPU 6 | 4.16 / 5.78 | 4.71 | 2.17 / 6.81 / 21.0 |
+| Same, plus PM QoS on CPUs 6, 7 (HZ 1000) | 3.10 / 4.10 | 4.03 | 2.15 / 6.55 / 16.8 |
+| Image `26121801` (HZ 250, `preempt=lazy`) | 3.12 / 4.08 | 3.95 | 2.62 / 9.13 / 21.1 |
+| Image `26121801`, `preempt=full` (run-time switch) | 3.14 / 4.25 | 3.85 | 2.58 / 8.33 / 20.4 |
+
+- The query log is written in one go every `size_memory` entries and the other queries wait for it. At 1000 q/s idle the
+  p99 was 29, 14.9, 7.0, 4.8 ms at 3000, 1000, 300, 100 entries and 4.2 with the log off. The bytes to the flash did not
+  change (5.9 MB for 20000 queries at 100 and at 1000).
+- The 14 to 24 ms spikes were not the CPUs sleeping: PM QoS on every CPU left the 1000 q/s p99 at 15.0.
+- With every CPU busy, the interrupt on a little core waited behind the busy tasks (p99 37 ms); on CPU 6 it was 7.8 ms.
+  Alone it made the idle median worse (3.2 to 4.2 ms at 50 q/s): the pinned interrupt waits for a sleeping core. The
+  100 us wake-up limit on CPUs 6 and 7 brings it back to 3.1.
+- Under full load the p99 of settings that only differ in the log batch or the wake-up limit moved by up to 3 ms
+  (6.55 to 9.9): treat differences under about 2 ms there as noise. The 9.1 ms of the 250 Hz image is inside that
+  band, so the cost of HZ 250 under saturation is small and not firmly measured.
+- **HZ 250 against 1000** (issue #51), same phone: `stress-ng --cpu 8` 1300, 1305, 1304 bogo ops/s against 1304, 1298,
+  1297 (no change, noise 0.5 %); `stress-ng --switch 8` 696 k and 695 k against 660 k (about 5 % more, noise 1 %); idle
+  arch_timer 6 to 48 per second per CPU against 37 to 86. Cost: only with all 8 CPUs saturated the DNS p99 rose from
+  6.6 to 9.1 ms and the p50 from 2.15 to 2.62 ms; idle and light load did not change. `preempt=lazy` and `preempt=full`
+  were equal within noise, so the preemption model does not matter here and the default (lazy) stays. HZ 100 was not
+  measured.
+- **fq_codel** (issue #55), 200 q/s while the phone uploads 4 GB to the PC, 3 runs each, switched at run time with
+  `tc qdisc replace`: pfifo_fast p50 / p90 / p99 / p99.9 = 5.0 / 7.9 / 11.5 / 13.0, fq_codel 3.3 / 4.1 / 5.2 / 7.5.
+  No packet was lost in these six runs (2819 of 4000 were lost once in the first, unsteady runs on 2026-12-17, with
+  the hub dropping at the same time; that loss was not reproduced, so it is not shown to come from the queue).
+- The hub dropped twice on 2026-12-17 during a heavy upload from the phone (issue #54) and not in the six runs of
+  2026-12-18. What makes it drop is not known.
+- **Power and throughput on image `26121801`** (issue #51, 2026-12-18, one run each, so no spread). Power is what the cable
+  gives the phone (`hanoip-pm6150-monitor-charger` voltage x current, a sample a second); the battery is in bypass at the
+  75-80 % limit, so that is the whole phone. Idle 1.30 W (peak 2.28); 8 CPUs busy 4.63 W (peak 5.59); AdGuard at 1000 q/s
+  1.55 W. `iperf3` over Tailscale (the PC and the phone are on the same LAN, so the path is direct): phone to PC 236
+  Mbit/s with 113 retransmits and 1.83 W; PC to phone 303 Mbit/s with 46 retransmits and 3.03 W. There is no HZ 1000
+  figure for any of these, so nothing here says what the 250 Hz tick saved or cost. The phone's USB runs at 480 Mbit/s at most (USB 2,
+  told by the owner), and USB 2 gives about 280 to 320 Mbit/s of payload: 303 is the link's ceiling, not Tailscale's.
+  Tailscale was not shown to be a limit here; a raw `iperf3` over the LAN was not run (the PC's firewall rejects port
+  5201 from the LAN and it was not opened).
+  The first power numbers of that run were printed 1000 times too large (the script summed microwatts and called them
+  watts); the ones above are corrected. `/sys/class/power_supply/qcom_qg/current_now` reads 0: the battery does not
+  move current in bypass, which is expected, not a missing file.
+- Not done: DoH instead of DoT (median 25 against 31 ms on cache misses, 8 queries each, no case above 100 ms in either),
+  CPU priority and uclamp for AdGuard, `notrack` for UDP 53 (it touches the firewall), HZ 100. Samba and Syncthing were
+  dropped from this work (the user stopped using them; another session handles them).
+
+## ext4 against f2fs on the UFS, and ext4's `lazytime` and `discard` (2026-12-18, issue #33)
+Run on the phone (Duranium, image `26121802`, kernel 7.3, I/O scheduler `mq-deadline`) with `scripts/bench-fs-ufs`: each
+arm is a fresh filesystem on a loop device (direct I/O) over a 3 GiB file in the root's `/var/tmp`, so no partition and
+not `userdata` was written. fio 3.43 (`psync`, one thread, 4K blocks, 256 MiB per job, 20 s per timed job), then 2000
+files of 4 KiB each with `fsync`, and 3000 SQLite commits. 5 rounds per arm, the order rotated each round, results as
+median (min-max). Utilization was 8 to 13 %, the f2fs garbage collector never ran (`GC calls: 0`), and the root's own ext4
+carried everything, so the loop layer is the same for every arm. The first run (ext4, and f2fs with its default mount
+options) and the second (five arms, interleaved) are separate: the ext4 baseline moved by 6.2 % at most between them (randwrite 4K direct: 1885 then 1768 IOPS).
+
+Run 1: ext4 `rw,noatime`; f2fs `rw,noatime` plus what the kernel adds (`lazytime`, `discard`, `background_gc=on`, ...).
+
+| Test | ext4 | f2fs |
+|---|---|---|
+| randwrite 4K direct (IOPS) | 1885 (1522-2087) | 2372 (2106-2471) x1.26 |
+| randwrite 4K, `fsync` after each (IOPS) | 128 (124-141) | 247 (225-288) x1.92 |
+| seqwrite 1M direct (MB/s) | 99.6 (97.3-104.4) | 121.3 (115.9-126.0) x1.22 |
+| randread 4K direct (IOPS) | 2283 (2167-2300) | 2170 (2151-2502) x0.95 |
+| create 2000 files + `fsync` (s) | 19.4 (18.0-20.4) | 10.7 (9.9-11.1) x0.55 |
+| SQLite 3000 commits (s) | 65.9 (52.2-68.5) | 49.2 (45.7-50.1) x0.75 |
+
+Run 2: the ext4 variants and f2fs with `nodiscard,nolazytime`.
+
+| Test | ext4 | ext4 `lazytime` | ext4 `discard` | ext4 `lazytime,discard` | f2fs `nodiscard,nolazytime` |
+|---|---|---|---|---|---|
+| randwrite 4K direct (IOPS) | 1768 | 1705 x0.96 | 1820 x1.03 | 1748 x0.99 | 2243 x1.27 |
+| randwrite 4K, `fsync` after each (IOPS) | 127 | 125 x0.98 | 127 x1.00 | 128 x1.01 | 265 x2.09 |
+| seqwrite 1M direct (MB/s) | 98.9 | 99.8 x1.01 | 98.9 x1.00 | 98.4 x1.00 | 115.6 x1.17 |
+| randread 4K direct (IOPS) | 2323 | 2219 x0.96 | 2245 x0.97 | 2369 x1.02 | 2237 x0.96 |
+| create 2000 files + `fsync` (s) | 19.5 | 19.5 x1.00 | 19.5 x1.00 | 18.5 x0.95 | 10.3 x0.53 |
+| SQLite 3000 commits (s) | 68.4 | 64.8 x0.95 | 65.2 x0.95 | 61.6 x0.90 | 49.4 x0.72 |
+
+What the numbers say:
+- f2fs is ahead of ext4 on every write test: 1.2 to 1.3x on random and sequential writes, 1.9 to 2.1x with an `fsync`
+  after each write, half the time for small files with `fsync`, 0.72 to 0.75x the time for SQLite commits. The ranges of
+  the two do not overlap in those tests. Reads are even (0.95 to 0.96x, ranges overlapping).
+- The advantage does not come from the options f2fs mounts with by default: with `nodiscard,nolazytime` it is the same
+  (x1.27, x2.09, x1.17, x0.53, x0.72).
+- `lazytime` and `discard` change nothing measurable on ext4 here: every ratio is within 0.90 to 1.07 and the ranges
+  overlap. SQLite moves the most (0.90 to 0.95x) but its own range is 54 to 71 s; do not read that as a gain.
+
+Not checked, and it matters:
+- **Aging.** f2fs's weak point (garbage collection at 50 to 90 % full) was not reached. Utilization stayed at 8 to 13 %.
+- **Unclean power-off** (issue #17). Not run: each round reboots the server, which needs the user's word.
+- **`discard` on the real UFS.** Here a discard only punches a hole in the backing file of the loop device, so this run does
+  not measure the UFS unmap cost; `discard` against the real device needs a spare region or `userdata`, which needs the
+  user's approval. The same holds for f2fs's own `discard`.
+- One thread, `psync`, 4 KiB: no queue depth, no parallel writers, no mixed workload. The `fsync` figures are the latency of
+  the filesystem's commit path, not the UFS's.
+- Switching the server root would mean changing the `systemd-repart` definition and the initramfs of the Duranium image, not
+  `super-root-init`: the writable root is made by `systemd-repart`, and `scripts/mainline-make-root` only builds the
+  development root in `super`.
+- Both runs happened on the server with the UFS clock scaling off and the #52 observation under way; the sentinel reported
+  nothing during either run.
+
+fio is not in the image. `scripts/bench-fs-ufs push` sends a static aarch64 build (recipe in the script's header) to
+`/var/tmp/fsbench`, which is deleted by hand when the work ends.
+
+## ext4 against f2fs, filled and churned disks, and power loss (2026-12-19, issue #33)
+Same setup as the section above, with smaller jobs (64 MiB, 10 s per timed job) and 3 rounds. `BENCH_AGE="50 80 90"`
+fills each filesystem to the level, deletes 40 % of all its files, refills it with files of other sizes and overwrites
+25 % of its blocks before measuring; each level builds on the previous one. No run hit `ENOSPC`. The "fresh" column is a
+new filesystem measured with the same job sizes. Values are f2fs divided by ext4 (medians).
+
+| Test | fresh | 50 % | 80 % | 90 % |
+|---|---|---|---|---|
+| randwrite 4K direct (IOPS) | 1.06 | 1.48 | 1.11 | 1.03 |
+| randwrite 4K, `fsync` after each (IOPS) | 1.87 | 2.23 | 2.12 | 1.52 |
+| seqwrite 1M direct (MB/s) | 0.74 | 0.73 | 0.73 | 0.68 |
+| randread 4K direct (IOPS) | 1.08 | 0.96 | 1.01 | 0.97 |
+| create 2000 files + `fsync` (time, lower is better) | 0.52 | 0.55 | 0.58 | 0.54 |
+| SQLite 3000 commits (time, lower is better) | 0.69 | 0.89 | 0.75 | 0.72 |
+
+- Filling the disk does not take f2fs's lead on `fsync`-bound work away.
+- Sequential writes: f2fs is behind (0.68 to 0.74) already on a fresh filesystem with 64 MiB jobs, and was ahead (1.17 to
+  1.22) with 256 MiB jobs in the runs above. It depends on the job size, not on the fill level; why is not known.
+- Random direct writes move between 1.03 and 1.48 with no clear trend (3 rounds).
+- The f2fs garbage collector ran once at 80 % and once at 90 % (`GC calls: 1`, no background thread), so its cost was
+  barely exercised. This is not evidence about an old, fragmented disk in use for months.
+
+Power loss: `scripts/bench-fs-ufs crash` writes 4 KiB records (file and directory `fsync`), tells the PC each number
+only after it is durable, resets the phone with `sysrq b` after a random 6 to 14 s, then mounts, checks every promised
+record and runs `fsck`. 10 trials per filesystem:
+
+| Filesystem | Trials | Mounted | `fsck` clean | Records lost or damaged / promised | Mount time s (median, max) |
+|---|---|---|---|---|---|
+| ext4 | 10 | 10 | 10 (`e2fsck -f -n`) | 0 / 8994 | 0.43, 0.75 |
+| f2fs | 10 | 10 | 10 (`fsck.f2fs -f --dry-run`) | 0 / 12349 | 0.06, 0.07 |
+
+- No difference in safety between the two in this test: nothing promised was lost by either.
+- Both checkers do report damage: on images damaged on purpose `e2fsck` exited 12 and `fsck.f2fs` 255.
+- The number of records per trial follows the random sleep, so it is not a speed comparison.
+- The phone came back from all 20 resets; afterwards it was `running`, no unit failed, the slot was marked successful and
+  the kernel logged no ext4 error on the root.
+- The results of 19 trials were read from the PC's copy of the run log: the phone's copy was not synced and the next
+  reset dropped it (fixed, `docs/PITFALLS.md`; the fix is tested without the phone, no reset run was made after it).
+  The first ext4 trial's line comes from the screen of its own run.
+- `sysrq b` cuts the kernel, not the power to the UFS chip, so the chip's own write cache is not tested by it.
+
+## Tuning ext4 and f2fs, and the I/O scheduler (2026-12-20, issues #33 and #34)
+Same phone and method (`scripts/bench-fs-ufs`, loop device over a file in the root), 256 MiB jobs, 5 rounds per arm, no
+reset. Two changes to the test, so these numbers do not compare with the tables above: the sequential write now goes to
+its own 1 GiB file (the old job lasted a second or two), and the random read therefore reads a file last written at
+random. The loop device used `none`; `@none` and `@mq-deadline` set the scheduler of the real disk (`sdb`, one hardware
+queue), put back after each arm.
+
+Scheduler, medians:
+
+| Test | ext4 `mq-deadline` | ext4 `none` | f2fs `mq-deadline` | f2fs `none` |
+|---|---|---|---|---|
+| randwrite 4K direct (IOPS) | 1792 | 1990 | 2142 | 2513 |
+| randwrite 4K, `fsync` after each (IOPS) | 128 | 127 | 235 | 261 |
+| seqwrite 1M direct (MB/s) | 152 | 162 | 132 | 142 |
+| randread 4K direct (IOPS) | 3924 | 4221 | 3487 | 3539 |
+| create 2000 files + `fsync` (s) | 18.1 | 19.1 | 10.0 | 10.2 |
+| SQLite 3000 commits (s) | 62.7 | 56.6 | 51.8 | 50.1 |
+
+`none` ties or is slightly ahead. Clear (ranges apart): f2fs randwrite +17 % and seqwrite +8 %, ext4 SQLite 10 % less
+time. One job at a time gives a scheduler nothing to arbitrate, so this does not say what `none` does to a server under
+mixed load; the server keeps `mq-deadline`.
+
+Filesystem settings, all with `none`, medians:
+
+| Test | ext4 | ext4 `fast_commit` | f2fs | f2fs `fsync_mode=strict` | f2fs `mode=lfs` | f2fs `active_logs=2` |
+|---|---|---|---|---|---|---|
+| randwrite 4K direct (IOPS) | 2173 | 2050 | 2383 | 2554 | 2438 | 2352 |
+| randwrite 4K, `fsync` after each (IOPS) | 126 | 205 | 292 | 289 | 235 | 162 |
+| seqwrite 1M direct (MB/s) | 158 | 160 | 151 | 147 | 150 | 146 |
+| randread 4K direct (IOPS) | 3985 | 3866 | 3456 | 2586 | 2618 | 3456 |
+| create 2000 files + `fsync` (s) | 19.6 | 13.4 | 9.8 | 9.7 | 9.5 | 15.2 |
+| SQLite 3000 commits (s) | 61.0 | 70.7 | 45.4 | 48.7 | 46.9 | 51.8 |
+
+- **`fsync_mode=strict` costs nothing here** (289 against 292 IOPS). f2fs's lead on `fsync` does not come from its
+  lighter default `posix` mode, in these workloads.
+- **ext4 `fast_commit` works and narrows the gap, but does not close it**: 1.6x ext4 on the `fsync` writes and 0.68x the
+  time on small files (about 15000 fast commits per round, `fc_info`), but **SQLite takes 1.16x longer** (ranges apart);
+  why is not known.
+- **No f2fs setting beat its default.** `mode=lfs` is slower on `fsync` writes, `active_logs=2` much slower.
+- Random reads vary widely between rounds (f2fs default 2208 to 4243 IOPS); no conclusion from them.
+- Sequential write: f2fs 4 to 12 % behind ext4 in these two runs.
+
+Not tested: a partition instead of a loop file (every `fsync` here also goes through the root's ext4), parallel writers,
+a disk aged by months of use, power loss with `fast_commit`, and whether the Duranium initramfs and `systemd-repart` can
+boot an f2fs root.
+
+## DNS latency by filesystem and I/O scheduler (2026-12-20, issues #33 and #34)
+`BENCH_DNS=1 scripts/bench-fs-ufs`: a second AdGuard Home (localhost only, no filter list, names answered by a local
+rewrite, the server's query log settings) with its work directory on the filesystem under test, asked 200 queries a second
+from the phone itself, 20 s with the disk idle and then 40 s while fio wrote to the same filesystem (one buffered 1 MiB
+sequential writer and one 4 KiB writer with `fsync` after each). 5 rounds per arm, order rotated. Every run wrote about
+2.9 MB of query log. Medians:
+
+| Test | ext4 `mq-deadline` | ext4 `none` | ext4 `fast_commit` `mq-deadline` | ext4 `fast_commit` `none` | f2fs `mq-deadline` | f2fs `none` |
+|---|---|---|---|---|---|---|
+| idle p50 / p99 (ms) | 0.8 / 1.5 | 0.8 / 1.4 | 0.8 / 1.5 | 0.9 / 1.6 | 0.8 / 1.6 | 0.8 / 1.5 |
+| loaded p50 (ms) | 1.0 | 1.0 | 1.0 | 1.0 | 1.1 | 1.0 |
+| loaded p99 (ms) | 8.1 | 8.1 | 8.1 | 8.6 | 9.8 | 10.3 |
+| loaded p99.9 (ms) | 18.1 | 16.2 | 15.4 | 16.2 | 55.0 | 51.3 |
+| loaded max (ms) | 26.7 | 25.2 | 26.8 | 24.4 | 83.7 | 89.4 |
+| queries lost | 0 | 0 | 0 | 0 | 0 | 0 |
+| load: sequential MB/s / `fsync` IOPS | 201 / 1.9 | 202 / 1.2 | 202 / 1.9 | 203 / 1.1 | 204 / 1.4 | 202 / 1.4 |
+
+- **f2fs has the worse DNS tail under heavy writes**: p99.9 about 3x ext4 (ranges apart with `mq-deadline`, 43 to 65 ms
+  against 16 to 20; very wide with `none`, 14 to 97), maximum about 3x, p99 1.2 to 1.3x. Why was not investigated.
+- **The scheduler makes no measurable difference** to DNS latency here, nor does `fast_commit`.
+- Idle, all arms are the same.
+
+Limits: the load is far above what the server does; its sequential writer starved the `fsync` writer (1 to 2 IOPS), so
+this is mostly a test of buffered writeback; queries did not cross the network; no upstream and no blocklist; the
+filesystem is a loop file on the root (LUKS and ext4 under every arm). The server's own AdGuard was not queried.
+
+## zram algorithms, `-mtune` and the boot time (2026-12-20, issues #32, #38, #47)
+
+Image `26122001`, Linux 7.3.0. Nothing was flashed. Medians of 3 runs, `cpu0` is a Cortex-A55, `cpu6` a Cortex-A76.
+
+**zram** (#32). A spare zram device (the one in use was not touched), 256 MiB taken from a tar of `/usr/bin`, `lib`
+and `share`, `dd` with `oflag=direct` / `iflag=direct`, 1 MiB blocks, one stream:
+
+| algorithm | A55 write / read (MiB/s) | A76 write / read (MiB/s) | ratio |
+|---|---|---|---|
+| zstd 1 | 44 / 138 | 132 / 384 | 2.24x |
+| zstd 2 | 43 / 131 | 128 / 374 | 2.28x |
+| zstd 3 (in use) | 34 / 133 | 106 / 371 | 2.29x |
+| lz4 | 131 / 537 | 326 / 1141 | 1.81x |
+| lzo-rle | 139 / 519 | 329 / 954 | 1.81x |
+
+zstd 1 writes about 25 % faster than zstd 3 for 2 % less ratio; lz4 is 3 to 4 times faster and holds about 21 % less.
+The swap in use held 0 B with 2.4 GB free, so the default was not changed. Limits: files, not process memory; no
+memory-pressure run.
+
+**`-mtune=cortex-a76.cortex-a55`** (#38), userspace only: zstd 1.5.7 built twice with GCC 16.2, `-O2`, static, and
+`zstd -b<level> -i3` on 32 MiB of the same kind of sample. Compression changed by 0 to 0.8 %, decompression by 0.4 to
+2.8 % (the larger values on the A55). Level 3 on the A76 is not counted (cut output). The kernel was not measured:
+that needs a flash of each build.
+
+**Boot** (#47), one boot: 14.5 s firmware, 0.3 s loader, 1.2 s kernel, 6.3 s initrd, 28.6 s userspace, 50.9 s in
+all (about 2 min on 2026-11-28). `graphical.target` is reached 4.9 s into userspace; the rest of the 28.6 s is
+`hanoip-usb-role` (26 s), which does not hold the target. What fixed the old 92 s was not identified.
+`hanoip-dns-warm` (3 min) runs after boot. `hanoip-dashboard` fails and restarts 4 times until Tailscale has an
+address.
+
+The owner chose lz4 for zram and to adopt `-mtune` (2026-12-20); both are on the phone since image `26122003` (the same day).
+
+**What held the boot for 92 s** (#47): the mount units of the NAS disk (`nofail`, the default 90 s device timeout) with
+Syncthing and Samba requiring them; the 2026-11-28 boot logged `hd-a` and `hd-b` timing out. They were removed with the
+NAS (commit `ec77012`). Inferred from the units and that log, not reproduced. What is left of the 27 s to
+`graphical.target`: firmware 14.5 s, initrd 6.3 s (2.4 s until the UFS partitions appear, 2.1 s unlocking LUKS),
+userspace 4.9 s. With a hub on the cable `hanoip-usb-role` waits 20 s for a PC before taking the host role, so the
+cable network comes later, at about 36 s of the kernel's clock.
+
+**`-mcpu` against `-mtune`** (#38, 2026-12-20). Same zstd 1.5.7 test, three builds (`-O2`, plus `-mtune` or `-mcpu`
+with `cortex-a76.cortex-a55`), 3 rounds in rotating order, levels 1, 3 and 9. Change against plain `-O2`:
+
+| core | compress `-mtune` / `-mcpu` | decompress `-mtune` / `-mcpu` |
+|---|---|---|
+| A55 | -0.3 to +0.2 % / -0.8 to 0 % | +1.9 to +2.4 % / +1.7 to +2.9 % |
+| A76 | 0 % / -0.3 to +0.6 % | +0.4 to +0.8 % / +0.5 to +0.7 % |
+
+`-mcpu` gave nothing over `-mtune` here, so `-mtune` stays everywhere.

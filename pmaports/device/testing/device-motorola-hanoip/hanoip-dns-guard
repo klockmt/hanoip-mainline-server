@@ -60,8 +60,8 @@ def switch(upstreams, text):
         print(f"DRY_RUN: would set upstream_dns {upstreams} and send: {text}")
         return
     api("/control/dns_config", {"upstream_dns": upstreams})
-    # shortcut: hanoip-bot --alert exits 0 even when Telegram did not take the message, so a lost one is not retried;
-    # the switch to plain only happens while plain DNS (so the internet) works. Retry if the bot ever reports failures.
+    # shortcut: a message Telegram did not take (hanoip-bot --alert exits 1) is not sent again; the switch to plain only
+    # happens while plain DNS (so the internet) works. Retry here if one is ever lost.
     subprocess.run(shlex.split(ALERT) + [text], check=False)
     print(text)
 

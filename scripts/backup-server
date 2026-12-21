@@ -6,7 +6,7 @@
 # one file is restored from the archive and compared with the phone's own, and only then the phone's copy goes.
 # The archives hold the server's secrets (shadow, SSH host keys, the bot's token, Tailscale's state, Wi-Fi keys): they
 # stay in $HANOIP_BACKUP_DIR, mode 600, and their contents are never listed. Services keep running, so a database
-# written during the tar (AdGuard's statistics, Syncthing's index) may be caught mid-write. DRY_RUN=1 only prints.
+# written during the tar (AdGuard's statistics) may be caught mid-write. DRY_RUN=1 only prints.
 # HANOIP_BACKUP_TMP and HANOIP_BACKUP_ROOT exist for scripts/test-backup-server.
 set -eu
 . "$(dirname "$0")/env.sh"

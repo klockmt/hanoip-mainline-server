@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Small-file and SQLite timings for scripts/bench-fs-ufs (issue #33), run on the phone.
+
+usage: bench-fs-ufs-small MOUNTPOINT    prints one JSON object with three timings in seconds.
+"""
+import json
+import os
+import sqlite3
+import sys
+import time
+from typing import Callable
+
+FILES = 2000
+ROWS = 3000
+
+
+def timed(job: Callable[[], None]) -> float:
+    start = time.monotonic()
+    job()
+    return round(time.monotonic() - start, 3)
+
+
+def create_files(root: str) -> None:
+    os.makedirs(root)
+    for i in range(FILES):
+        with open(f"{root}/f{i}", "wb") as handle:
+            handle.write(b"x" * 4096)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+
+def delete_files(root: str) -> None:
+    for i in range(FILES):
+        os.unlink(f"{root}/f{i}")
+    os.rmdir(root)
+
+
+def sqlite_commits(path: str) -> None:
+    db = sqlite3.connect(path)
+    db.execute("create table t (id integer primary key, v text)")
+    for i in range(ROWS):
+        db.execute("insert into t (v) values (?)", (f"row{i}",))
+        db.commit()
+    db.close()
+
+
+def main(mount: str) -> None:
+    root = f"{mount}/small"
+    print(json.dumps({
+        "create_2000_files_fsync_s": timed(lambda: create_files(root)),
+        "delete_2000_files_s": timed(lambda: delete_files(root)),
+        "sqlite_3000_commits_s": timed(lambda: sqlite_commits(f"{mount}/t.db")),
+    }))
+
+
+if len(sys.argv) != 2:
+    sys.exit(f"usage: {sys.argv[0]} MOUNTPOINT (got {len(sys.argv) - 1} arguments)")
+main(sys.argv[1])

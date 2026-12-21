@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sat, 24 Oct 2026 14:00:12 +0000
+Subject: [PATCH] hanoip: bootflow: accept SCSI media
+
+---
+  boot/bootflow.c | 2 +-
+  1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/boot/bootflow.c b/boot/bootflow.c
+index d8a4a81a..51e46191 100644
+--- a/boot/bootflow.c
++++ b/boot/bootflow.c
+@@ -752,7 +752,7 @@ int bootflow_iter_check_mmc(const struct bootflow_iter *iter)
+ 	enum uclass_id id = device_get_uclass_id(media);
+ 
+ 	log_debug("uclass %d: %s\n", id, uclass_get_name(id));
+-	if (id == UCLASS_MMC)
++	if (id == UCLASS_MMC || id == UCLASS_SCSI)
+ 		return 0;
+ 
+ 	return -ENOTSUPP;

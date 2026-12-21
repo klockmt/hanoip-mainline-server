@@ -11,7 +11,7 @@ Duranium is the running server: image `26111401` (device package `pkgrel 57`, ke
 the fallback, delivered with `systemd-sysupdate`. Everything below is the plan and the dated log of how it got there;
 where an older section says "not built" or "still open", the later sections and [`STATUS.md`](STATUS.md) hold. The most
 recent are "Where it stands (2026-11-12)", "Update 26111103", "Update 26111201", "USB host at 480 Mbit/s with two hubs"
-and "Image `26111401`". Still to do: Samba and Syncthing from a real client (#27), the new U-Boot in `boot_a`, and the
+and "Image `26111401`". Removed on 2026-12-18: Samba, Syncthing and the NAS disk (see the last section). Still to do: the new U-Boot in `boot_a`, and the
 tests that break a boot on purpose beyond the ones already run.
 
 ## What the user decided
@@ -34,7 +34,7 @@ tests that break a boot on purpose beyond the ones already run.
 | Slot a | Successful: `boot_a` (LUN 4, `sde22`) holds our U-Boot at 0 and the kernel image (`INIT=super-root`) at 16 MiB; the ABL boots it with no PC, SSH in about 113 s |
 | Mainline root | Alpine edge + pmOS repo, OpenRC, in super's approved region (`sdb23`, offset 1174405120, size 2516582400); written by `scripts/mainline-make-root` from the 4.14 |
 | `userdata` | `sdb24` (LUN 1), 116 GB: a GPT image with 4096-byte sectors holding the 4.14's boot (503 MB) and root (115 GB, 4.2 GB used) |
-| U-Boot | `scripts/build-mainline-uboot` (sm7150-mainline/u-boot `tauchgang` at `f8c04469`, the board diffs in `kernel/mainline/uboot/base`, tree `a38f1757`), already with the EFI loader, `bootefi`, the EFI boot manager, `blkmap` and FAT |
+| U-Boot | `scripts/build-mainline-uboot` (built then from sm7150-mainline/u-boot `tauchgang` at `f8c04469` plus the board diffs, tree `a38f1757`; since issue #36 from upstream U-Boot plus the series in `kernel/mainline/uboot/base`, `MAINLINE.md` sections 7f and 7g), already with the EFI loader, `bootefi`, the EFI boot manager, `blkmap` and FAT |
 | Kernel | `scripts/build-mainline-kernel`: kernel.org 7.3 + the 195 patches in `kernel/mainline/patches`, trees `30fd2ef8` (v7.3) and `0cf5808c` (patched), `kernel/mainline/config-7.3-hanoip` plus `kernel/mainline/server.config`; it already has `EFI_STUB`, `EFI_ZBOOT`, dm-verity, EROFS, dm-crypt, overlayfs and efivarfs |
 
 ## What Duranium is (`docs/MAINLINE.md`, section 7e)
@@ -551,3 +551,149 @@ old one (WCH `1a86:8095`, with the `1a86:5397` `cdc_ether` adapter and the NAS d
 **Not checked on `26111401`:** a boot with the Realtek dock (the owner uses it elsewhere), so the `pkgrel 57` fix for a
 port that is already host is proven by `scripts/test-duranium-boot` alone; the dock plugged into the running system;
 24 h without a restart (`scripts/check-uptime`), counted from the last of the ten reboots.
+
+## Image `26121502` (`pkgrel 70`) and a rebuilt build host (2026-12-15)
+
+- **Why.** On 2026-12-15 at about 09:18 UTC the UFS stall of 2026-12-07 came back on `26120506` and the sentinel
+  crashed the kernel; the fix (`pkgrel 69`, clock scaling off) had not reached an image (#52). Its crash log was lost
+  (#53), so `pkgrel 70` sends the kernel log to Telegram with each report.
+- **Build host.** The PC was reinstalled on 2026-12-11 and the pmbootstrap venv, its work folder, `duranium-build` and
+  the vendor firmware collection were not kept. Rebuilt: pmbootstrap 3.12.1 from its source tree, the old
+  `pmbootstrap_v3.cfg`, `pmbootstrap init` with its saved answers, `duranium-build` pinned at `282659c` (the last commit
+  before image `26120506`), and the firmware copied from the running phone (hashes equal on both sides) into a new
+  directory given through `HANOIP_COLLECTION_DIR`. The kernel package (`7.3-r2`) was rebuilt from the same sources; it
+  is not byte-identical to the one it replaces. Host packages needed: `podman`, `qemu-user-static-binfmt`,
+  `multipath-tools` (`kpartx`), `tmux`. `pmbootstrap shutdown` unregisters `qemu-aarch64`: `systemctl restart
+  systemd-binfmt` brings it back before mkosi runs.
+- **Alpine edge on 2026-12-15.** Three workarounds, none in this repo:
+  - `libxml2` moved to 2.15.4 with a new soname on 2026-12-14 and `librsvg`, `libnbd` and `libvirt` still want
+    `libxml2.so.2`. The default tools tree's `runtime` profile (qemu) pulls them: build with
+    `--tools-tree-profile=misc --tools-tree-profile=package-manager`. The `dev-tools` sysext pulls libvirt: build only
+    the base with `--dependency= --dependency=base` (the phone gets no sysext).
+  - `apk-tools` 3.0.12 (2026-12-10) caps `--cache-max-age` at `UINT_MAX/60` and the mkosi container (`28~devel`)
+    passes 999999999. A local image with the same tag replaces the value with 71582788; `podman pull` of the tag undoes it.
+- **Checked inside the image** (erofs extracted in a container): `pkgrel` 70, the sentinel equal to the repo's, the
+  UFS rule, modules `7.3.0-sm7150`, 70 vendor firmware files, 49 `hanoip-*` units.
+- **Delivery.** Direct tailnet link; no `rsync` on the phone, so `cat` over ssh appending from the size already there.
+  Three hashes equal, `systemd-sysupdate update` installed it, `26120506` is kept as the protected fallback.
+- **Boot.** `IMAGE_VERSION=26121502`, `running`, nothing failed, slot `_b` marked successful, `clkscale_enable` 0 from
+  the rule in `/usr` (the copy put in `/etc/udev/rules.d/` that morning was removed). The UFS stats count one Logical
+  Unit Reset 2 minutes after boot, so that count comes from the boot, not from a stall.
+
+
+## Image `26121801` (`pkgrel 72`, kernel `7.3-r3`) and the build through `sudo-answer` (2026-12-18)
+
+- **Why.** The DNS latency work (issues #51, #54, #55): `HZ=250` and lazy preemption, `fq_codel` as the default queue (the
+  kernel had none), the host role of the USB port restored after the hub drops it, the xHCI interrupt kept on CPU 6 with
+  a 100 us wake-up limit on the big cores. The numbers are in `NOTES.md`.
+- **Build, with the agent and the user's sudo through `sudo-answer`.** pmbootstrap calls plain `sudo`, so a `sudo` that
+  runs `sudo -A` was put first in `PATH` for the run, with `SUDO_ASKPASS` and no `DISPLAY` (the askpass then waits on its
+  pipe). Three things that cost a rebuild:
+  - pmbootstrap reads `$PMAPORTS_DIR`, which is a **copy** of `pmaports/device`: run `scripts/setup-pmaports` first, or
+    the build uses the files of the last copy (the kernel package there was from 2026-11-29).
+  - pmbootstrap mixes stderr into the output it parses as JSON (`sudo losetup --json --list`): the askpass notice
+    ("sudo is waiting: run sudo-answer") broke it with `Expecting value: line 1 column 1`. The askpass used here
+    prints nothing on stderr.
+  - A password prompt that waits longer than `ASKPASS_TIMEOUT` (300 s by default) fails the command: set it to 1800.
+- **Firmware.** `.env` still pointed at the collection that the PC reinstall of 2026-12-11 removed;
+  `HANOIP_COLLECTION_DIR` was given on the command line (the copy from the phone of 2026-12-15, 70 files).
+- **Image.** `scripts/duranium-image --image-version=26121801 --tools-tree-profile=misc --tools-tree-profile=package-manager
+  --dependency= --dependency=base`, 128 s, with the same two Alpine edge workarounds as `26121502`. The
+  `Could not rename ... located on different devices, falling back to copying` lines are harmless.
+- **Checked inside the image** (erofs extracted in a container): the `hanoip-usb-role`, `hanoip-usb-recover`,
+  `hanoip-sentinel`, `hanoip-dns-guard`, `hanoip-dns-warm`, `hanoip-health` and `hanoip-ml-slot` files equal to the repo's;
+  `vmlinuz` with the same hash as the `7.3-r3` package, `sch_fq_codel` in `modules.builtin`; 49 `hanoip-*` units, 70
+  firmware files, the preset enabling `hanoip-usb-role` and `hanoip-usb-recover`. The kernel's embedded config could not
+  be read from outside: `HZ`, lazy preemption and the queue were read on the phone.
+- **Delivery.** `zstd -12` of the two `usr` files, a resumable copy (append from the size already there) over the tailnet
+  in 23 s, three SHA-256 equal on both sides, `systemd-sysupdate update`; `26121502` is kept as the protected fallback.
+  The user approved the write and the reboot.
+- **Boot.** `IMAGE_VERSION=26121801`, `running`, nothing failed, the host role with the hub and `eth0` at 480 Mbit/s,
+  `/proc/config.gz`: `CONFIG_HZ=250`, `PREEMPT_LAZY`, `PREEMPT_DYNAMIC`, `NET_SCH_FQ_CODEL`, `DEFAULT_NET_SCH="fq_codel"`;
+  `eth0` on `fq_codel`; the xHCI interrupt on CPU 6 and 100 us on CPUs 6 and 7 from the package, AdGuard on
+  `size_memory: 100`, a 7 day log, `cache_optimistic_max_age: 2d`. `/sys/kernel/debug/sched/preempt` switches the model
+  at run time.
+- **Not checked on `26121801`:** the hub dropping again with the new image (the fix was seen only from `/run`); 24 h
+  without a restart; the cost of the wake-up limit on the big cores in heat and battery.
+
+## Samba, Syncthing and the NAS disk removed (2026-12-18)
+
+The server no longer runs Samba or Syncthing, and the phone no longer mounts the NAS disk. Removed from the source:
+
+- the units `smb.service` and `syncthing.service`, the firewall file `03_hanoip-samba.nft`, the mount units `mnt-hd\x2da` and `mnt-hd\x2db`, and their preset and package entries;
+- the users `hdshare` and `syncthing` in `hanoip-sysusers.conf` (`adguardhome` stays);
+- the NAS and Samba fields of the dashboard (`hanoip-dashboard` and its page);
+- the Samba and Syncthing steps of `scripts/restore-server`, including the owner fix of Syncthing's folder;
+- the Samba and NAS checks in the tests.
+
+Kept on purpose: the hub recovery (`hanoip-usb-recover`), which still brings back the USB hub that carries the Ethernet and now stops and unmounts nothing; the 240 s hung-task timeout, whose value was not changed without a test on the phone; btrfs in the kernel config.
+
+Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidian` on `hd-a`, the `cloud` share on `hd-b`) stays on it. The phone runs image `26121801` with the old units until a new image is built and delivered; building and delivering are separate steps, and delivering needs the user's word. Issue #27 (Samba and Syncthing from a client) stays open until the user decides.
+
+## Image `26122001` (`pkgrel 74`): the UFS wear alert (2026-12-20)
+
+- **Why.** The dashboard shows the flash wear in words and `hanoip-flash-guard` tells on Telegram when it gets worse (#58).
+- **Build.** `scripts/setup-pmaports`, then `scripts/pmb build --force device-motorola-hanoip` by the agent with a `sudo`
+  that runs `sudo -A` first in `PATH` and an askpass that prints nothing on stderr (the desktop's password window); first
+  try. The kernel package (`7.3-r3`) was not rebuilt. `scripts/duranium-image` with the options of `26121801`, the
+  firmware collection given through `HANOIP_COLLECTION_DIR` (the copy from the phone of 2026-12-15).
+- **Checked inside the image** against `26121802` (erofs extracted in a container): one more enable link
+  (`hanoip-flash-guard.timer`), none lost, though mkosi prints `Failed to preset all unit: ... qbootctl.service is masked`;
+  the new files equal to the repo's; the same kernel modules and firmware.
+- **Delivery.** `zstd -12`, copied over the tailnet, three SHA-256 equal on both sides, `systemd-sysupdate update`, reboot;
+  `26121802` is kept as the fallback. The user approved the write and the reboot.
+- **Boot.** `IMAGE_VERSION=26122001`, `running`, nothing failed, slot `_b` marked successful, no opaque directory in the
+  `/etc` overlay, `pkgrel` 74, AdGuard answering, `clkscale_enable` 0, the timer scheduled, one run of
+  `hanoip-flash-guard` without error (it noted `eol` 1, life step 4).
+- **Not checked:** an alert really arriving on Telegram.
+
+## Image `26122002` (`pkgrel 75`): no-route rates in `hanoip-status` (2026-12-20)
+
+- **Why.** `hanoip-status` shows `n/a` for the network rates with no default route (#46).
+- **Build.** As for `26122001`: `scripts/setup-pmaports`, `scripts/pmb build --force device-motorola-hanoip` (first try),
+  then `scripts/duranium-image` with the same options and `HANOIP_COLLECTION_DIR`. The kernel package was not rebuilt.
+- **Checked inside the image** against `26122001` (both `usr` erofs extracted in a container): 14832 files in each, none
+  added or lost, five changed (`hanoip-status`, equal to the repo's; `pkgrel`, 75; the package list; `os-release`; the
+  confext release file).
+- **Delivery.** `zstd -12`, copied over the tailnet, three SHA-256 equal on both sides, `systemd-sysupdate update`, reboot;
+  `26122001` is kept as the protected fallback. The user approved the write and the reboot.
+- **Boot.** `IMAGE_VERSION=26122002`, `running`, nothing failed, the boot counter cleared from the `.efi` name, sshd,
+  tailscaled, AdGuard, the bot, the dashboard and NetworkManager active, a name resolved by AdGuard; 51.0 s in all,
+  `graphical.target` 4.8 s into userspace.
+- **Not checked:** `n/a` without a default route on the phone (only with a route: rates shown).
+
+## Image `26122003` (`pkgrel 76`, kernel `7.3-r4`): lz4 zram and `-mtune` (2026-12-20)
+
+- **Why.** zram on lz4 (#32) and the kernel and C tools tuned with `-mtune=cortex-a76.cortex-a55` (#38).
+- **Build.** `scripts/setup-pmaports`, then `scripts/pmb build --force linux-motorola-hanoip-mainline
+  device-motorola-hanoip` by the agent (`sudo -A` first in `PATH`); the kernel took 58 min. `scripts/duranium-image` with
+  the options of `26121801` and `HANOIP_COLLECTION_DIR`.
+- **Checked inside the image** against `26122002`: 14832 files in each, none added or lost; changed: the rebuilt modules,
+  the three C tools and the version files. `vmlinuz` equal to the `7.3-r4` package, `deviceinfo_zram_swap_algo="lz4"`.
+- **Delivery.** `zstd -12`, three SHA-256 equal on both sides, `systemd-sysupdate update`, reboot; `26122002` is the
+  fallback. The user asked for the build and the delivery.
+- **Boot.** `IMAGE_VERSION=26122003`, `running`, nothing failed, the boot counter cleared, zram on `[lz4]` with
+  `swappiness=180`, the services active, `clkscale_enable` 0, a name resolved by AdGuard; 50.7 s in all. The kernel log
+  matches the previous boot for errors (none).
+- **Not measured:** the kernel's speed with `-mtune` against without it.
+
+## Image `26122004` (`pkgrel 77`): Wi-Fi and uptime off the hub (2026-12-21)
+
+- **Why.** Off the hub the phone had no Wi-Fi (`wld0`, #59) and rebooted every 5 minutes (`hanoip-sentinel`, #61).
+- **Build.** As for `26122002`: `scripts/setup-pmaports`, `scripts/pmb build --force device-motorola-hanoip` (1 min 47 s),
+  `scripts/duranium-image` with the same options (2 min 54 s). The kernel package was not rebuilt.
+- **Checked inside the image** against `26122003` (both `usr` erofs extracted in a container): one file added
+  (`10-hanoip-wlan.link`), none lost; changed: `hanoip-sentinel`, `pkgrel`, the package list, the version files and the
+  last-change date in `shadow`. The link file and the sentinel are equal to the repo's.
+- **Delivery.** `zstd -12`, over the USB cable at 1 MB/s with `hanoip-sentinel` stopped for that boot (it would have
+  rebooted the phone during the copy), three SHA-256 equal on both sides, `systemd-sysupdate update`, reboot; `26122003`
+  is the protected fallback. The user approved the write and the reboot.
+- **Boot, off the hub.** `IMAGE_VERSION=26122004`, `running`, nothing failed, slot `_b` marked successful, the boot
+  counter cleared. `wlan0` (from `10-hanoip-wlan.link`) connected by itself. At 732 s, still the same boot: SSH over the
+  tailnet, a name resolved, AdGuard stopped by design, no restart or reboot asked by the sentinel.
+- **Hub plugged and unplugged live, in the same boot.** Plugged: `eth0` at 1000 Mbit/s with the LAN DNS address and the
+  default route, AdGuard started by itself and answered a query from the PC, Wi-Fi went off. Unplugged: `eth0` gone at
+  1335 s, AdGuard stopped at 1339 s, Wi-Fi connected again at 1346 s (about 12 s without a network), SSH over the
+  tailnet, no restart or reboot asked by the sentinel.
+- **Known and harmless:** the sentinel logs a `socket.gaierror` traceback when it looks up Telegram's address before the
+  network is up.

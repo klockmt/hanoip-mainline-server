@@ -19,6 +19,18 @@ grep -qx 'Path=platform-xhci-hcd.\*' "$link" || fail "$link does not match the U
 grep -qx 'Name=eth0' "$link" || fail "$link does not name the NIC eth0"
 grep -q '"$pkgdir/usr/lib/systemd/network/10-hanoip-usb-eth.link"' "$apk" || fail "the APKBUILD does not install the link file"
 sed -n '/^mainline() {/,/^}/p' "$apk" | grep -q 'usr/lib/systemd/network/10-hanoip-usb-eth.link' || fail "the mainline subpackage does not take the link file"
+# The Wi-Fi must stay wlan0 for the same reason: image 26122001 (systemd naming scheme v261) named it wld0 after the DT
+# alias wifi0, no NetworkManager profile matched it, and off the hub the phone had no network at all (issue #59).
+wlink=$pkg/hanoip-wlan.link
+[ -f "$wlink" ] || fail "$wlink is missing (the Wi-Fi would be renamed wld0)"
+grep -qx 'Path=platform-18800000.wifi' "$wlink" || fail "$wlink does not match the ath10k device's path"
+grep -qx 'Name=wlan0' "$wlink" || fail "$wlink does not name the Wi-Fi wlan0"
+grep -q '"$pkgdir/usr/lib/systemd/network/10-hanoip-wlan.link"' "$apk" || fail "the APKBUILD does not install $wlink"
+sed -n '/^mainline() {/,/^}/p' "$apk" | grep -q 'usr/lib/systemd/network/10-hanoip-wlan.link' || fail "the mainline subpackage does not take $wlink"
+for f in hanoip-usb-eth.link hanoip-wlan.link; do
+	grep -qE "^[[:space:]]+$f\$" "$apk" || fail "$f is not in source= of $apk"
+	grep -qF "$(sha512sum "$pkg/$f" | cut -d' ' -f1)  $f" "$apk" || fail "sha512sums of $apk does not match $f"
+done
 [ -f "$script" ] || fail "$script is missing"
 [ -f "$unit" ] || fail "$unit is missing"
 [ -x "$script" ] || fail "$script is not executable (NetworkManager and systemd run it: 0755)"

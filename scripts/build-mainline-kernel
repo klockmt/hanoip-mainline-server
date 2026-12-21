@@ -16,7 +16,7 @@ ml=$HANOIP_ROOT/kernel/mainline
 frag=$ml/server.config
 # The banner must not carry this PC's user or host name.
 export KBUILD_BUILD_USER=hanoip KBUILD_BUILD_HOST=hanoip-build
-MAKE="make -C $k/linux O=$k/obj ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-} LOCALVERSION="
+MAKE="make -C $k/linux O=$k/obj ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-} LOCALVERSION= KCFLAGS=-mtune=cortex-a76.cortex-a55"
 
 mkdir -p "$k/dl"
 cd "$k/dl"

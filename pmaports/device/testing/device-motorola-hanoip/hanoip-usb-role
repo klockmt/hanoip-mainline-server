@@ -3,46 +3,111 @@
 # nothing on the gadget; when the partner was there at boot the port came up in the device role, and the hub got no
 # Ethernet and no disk (docs/DURANIUM.md "USB role at boot", #28). `boot` gives the host role when a partner is present and
 # no PC has the gadget configured within the wait; `watch` gives the device role back once the partner is gone, so a PC
-# plugged in later reaches usb0 again. Paths and times can be moved with HANOIP_ROLE / HANOIP_TYPEC_DIR / HANOIP_UDC_DIR /
-# HANOIP_CONFIGFS / HANOIP_WAIT / HANOIP_ONCE (the test does).
+# plugged in later reaches usb0 again, and gives the host role back when TCPM dropped it under a hub that stayed on the
+# cable (a power dip, 2026-12-17), at most $HANOIP_MAX times an hour. `watch` also keeps the xHCI interrupt on CPU
+# $HANOIP_IRQ_CPU (6, a big core) and limits the wake-up latency of the big cores $HANOIP_QOS_CPUS (6 7) to
+# $HANOIP_QOS_US us (issue #55). Paths and times can be moved with HANOIP_ROLE / HANOIP_TYPEC_DIR / HANOIP_UDC_DIR /
+# HANOIP_CONFIGFS / HANOIP_STATE / HANOIP_INTERRUPTS / HANOIP_IRQ_DIR / HANOIP_CPU_DIR / HANOIP_WAIT / HANOIP_POLL /
+# HANOIP_MAX / HANOIP_ONCE (the test does).
 set -u
 role=${HANOIP_ROLE:-/sys/class/usb_role/a600000.usb-role-switch/role}
 typec=${HANOIP_TYPEC_DIR:-/sys/class/typec}
 udcdir=${HANOIP_UDC_DIR:-/sys/class/udc}
 cfg=${HANOIP_CONFIGFS:-/sys/kernel/config}/usb_gadget/hanoip
+state=${HANOIP_STATE:-/run/hanoip-usb-role}
 wait=${HANOIP_WAIT:-20}
+poll=${HANOIP_POLL:-2}
+max=${HANOIP_MAX:-3}
+irqcpu=${HANOIP_IRQ_CPU:-6}
+interrupts=${HANOIP_INTERRUPTS:-/proc/interrupts}
+irqdir=${HANOIP_IRQ_DIR:-/proc/irq}
+cpudir=${HANOIP_CPU_DIR:-/sys/devices/system/cpu}
+qoscpus=${HANOIP_QOS_CPUS:-6 7}
+qosus=${HANOIP_QOS_US:-100}
+log() { logger -t hanoip-usb-role "$*" || true; }
 partner() { [ -e "$typec/port0-partner" ]; }
 configured() { grep -qx configured "$udcdir"/*/state 2>/dev/null; }
-boot() {
-	partner || return 0
-	# A dock that swaps the data role by itself is host already, with its disk mounted: a reconnection would pull it.
-	[ "$(cat "$role" 2>/dev/null)" = host ] && return 0
-	i=0
-	while [ "$i" -lt "$wait" ]; do
-		configured && return 0
-		sleep 1; i=$((i + 1))
-	done
-	# The gadget was bound before this wait: unbind it, the controller loses its UDC in the host role.
+is_host() { [ "$(cat "$role" 2>/dev/null)" = host ]; }
+reconnect() { # reconnect WHY: give the host role the way a replug does
+	# The gadget was bound before: unbind it, the controller loses its UDC in the host role.
 	[ -e "$cfg/UDC" ] && { echo > "$cfg/UDC" || true; }
 	# Only switching the role leaves a hub that was on the cable since boot at 12 Mbit/s (2026-11-14). A Type-C reconnection
 	# (port type source, then dual) makes it attach again like a replug: TCPM gives the host role and it comes up at 480.
 	pt=$typec/port0/port_type
 	if [ -w "$pt" ]; then
-		logger -t hanoip-usb-role "partner on the cable and no PC after ${wait}s: reconnecting the Type-C port as host" || true
+		log "$1: reconnecting the Type-C port as host"
 		echo source > "$pt"; sleep 4; echo dual > "$pt"
 		i=0
-		while [ "$i" -lt "$wait" ] && [ "$(cat "$role" 2>/dev/null)" != host ]; do sleep 1; i=$((i + 1)); done
+		while [ "$i" -lt "$wait" ] && ! is_host; do sleep 1; i=$((i + 1)); done
 	fi
-	[ "$(cat "$role" 2>/dev/null)" = host ] || { echo host > "$role" && logger -t hanoip-usb-role "partner on the cable and no PC after ${wait}s: host role" || true; }
+	is_host || { echo host > "$role" && log "$1: host role"; }
+}
+boot() {
+	partner || return 0
+	# A dock that swaps the data role by itself is host already, with its disk mounted: a reconnection would pull it.
+	is_host && return 0
+	i=0
+	while [ "$i" -lt "$wait" ]; do
+		configured && return 0
+		sleep 1; i=$((i + 1))
+	done
+	reconnect "partner on the cable and no PC after ${wait}s"
+}
+allowed() { # at most $max reconnections in the last hour; the time of each one is kept in $state/attempts
+	now=$(date +%s)
+	awk -v now="$now" '$1 > now - 3600' "$state/attempts" 2>/dev/null > "$state/attempts.new"
+	if [ "$(awk 'END { print NR }' "$state/attempts.new")" -ge "$max" ]; then rm -f "$state/attempts.new"; return 1; fi
+	echo "$now" >> "$state/attempts.new"
+	mv "$state/attempts.new" "$state/attempts"
+}
+lost() { # the host role is gone and the partner stays: after $wait seconds with no PC, reconnect once
+	if [ "$had" != 1 ] || configured; then lost=0; return 0; fi
+	lost=$((lost + poll))
+	[ "$lost" -ge "$wait" ] || return 0
+	had=0; lost=0
+	why="host role lost with the partner still on the cable and no PC after ${wait}s"
+	if allowed; then reconnect "$why"; else log "$why: $max reconnections in the last hour, leaving it to a person"; fi
+}
+look() { # one look; had (the host role seen with this partner), lost and gone (seconds) are kept in $state/watch
+	if is_host && partner; then
+		had=1; lost=0; gone=0
+	elif is_host; then
+		echo device > "$role" && log "partner gone: device role back" || true
+		systemctl restart hanoip-usb-gadget || true
+		had=0; lost=0; gone=0
+	elif partner; then
+		gone=0; lost
+	else
+		# A replug or a dip is seconds; a partner away longer than the wait was unplugged: forget its host role.
+		lost=0; gone=$((gone + poll)); [ "$gone" -lt "$wait" ] || had=0
+	fi
+}
+pin_irq() { # the xHCI interrupt on one big core: with every core busy a packet waited behind a task on a little one
+	# (2026-12-18, issue #54: the DNS p99 under full load went from 37 ms to 8 ms). Looked up by name on every look: the
+	# hub dropping and coming back registers the interrupt again, and it only exists while the port has the host role.
+	n=$(awk '/xhci-hcd/ { sub(":", "", $1); print $1; exit }' "$interrupts" 2>/dev/null)
+	[ -n "$n" ] || return 0
+	f=$irqdir/$n/smp_affinity_list
+	[ "$(cat "$f" 2>/dev/null)" != "$irqcpu" ] || return 0
+	if echo "$irqcpu" > "$f" 2>/dev/null; then log "xHCI interrupt $n on CPU $irqcpu"; fi
+}
+keep_big_cores_awake() { # a wake-up limit of 100 us on the big cores: they sleep in the light state only. The pinned interrupt
+	# waited for CPU 6 to wake (issue #55: 50 queries/s, p50 4.2 ms against 3.1 ms). The little cores keep sleeping deep.
+	for c in $qoscpus; do
+		f=$cpudir/cpu$c/power/pm_qos_resume_latency_us
+		[ -w "$f" ] && echo "$qosus" > "$f" 2>/dev/null || true
+	done
 }
 watch() {
+	mkdir -p "$state"
+	keep_big_cores_awake
+	{ [ -r "$state/watch" ] && read -r had lost gone < "$state/watch"; } || { had=0; lost=0; gone=0; }
 	while :; do
-		if [ "$(cat "$role" 2>/dev/null)" = host ] && ! partner; then
-			echo device > "$role" && logger -t hanoip-usb-role "partner gone: device role back" || true
-			systemctl restart hanoip-usb-gadget || true
-		fi
+		pin_irq
+		look
+		echo "$had $lost $gone" > "$state/watch"
 		[ -n "${HANOIP_ONCE:-}" ] && return 0
-		sleep 2
+		sleep "$poll"
 	done
 }
 case ${1:-} in

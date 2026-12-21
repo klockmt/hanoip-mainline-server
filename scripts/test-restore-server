@@ -51,12 +51,11 @@ runit() { (cd "$dir" && T=$dir PATH="$dir/bin:$PATH" HANOIP_SERVER_BACKUP="$dir/
 
 # --- the listing of a dry run ---
 out=$(DRY_RUN=1 runit)
-for want in var/lib/adguardhome/AdGuardHome.yaml var/lib/syncthing/.local/state/syncthing/config.xml var/lib/samba/private/passdb.tdb \
-	etc/samba/smb.conf etc/hanoip/telegram.env etc/NetworkManager/system-connections/home.nmconnection var/lib/tailscale/tailscaled.state \
-	var/lib/hanoip/cycle-restored; do
+for want in var/lib/adguardhome/AdGuardHome.yaml etc/hanoip/telegram.env etc/NetworkManager/system-connections/home.nmconnection \
+	var/lib/tailscale/tailscaled.state var/lib/hanoip/cycle-restored; do
 	echo "$out" | grep -q " $want\$" || fail "the dry run does not list $want"
 done
-for not in etc/passwd etc/shadow boot_b-before-mmi var/lib/adguardhome-other syncthing.lock msg.sock; do
+for not in etc/passwd etc/shadow boot_b-before-mmi var/lib/adguardhome-other var/lib/syncthing var/lib/samba etc/samba; do
 	! echo "$out" | grep -q "$not" || fail "the dry run lists $not, which is not the server's data"
 done
 ! echo "$out" | grep -q SECRET-TOKEN || fail "the dry run printed the bot's secret"
@@ -66,14 +65,12 @@ done
 out=$(runit)
 ! echo "$out" | grep -q SECRET-TOKEN || fail "the run printed the bot's secret"
 grep -q '^user=root cmd=tar -xf - -C / ' "$dir/calls" || fail "the data does not go in as root with tar"
-grep -q 'systemctl --no-block restart NetworkManager tailscaled adguardhome syncthing smb hanoip-bot' "$dir/calls" || fail "the services are not restarted"
+grep -q 'systemctl --no-block restart NetworkManager tailscaled adguardhome hanoip-bot' "$dir/calls" || fail "the services are not restarted"
 grep -q 'chmod 600 /etc/hanoip/telegram.env' "$dir/calls" || fail "the bot's secrets are not made private"
-grep -q 'chown -R syncthing:syncthing $d' "$dir/calls" && grep -q 'd=/mnt/hd-a/obsidian' "$dir/calls" || fail "Syncthing's folder on the NAS disk does not get its owner fixed"
-! grep -q 'chown -R .* /mnt/hd-b' "$dir/calls" || fail "the Samba share's files would be re-owned"
+! grep -q 'syncthing\|smb' "$dir/calls" || fail "the restore still starts or re-owns Syncthing or Samba"
 list=$(tar -tvf "$dir/stdin.0")
 echo "$list" | grep -q '^drwx------ adguardhome/adguardhome .* var/lib/adguardhome/$' || fail "AdGuard's directory has no owner by name (the new system numbers its users differently) or lost its mode"
 echo "$list" | grep -q '^-rw------- 0/0 .* etc/hanoip/telegram.env$' || fail "the bot's secrets lost their mode"
-echo "$list" | grep -q '^-rw-r--r-- syncthing/syncthing .* var/lib/syncthing/.local/state/syncthing/config.xml$' || fail "Syncthing's files have no owner by name (the backup holds only numbers, and the new system's numbers differ)"
 ! echo "$list" | grep -q 'etc/passwd\|etc/shadow' || fail "an unrelated file was sent"
 tar -xOf "$dir/stdin.0" etc/hanoip/telegram.env | grep -q SECRET-TOKEN-VALUE || fail "the secret did not arrive intact"
 

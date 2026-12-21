@@ -1,3 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sat, 24 Oct 2026 15:12:37 +0000
+Subject: [PATCH] hanoip: dts: add the hanoip variants the server builds on
+
+Only the include chain of sm7150-motorola-hanoip-cam-tres.dts (the
+production U-Boot) and of kernel/mainline/dts/sm7150-motorola-hanoip-server.dts.
+---
+  .../sm7150-motorola-hanoip-audio-etapa0.dts   | 162 +++++++++++
+  .../sm7150-motorola-hanoip-audio-etapa1.dts   |  80 ++++++
+  .../sm7150-motorola-hanoip-audio-etapa12.dts  |  62 +++++
+  .../sm7150-motorola-hanoip-audio-etapa13.dts  |  24 ++
+  .../sm7150-motorola-hanoip-audio-etapa14.dts  |  19 ++
+  .../sm7150-motorola-hanoip-audio-etapa5.dts   |  36 +++
+  ...150-motorola-hanoip-battery-diagnostic.dts |  63 +++++
+  .../sm7150-motorola-hanoip-cam-etapa1.dts     |  20 ++
+  .../sm7150-motorola-hanoip-cam-s5k4h7.dts     | 139 ++++++++++
+  .../qcom/sm7150-motorola-hanoip-cam-tres.dts  | 246 ++++++++++++++++++
+  ...m7150-motorola-hanoip-clusteridle-test.dts |  29 ++
+  ...7150-motorola-hanoip-clusteridle-venus.dts |  25 ++
+  ...sm7150-motorola-hanoip-cpu8-diagnostic.dts |  14 +
+  ...150-motorola-hanoip-cpufreq-diagnostic.dts |   7 +
+  ...150-motorola-hanoip-cpuidle-diagnostic.dts |   7 +
+  ...torola-hanoip-cpuidle-local-diagnostic.dts |   7 +
+  .../sm7150-motorola-hanoip-diagnostic.dts     |  15 +
+  ...150-motorola-hanoip-display-diagnostic.dts |  45 +++
+  .../sm7150-motorola-hanoip-gpu-diagnostic.dts |  16 ++
+  .../sm7150-motorola-hanoip-pmos-audio.dts     |  13 +
+  .../sm7150-motorola-hanoip-pmos-audio2.dts    | 116 ++++++++
+  .../sm7150-motorola-hanoip-pmos-audio3.dts    |  22 ++
+  ...sm7150-motorola-hanoip-pmos-perif-batt.dts |  57 ++++
+  .../sm7150-motorola-hanoip-pmos-perif.dts     |  84 ++++++
+  .../qcom/sm7150-motorola-hanoip-pmos.dts      |  13 +
+  ...m7150-motorola-hanoip-touch-diagnostic.dts |   9 +
+  ...0-motorola-hanoip-ufs-local-diagnostic.dts |  15 +
+  ...sm7150-motorola-hanoip-wifi-diagnostic.dts |  59 ++++
+  28 files changed, 1404 insertions(+)
+
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa0.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa0.dts
 new file mode 100644
 index 00000000..f142f920
@@ -252,76 +290,6 @@ index 00000000..1f620584
 +		};
 +	};
 +};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa10.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa10.dts
-new file mode 100644
-index 00000000..9e462012
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa10.dts
-@@ -0,0 +1,25 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * ÁUDIO — ETAPA 10: clock CORRETO do macro RX.
-+ *
-+ * O sm7150.dtsi declara o rxmacro com os clocks do TX:
-+ *     clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK ...>,
-+ *              <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK ...>, ...
-+ * (idêntico ao txmacro — copiar/colar). O clock do macro RX é
-+ * LPASS_CLK_ID_RX_CORE_MCLK (59) / LPASS_CLK_ID_RX_CORE_NPL_MCLK (60); o vendor
-+ * usa "rx_core_clk"/"rx_npl_clk" nesse macro.
-+ *
-+ * Consequência esperada: sem o MCLK do RX, o master SoundWire RX sobe (as
-+ * chamadas retornam sucesso) mas o clock de áudio não existe, e o stream morre
-+ * logo depois de começar — exatamente o EIO de ~0,5 s medido.
-+ *
-+ * Base: etapa9 (audio-routing). Só muda o clock do rxmacro.
-+ */
-+#include "sm7150-motorola-hanoip-audio-etapa9.dts"
-+
-+&rxmacro {
-+	clocks = <&q6afecc LPASS_CLK_ID_RX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&q6afecc LPASS_CLK_ID_RX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&vamacro>;
-+};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa11.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa11.dts
-new file mode 100644
-index 00000000..d55fb7be
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa11.dts
-@@ -0,0 +1,33 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * ÁUDIO — ETAPA 11: voto de energia do DCODEC (o que o driver pula).
-+ *
-+ * Mecanismo (ver seção 15 do checkpoint): lpass_macro_pds_init() retorna NULL
-+ * quando o nó não tem power-domains, então os votos "macro" e "dcodec" nunca
-+ * vão ao ADSP. O firmware do ADSP tem exatamente LPASS_CORE_HW_MACRO_BLOCK e
-+ * LPASS_CORE_HW_DCODEC_BLOCK, e o clk_summary mostra LPASS_HW_DCODEC com
-+ * enable=0.
-+ *
-+ * Esta variante declara o clock "dcodec" nos dois macros (o driver já faz
-+ * devm_clk_get_optional(dev, "dcodec")), e o kernel desta rodada foi patchado
-+ * para habilitá-lo (clk_prepare_enable) no probe. Base: etapa10.
-+ */
-+#include "sm7150-motorola-hanoip-audio-etapa10.dts"
-+
-+&rxmacro {
-+	clocks = <&q6afecc LPASS_CLK_ID_RX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&q6afecc LPASS_CLK_ID_RX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&vamacro>;
-+	clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
-+};
-+
-+&txmacro {
-+	clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-+		 <&vamacro>;
-+	clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
-+};
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa12.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa12.dts
 new file mode 100644
 index 00000000..ee02def4
@@ -445,127 +413,6 @@ index 00000000..3b344abc
 +		     <GIC_SPI 500 IRQ_TYPE_LEVEL_HIGH>;
 +	interrupt-names = "core", "wakeup";
 +};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa2.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa2.dts
-new file mode 100644
-index 00000000..1c01f6ef
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa2.dts
-@@ -0,0 +1,41 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * ÁUDIO — ETAPA 2: reset REAL do codec (LPI GPIO24) + pinctrl estendido.
-+ *
-+ * Contexto medido:
-+ *   - etapa 0: o codec enumera (sdw:2/3) sem reset, mas fica UNATTACHED
-+ *   - etapa 1: com MFD e reset fictício, o probe estoura -110 na
-+ *     "Initialization not complete" — o attach do SoundWire só acontece depois
-+ *     de um reset de verdade (as IRQs do master marcavam 0 disparos)
-+ *   - para usar o LPI GPIO24 foi preciso estender o pinctrl sm7150-lpass-lpi
-+ *     de 14 para 32 pinos (o stock declara qcom,num-gpios = <0x20>).
-+ *
-+ * Esta variante depende de um KERNEL NOVO (pinctrl com 32 pinos). A U-Boot
-+ * sozinha não basta.
-+ *
-+ * Reset: LPI GPIO24, ativo em nível baixo (stock: func2 / output-high quando
-+ * ativo, output-low no sleep). Estado de pino "gpio" (índice 0 no driver) —
-+ * se o attach não acontecer, o próximo teste é mux explícito.
-+ */
-+#include <dt-bindings/gpio/gpio.h>
-+#include "sm7150-motorola-hanoip-audio-etapa1.dts"
-+
-+&lpass_tlmm {
-+	/* o hardware tem 32 pinos; o dtsi antigo declarava 14 */
-+	gpio-ranges = <&lpass_tlmm 0 0 32>;
-+
-+	wcd_reset_active: wcd-reset-active-state {
-+		pins = "gpio24";
-+		function = "gpio";
-+		drive-strength = <16>;
-+	};
-+};
-+
-+&wcd9370 {
-+	reset-gpios = <&lpass_tlmm 24 GPIO_ACTIVE_LOW>;
-+	pinctrl-0 = <&wcd_reset_active>;
-+	pinctrl-names = "default";
-+
-+	qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000
-+						  500000 500000 500000 500000>;
-+};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa3.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa3.dts
-new file mode 100644
-index 00000000..1cb2e84c
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa3.dts
-@@ -0,0 +1,22 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * ÁUDIO — ETAPA 3: corrige o tamanho do mapeamento do pinctrl LPI.
-+ *
-+ * Causa do Oops da etapa 2 (medida no dmesg):
-+ *   lpi_gpio_read -> lpi_gpio_get_direction -> gpiochip_add_data
-+ *   "Unable to handle kernel paging request at virtual address ..."
-+ * O dtsi declara reg = <0 0x62b52000 0 0xe000> — 14 páginas, uma por pino dos
-+ * 14 que o driver antigo conhecia. O pino 24 fica no offset 0x18000 e o driver
-+ * faz ioremap exatamente do tamanho do reg, então a leitura cai fora do
-+ * mapeamento.
-+ *
-+ * O stock declara qcom,num-gpios = <0x20> e qcom,lpi-offset-tbl com
-+ * 0x0, 0x1000, ..., 0x1f000 — ou seja, 32 pinos e 0x20000 de janela.
-+ * Aqui só estendemos a janela: o kernel novo (pinctrl com 32 pinos e nomes)
-+ * já conhece os pinos.
-+ */
-+#include "sm7150-motorola-hanoip-audio-etapa2.dts"
-+
-+&lpass_tlmm {
-+	reg = <0 0x62b52000 0 0x20000>;
-+};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa4.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa4.dts
-new file mode 100644
-index 00000000..882103e5
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa4.dts
-@@ -0,0 +1,40 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * ÁUDIO — ETAPA 4: reset do codec pelo MUX 2 do LPASS (o que o Android faz).
-+ *
-+ * Base do achado (fonte do vendor, pinctrl-slpi.c):
-+ *   - o driver SLPI escreve o INDICE da funcao no campo mux do pino
-+ *   - o enum do vendor e' GPIO=0, func1=1, func2=2, ...
-+ *   - no stock do hanoip, o pino 24 (reset do WCD) e' muxado em "func2" (=2)
-+ *     com output-high, e "func2" NAO e' o modo GPIO.
-+ * Conclusao: no Android o reset do codec nao e' um GPIO comum; ele e' roteado
-+ * por uma funcao alternativa do LPASS. Nas etapas 0..3 deixamos o pino em
-+ * "gpio" (mux 0), entao o codec nunca saia de reset e ficava UNATTACHED.
-+ *
-+ * O kernel desta variante tem, no driver sm7150-lpass-lpi, uma funcao
-+ * "wcd_rst" posicionada no INDICE 2 do pino 24 (mesmo truque que o mainline ja
-+ * usa nos pinos 1 e 5 para casar o valor de mux do vendor).
-+ *
-+ * janela de registradores: 0x20000 (32 pinos), como na etapa 3.
-+ */
-+#include "sm7150-motorola-hanoip-audio-etapa1.dts"
-+
-+&lpass_tlmm {
-+	reg = <0 0x62b52000 0 0x20000>;
-+	gpio-ranges = <&lpass_tlmm 0 0 32>;
-+
-+	wcd_reset_active: wcd-reset-active-state {
-+		pins = "gpio24";
-+		function = "wcd_rst";
-+		drive-strength = <16>;
-+	};
-+};
-+
-+&wcd9370 {
-+	reset-gpios = <&lpass_tlmm 24 GPIO_ACTIVE_LOW>;
-+	pinctrl-0 = <&wcd_reset_active>;
-+	pinctrl-names = "default";
-+
-+	qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000
-+						  500000 500000 500000 500000>;
-+};
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa5.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa5.dts
 new file mode 100644
 index 00000000..8e340493
@@ -608,148 +455,74 @@ index 00000000..8e340493
 +	qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000
 +						  500000 500000 500000 500000>;
 +};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa6.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa6.dts
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-battery-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-battery-diagnostic.dts
 new file mode 100644
-index 00000000..1e711b1f
+index 00000000..af127e6f
 --- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa6.dts
-@@ -0,0 +1,44 @@
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-battery-diagnostic.dts
+@@ -0,0 +1,63 @@
 +// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * ÁUDIO — ETAPA 6: arrays de portas do SoundWire com 6 entradas (tamanho real).
-+ *
-+ * Evidência (dmesg do etapa5):
-+ *   qcom-soundwire 62ed0000: din-ports (5) mismatch with controller (6)
-+ *   qcom-soundwire 62ef0000: dout-ports (5) mismatch with controller (6)
-+ * O dtsi upstream declara 5 portas; o hardware do hanoip reporta 6. O codec usa
-+ * as portas 1..5 (qcom,rx-port-mapping = <1 2 3 4 5> / tx <2 3 4 5>), e com
-+ * arrays de 5 entradas a porta 5 fica sem configuração — o que explica o
-+ * stream morrer (EIO) mesmo com hw_params retornando 0 em todos os DAIs.
-+ *
-+ * Aqui só estendemos os arrays para 6 entradas e casamos din/dout com o
-+ * hardware. Nada mais muda em relação à etapa5 (reset no LPI pino 6).
-+ */
-+#include "sm7150-motorola-hanoip-audio-etapa5.dts"
++#include "sm7150-motorola-hanoip-gpu-diagnostic.dts"
 +
-+&swr_tx {
-+	qcom,din-ports = <6>;
-+	qcom,dout-ports = <1>;
-+	qcom,ports-sinterval-low =	/bits/ 8 <0x01 0x03 0x03 0x03 0x03 0x03>;
-+	qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x00 0x00 0x00 0x00>;
-+	qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x00 0x00 0x00 0x00>;
-+	qcom,ports-hstart =		/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff>;
-+	qcom,ports-hstop =		/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff>;
-+	qcom,ports-word-length =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff>;
-+	qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff>;
-+	qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff>;
-+	qcom,ports-lane-control =	/bits/ 8 <0x01 0x01 0x01 0x01 0x01 0x01>;
-+};
++/* RAM diagnostic: battery telemetry and passive SMB5 monitoring only. */
++/ {
++	chosen {
++		bootargs = "earlycon=msm_geni_serial,0xa88000 console=ttyMSM0,115200n8 console=ttyGS0 console=ramoops loglevel=8 ignore_loglevel panic_on_oops=1 panic=5 pause_on_oops=5 pstore.backend=ramoops clk_ignore_unused consoleblank=0 vt.global_cursor_default=0";
++	};
 +
-+&swr_rx {
-+	qcom,din-ports = <1>;
-+	qcom,dout-ports = <6>;
-+	qcom,ports-sinterval-low =	/bits/ 8 <0x03 0x3f 0x1f 0x03 0x03 0x03>;
-+	qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x0b 0x01 0x01 0x01>;
-+	qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x0b 0x00 0x00 0x00>;
-+	qcom,ports-hstart =		/bits/ 8 <0xff 0x03 0xff 0xff 0xff 0xff>;
-+	qcom,ports-hstop =		/bits/ 8 <0xff 0x06 0xff 0xff 0xff 0xff>;
-+	qcom,ports-word-length =	/bits/ 8 <0x01 0x07 0x04 0xff 0xff 0xff>;
-+	qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0x00 0x01 0xff 0xff 0xff>;
-+	qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0x00 0x00>;
-+	qcom,ports-lane-control =	/bits/ 8 <0x01 0x00 0x00 0x00 0x00 0x00>;
-+};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa7.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa7.dts
-new file mode 100644
-index 00000000..10c6ddfc
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa7.dts
-@@ -0,0 +1,20 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * ÁUDIO — ETAPA 7: card SEM o link do alto-falante.
-+ *
-+ * Diagnóstico (log ASoC com dynamic debug):
-+ *   "ASoC: found 2 new BE paths" -> open BE Speaker Playback + open BE WCD Playback
-+ *   "close FE MultiMedia1"       -> o frontend fecha e o write volta EIO
-+ * O card conecta SEMPRE os dois backends (codec e alto-falante). O backend do
-+ * alto-falante (amp smart AW882xx) falha e derruba o stream inteiro — por isso
-+ * o teste com o mixer do alto-falante ligado funcionava e o do codec não.
-+ *
-+ * Aqui o link do alto-falante é REMOVIDO do card, deixando apenas o codec.
-+ * Isso isola mic/earpiece/fone. O alto-falante continua funcionando no PRE-GOLD
-+ * (onde o card não tem os links do codec).
-+ */
-+#include "sm7150-motorola-hanoip-audio-etapa5.dts"
-+
-+&{/sound} {
-+	/delete-node/ speaker-dai-link;
-+};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa8.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa8.dts
-new file mode 100644
-index 00000000..b5895d37
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa8.dts
-@@ -0,0 +1,22 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * ÁUDIO — ETAPA 8: canais do SoundWire do HANOIP (não do sweet).
-+ *
-+ * Origem dos valores: stock DT do hanoip, propriedade qcom,rx_swr_ch_map:
-+ *   9 10 13 11 12 14 15 16  (na ordem dos canais do escravo: hph_l, hph_r,
-+ *   clsh, comp_l, comp_r, lo, dsd_r, dsd_l — mesma ordem que o exemplo do
-+ *   binding qcom,wcd937x-sdw.yaml descreve).
-+ * O mainline espera esses canais em qcom,rx-channel-mapping (8 bytes). Até aqui
-+ * estávamos usando os valores do xiaomi-sweet (1 2 1 1 2 1 1 2), que são os
-+ * canais do master *daquela* placa — não os do hanoip. Com o mapa errado o
-+ * codec recebe dados em canais que não existem nele, o stream morre logo
-+ * depois de começar (EIO) e o DSP não reporta nada (bate com o medido).
-+ */
-+#include "sm7150-motorola-hanoip-audio-etapa7.dts"
-+
-+&swr_rx {
-+	wcd937x_rx: codec@0,4 {
-+		qcom,rx-port-mapping = <1 2 3 4 5>;
-+		qcom,rx-channel-mapping = /bits/ 8 <9 10 13 11 12 14 15 16>;
++	hanoip_battery: battery {
++		compatible = "simple-battery";
++		device-chemistry = "lithium-ion";
++		/* Observed Android BMS design values for the ATL 6000 mAh pack. */
++		voltage-min-design-microvolt = <3200000>;
++		voltage-max-design-microvolt = <4450000>;
++		charge-full-design-microamp-hours = <6174000>;
++		constant-charge-current-max-microamp = <3600000>;
 +	};
 +};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa9.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa9.dts
-new file mode 100644
-index 00000000..28f6b70a
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-audio-etapa9.dts
-@@ -0,0 +1,33 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * ÁUDIO — ETAPA 9: audio-routing no card (o que faltava para o DAPM fechar).
-+ *
-+ * Diagnóstico que levou aqui (medido):
-+ *   - durante um aplay, os 413 registradores do codec NÃO mudam (diff = 0),
-+ *     ou seja o codec nunca é energizado;
-+ *   - o dump do regmap é ao vivo (toggling EAR_RDAC muda 62 registradores),
-+ *     então o problema não é cache;
-+ *   - as rotas internas do wcd937x vão de "RX1/RX2/RX3" até as saídas
-+ *     (HPHL/HPHR/EAR), mas NADA liga o widget do AIF ("WCD AIF Playback") a
-+ *     RX1/RX2/RX3, nem o "WCD AIF Capture" aos ADC*_OUTPUT;
-+ *   - no sm8250-mtp (que funciona) o card declara `audio-routing` justamente
-+ *     para fechar esse caminho. O nosso card (audio2.dts) nunca teve.
-+ *
-+ * Aqui adicionamos o roteamento mínimo: playback (AIF -> RX1/2/3), captura
-+ * (ADC*_OUTPUT -> AIF Capture) e as alimentações de MIC BIAS.
-+ * Base: etapa7 (card só com o codec, sem o alto-falante).
-+ */
-+#include "sm7150-motorola-hanoip-audio-etapa7.dts"
 +
-+&{/sound} {
-+	audio-routing =
-+		"RX1", "WCD AIF Playback",
-+		"RX2", "WCD AIF Playback",
-+		"RX3", "WCD AIF Playback",
-+		"WCD AIF Capture", "ADC1_OUTPUT",
-+		"WCD AIF Capture", "ADC2_OUTPUT",
-+		"WCD AIF Capture", "ADC3_OUTPUT",
-+		"AMIC1", "MIC BIAS1",
-+		"AMIC2", "MIC BIAS2",
-+		"AMIC3", "MIC BIAS3";
++/* The U-Boot PM6150 include predates the mainline charger node/channels. */
++&pm6150_lsid0 {
++	pm6150_charger: charger@1000 {
++		reg = <0x1000>;
++		compatible = "motorola,hanoip-smb5-monitor";
++		io-channels = <&pm6150_adc ADC5_USB_IN_I>,
++			      <&pm6150_adc ADC5_USB_IN_V_16>;
++		io-channel-names = "usbin_i", "usbin_v";
++		monitored-battery = <&hanoip_battery>;
++		status = "okay";
++	};
++};
++
++&pm6150_adc {
++	channel@7 {
++		reg = <ADC5_USB_IN_I>;
++		qcom,pre-scaling = <1 1>;
++		label = "usb_in_i_uv";
++	};
++
++	channel@8 {
++		reg = <ADC5_USB_IN_V_16>;
++		qcom,pre-scaling = <1 16>;
++		label = "usb_in_v_div_16";
++	};
++};
++
++&pm6150_charger {
++	/* This diagnostic compatible skips all charger/Type-C setup writes. */
++	compatible = "motorola,hanoip-smb5-monitor";
++	monitored-battery = <&hanoip_battery>;
++	status = "okay";
++};
++
++&pm6150_qgauge {
++	monitored-battery = <&hanoip_battery>;
++	power-supplies = <&pm6150_charger>;
++	status = "okay";
++};
++
++&pm6150_qg_sdam {
++	read-only;
 +};
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-etapa1.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-etapa1.dts
 new file mode 100644
@@ -776,125 +549,6 @@ index 00000000..ae05c3c0
 +
 +&camss {
 +	status = "okay";
-+};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-etapa2.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-etapa2.dts
-new file mode 100644
-index 00000000..4cc105f1
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-etapa2.dts
-@@ -0,0 +1,82 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * CÂMERA — ETAPA 2: primeiro sensor, OV02B1B (traseira, profundidade).
-+ *
-+ * Base: cam-etapa1 (CAMSS validado com o TPG do CSID). Só este sensor é
-+ * declarado. Valores de docs/kernel/checkpoint-2026-10-28-camera.txt:
-+ *   CCI0 master1 0x3d, VIO L13A 1,8 V, AVDD gpio46 (2,8 V, divide com o
-+ *   S5K4H7), MCLK3 24 MHz (gpio16), reset gpio26 ativo-baixo,
-+ *   1 lane MIPI 660 Mbps (link 330 MHz) na lane física 0 do CSIPHY3.
-+ * Rails/MCLK/reset já validados na leitura de ID de 26/10
-+ * (work/cameras-20261026/step1-camid). Driver: work/cameras-20261028/ov02b10.
-+ */
-+#include <dt-bindings/clock/qcom,sm7150-camcc.h>
-+#include "sm7150-motorola-hanoip-cam-etapa1.dts"
-+
-+/ {
-+	cam_rear_aux_avdd: regulator-cam-rear-aux-avdd {
-+		compatible = "regulator-fixed";
-+		regulator-name = "cam_rear_depth_wide_avdd_2p8";
-+		regulator-min-microvolt = <2800000>;
-+		regulator-max-microvolt = <2800000>;
-+		gpio = <&tlmm 46 GPIO_ACTIVE_HIGH>;
-+		enable-active-high;
-+		startup-delay-us = <1000>;
-+		vin-supply = <&vreg_bob>;
-+	};
-+};
-+
-+&tlmm {
-+	cam_mclk3_default: cam-mclk3-default-state {
-+		pins = "gpio16";
-+		function = "cam_mclk";
-+		drive-strength = <2>;
-+		bias-disable;
-+	};
-+};
-+
-+&cci0 {
-+	status = "okay";
-+};
-+
-+&cci0_i2c1 {
-+	clock-frequency = <400000>;
-+
-+	ov02b1b: camera@3d {
-+		compatible = "ovti,ov02b10";
-+		reg = <0x3d>;
-+
-+		clocks = <&camcc CAMCC_MCLK3_CLK>;
-+		clock-names = "eclk";
-+		assigned-clocks = <&camcc CAMCC_MCLK3_CLK>;
-+		assigned-clock-rates = <24000000>;
-+
-+		dovdd-supply = <&vreg_l13a_1p8>;
-+		avdd-supply = <&cam_rear_aux_avdd>;
-+
-+		reset-gpios = <&tlmm 26 GPIO_ACTIVE_LOW>;
-+
-+		pinctrl-0 = <&cam_mclk3_default>;
-+		pinctrl-names = "default";
-+
-+		port {
-+			ov02b1b_ep: endpoint {
-+				data-lanes = <1>;
-+				link-frequencies = /bits/ 64 <330000000>;
-+				remote-endpoint = <&csiphy3_ep>;
-+			};
-+		};
-+	};
-+};
-+
-+&camss {
-+	ports {
-+		port@3 {
-+			csiphy3_ep: endpoint {
-+				clock-lanes = <7>;
-+				data-lanes = <0>;
-+				remote-endpoint = <&ov02b1b_ep>;
-+			};
-+		};
-+	};
-+};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-etapa3.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-etapa3.dts
-new file mode 100644
-index 00000000..8062409d
---- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-etapa3.dts
-@@ -0,0 +1,25 @@
-+// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * CÂMERA — ETAPA 3: etapa2 + alimentação dos CSIPHY.
-+ *
-+ * Etapa2 medida: o OV02B1B sobe (ID ok, link ao CSIPHY3), o stream liga sem
-+ * erro, mas nenhum frame chega e o CSIPHY lê versão 0x0. O camss caiu em
-+ * dummy para vdda-phy/vdda-pll, e no aparelho a L3C (1,2 V) estava com
-+ * use_count 0. O Android alimenta cada CSIPHY com mipi-csi-vdd = PM6150L L3
-+ * (L3C, 1,2 V) e refgen (qcom,refgen-regulator @ ff1000), mais o GDSC do Titan.
-+ */
-+#include "sm7150-motorola-hanoip-cam-etapa2.dts"
-+
-+&camss {
-+	vdda-phy-supply = <&refgen>;
-+	vdda-pll-supply = <&vreg_l3c_1p23>;
-+};
-+
-+/*
-+ * O refgen também serve o PHY do DSI (display), que hoje funciona só porque
-+ * o bootloader o deixou ligado (use_count 0 no mainline). Sem always-on, o
-+ * camss o desligaria ao fim do stream e poderia apagar a tela.
-+ */
-+&refgen {
-+	regulator-always-on;
 +};
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-s5k4h7.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-s5k4h7.dts
 new file mode 100644
@@ -1043,10 +697,10 @@ index 00000000..4773f58c
 +};
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-tres.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-tres.dts
 new file mode 100644
-index 00000000..1ba63bf9
+index 00000000..53c4c67c
 --- /dev/null
 +++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cam-tres.dts
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,246 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +/*
 + * CÂMERAS — três sensores no mesmo boot (29/10):
@@ -1233,31 +887,12 @@ index 00000000..1ba63bf9
 +#include <dt-bindings/iio/qcom,spmi-vadc.h>
 +
 +/*
-+ * The two PMIC thermistors, through the ADC-TMs. The 4.14 tree read them on channel 0x50 (quiet-therm-adc: PM6150 AMUX_THM4)
-+ * and 0x55 (nvm-therm-adc: PM6150L GPIO4, its pin gpio10 in high impedance). The thermal zone names are the ones that
-+ * hanoip-status and the dashboard read. The conversion is the driver's 100k NTC table: not calibrated on this phone yet,
-+ * and the nvm channel is not confirmed on hardware (the 4.14 numbers are the only evidence).
++ * The case thermistor, through the ADC-TM of the PM6150L: channel 0x55 (GPIO4, its pin gpio10 in high impedance). The stock tree
++ * feeds both of its zones, quiet_therm and nvm-therm-adc, from it; Linux binds one zone to an ADC-TM channel, so two channels read
++ * the same input. The stock quiet-therm-adc zone (PM6150 AMUX_THM4, 0x50) has nothing wired on this board: it reads -40 °C
++ * (issue #60). The zone names are the ones that hanoip-status and the dashboard read. The conversion is the driver's 100k NTC
++ * table: not calibrated on this phone yet.
 + */
-+&pm6150_adc {
-+	channel@50 {
-+		reg = <ADC5_AMUX_THM4_100K_PU>;
-+		label = "quiet_therm";
-+		qcom,ratiometric;
-+		qcom,hw-settle-time = <200>;
-+	};
-+};
-+
-+&pm6150_adc_tm {
-+	status = "okay";
-+
-+	quiet-therm@0 {
-+		reg = <0>;
-+		io-channels = <&pm6150_adc ADC5_AMUX_THM4_100K_PU>;
-+		qcom,ratiometric;
-+		qcom,hw-settle-time-us = <200>;
-+	};
-+};
-+
 +&pm6150l_gpios {
 +	nvm_therm_default: nvm-therm-default {
 +		pins = "gpio10";
@@ -1286,6 +921,13 @@ index 00000000..1ba63bf9
 +		qcom,ratiometric;
 +		qcom,hw-settle-time-us = <200>;
 +	};
++
++	quiet-therm@1 {
++		reg = <1>;
++		io-channels = <&pm6150l_adc ADC5_GPIO4_100K_PU>;
++		qcom,ratiometric;
++		qcom,hw-settle-time-us = <200>;
++	};
 +};
 +
 +/ {
@@ -1293,7 +935,7 @@ index 00000000..1ba63bf9
 +		quiet_therm {
 +			polling-delay-passive = <0>;
 +			polling-delay = <0>;
-+			thermal-sensors = <&pm6150_adc_tm 0>;
++			thermal-sensors = <&pm6150l_adc_tm 1>;
 +			trips {};
 +		};
 +
@@ -1371,6 +1013,328 @@ index 00000000..4940cc4f
 +	firmware-name = "qcom/sm7150/motorola/hanoip/venus.mdt";
 +	status = "okay";
 +};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpu8-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpu8-diagnostic.dts
+new file mode 100644
+index 00000000..3c05b777
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpu8-diagnostic.dts
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-wifi-diagnostic.dts"
++
++/*
++ * Boot all eight CPUs. With maxcpus=6 the Cortex-A76 cores could not be
++ * onlined later: the system capabilities were finalized on the A55 cluster
++ * alone and CPU6 was refused ("Detected conflict for capability 80
++ * (Spectre-v2)"). idle=poll is dropped as well; arm64 does not know it.
++ */
++/ {
++	chosen {
++		bootargs = "earlycon=msm_geni_serial,0xa88000 console=ttyMSM0,115200n8 console=ttyGS0 console=ramoops console=tty1 loglevel=8 ignore_loglevel panic_on_oops=1 panic=5 pause_on_oops=5 pstore.backend=ramoops clk_ignore_unused consoleblank=0 vt.global_cursor_default=0";
++	};
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpufreq-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpufreq-diagnostic.dts
+new file mode 100644
+index 00000000..e4d3a21b
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpufreq-diagnostic.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-touch-diagnostic.dts"
++
++/* One-variable RAM test: CPUfreq on; idle, CPU count and display unchanged. */
++&{/chosen} {
++	bootargs = "earlycon=msm_geni_serial,0xa88000 console=ttyMSM0,115200n8 console=ttyGS0 console=ramoops console=tty1 loglevel=8 ignore_loglevel panic_on_oops=1 panic=5 pause_on_oops=5 pstore.backend=ramoops clk_ignore_unused consoleblank=0 vt.global_cursor_default=0 maxcpus=6 cpuidle.off=1 idle=poll";
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpuidle-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpuidle-diagnostic.dts
+new file mode 100644
+index 00000000..5cef1df3
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpuidle-diagnostic.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-cpufreq-diagnostic.dts"
++
++/* RAM test: CPUfreq baseline, enabling only the existing PSCI idle states. */
++&{/chosen} {
++	bootargs = "earlycon=msm_geni_serial,0xa88000 console=ttyMSM0,115200n8 console=ttyGS0 console=ramoops console=tty1 loglevel=8 ignore_loglevel panic_on_oops=1 panic=5 pause_on_oops=5 pstore.backend=ramoops clk_ignore_unused consoleblank=0 vt.global_cursor_default=0 maxcpus=6 idle=poll";
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpuidle-local-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpuidle-local-diagnostic.dts
+new file mode 100644
+index 00000000..3ea4dd03
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-cpuidle-local-diagnostic.dts
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-cpuidle-diagnostic.dts"
++
++/* Isolate per-CPU power collapse; no L3/CX/AOSS domain collapse in this test. */
++&cluster_pd {
++	/delete-property/ domain-idle-states;
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-diagnostic.dts
+new file mode 100644
+index 00000000..2e9ae22e
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-diagnostic.dts
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip.dts"
++
++/* This DTB is also handed to Linux. Keep internal storage unavailable. */
++&ufs_mem_hc {
++	status = "disabled";
++};
++
++&ufs_mem_phy {
++	status = "disabled";
++};
++
++&ice {
++	status = "disabled";
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-display-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-display-diagnostic.dts
+new file mode 100644
+index 00000000..42912a03
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-display-diagnostic.dts
+@@ -0,0 +1,45 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-diagnostic.dts"
++
++/* Volatile display test: UFS stays disabled; panel is loaded over USB. */
++&mdss {
++	status = "okay";
++	memory-region = <&cont_splash_mem>;
++	/* The core BCR reset reboots this board during firmware handoff. */
++	/delete-property/ resets;
++};
++
++&dispcc {
++	status = "okay";
++};
++
++&mdss_dsi0 {
++	status = "okay";
++};
++
++&mdss_dsi0_phy {
++	status = "okay";
++};
++
++&gpu {
++	status = "disabled";
++};
++
++&panel {
++	backlight = <&pm6150l_wled>;
++};
++
++&pm6150l_lcdb {
++	status = "okay";
++};
++
++&pm6150l_wled {
++	status = "okay";
++	/delete-property/ qcom,num-strings;
++	qcom,enabled-strings = <0 1 2>;
++	qcom,current-limit-microamp = <25000>;
++	qcom,current-boost-limit = <1400>;
++	qcom,ovp-millivolt = <26500>;
++	default-brightness = <512>;
++	max-brightness = <4095>;
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-gpu-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-gpu-diagnostic.dts
+new file mode 100644
+index 00000000..4f58ef52
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-gpu-diagnostic.dts
+@@ -0,0 +1,16 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-cpu8-diagnostic.dts"
++
++/*
++ * Enable the Adreno 618 that the display bring-up kept disabled. SQE/GMU
++ * firmware comes from linux-firmware; the zap shader is the device-signed
++ * one on the modem partition (linked by load-wifi from modem_a, mounted
++ * read-only). The speed-bin fuse (0xa7) selects 800..180 MHz.
++ */
++&gpu {
++	status = "okay";
++
++	zap-shader {
++		firmware-name = "qcom/sm7150/motorola/hanoip/a615_zap.mdt";
++	};
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-audio.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-audio.dts
+new file mode 100644
+index 00000000..6f99752f
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-audio.dts
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-pmos.dts"
++
++/*
++ * Audio bring-up, phase 1: start the ADSP (LPASS) with the hanoip
++ * firmware read from modem_a. The APR services (q6core, q6afe with the
++ * LPASS clocks, q6asm, q6adm/routing) come from sm7150.dtsi; no sound card
++ * or amplifier is enabled yet.
++ */
++&remoteproc_adsp {
++	firmware-name = "qcom/sm7150/motorola/hanoip/adsp.mdt";
++	status = "okay";
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-audio2.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-audio2.dts
+new file mode 100644
+index 00000000..50c4ea14
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-audio2.dts
+@@ -0,0 +1,116 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include <dt-bindings/sound/qcom,q6asm.h>
++#include "sm7150-motorola-hanoip-pmos-audio.dts"
++
++/*
++ * Audio bring-up, phase 2: a sound card with MultiMedia1 routed to the
++ * speaker I2S (SECONDARY_MI2S_RX on vendor LPI gpio8-11).
++ * No codec yet: the aw882xx amplifier stays off, so this only proves the
++ * path through the ADSP. Vendor format: 48 kHz, S16_LE, mono, playback on
++ * data line 0 and amplifier feedback on line 1.
++ */
++/ {
++	/*
++	 * Placeholder codec for phase 2: qcom_snd_parse_of() only makes a
++	 * link a DPCM backend when it has both platform and codec. Touches no
++	 * hardware; replaced by the aw882xx amplifier in phase 3.
++	 */
++	speaker_dummy_codec: audio-codec-dummy {
++		compatible = "linux,spdif-dit";
++		#sound-dai-cells = <0>;
++	};
++
++	sound {
++		compatible = "qcom,sm8250-sndcard";
++		model = "Motorola Moto G60";
++		pinctrl-0 = <&hanoip_sec_mi2s_active>;
++		pinctrl-names = "default";
++
++		mm1-dai-link {
++			link-name = "MultiMedia1";
++
++			cpu {
++				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
++			};
++		};
++
++		speaker-dai-link {
++			link-name = "Speaker Playback";
++
++			cpu {
++				sound-dai = <&q6afedai SECONDARY_MI2S_RX>;
++			};
++
++			platform {
++				sound-dai = <&q6routing>;
++			};
++
++			codec {
++				sound-dai = <&speaker_dummy_codec>;
++			};
++		};
++	};
++};
++
++&q6asmdai {
++	dai@0 {
++		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
++	};
++};
++
++&q6afedai {
++	dai@18 {
++		reg = <SECONDARY_MI2S_RX>;
++		qcom,sd-lines = <0>;
++	};
++};
++
++/*
++ * The speaker I2S pins are vendor LPI gpio8-11, in the SSC part of the LPI
++ * TLMM below &lpass_tlmm (which starts at vendor gpio18). Only their four
++ * register blocks are mapped.
++ */
++&soc {
++	lpass_tlmm_ssc: pinctrl@62b48000 {
++		compatible = "qcom,sm7150-lpass-lpi-ssc-pinctrl";
++		reg = <0 0x62b48000 0 0x4000>;
++
++		clocks = <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++		clock-names = "core";
++
++		gpio-controller;
++		#gpio-cells = <2>;
++		gpio-ranges = <&lpass_tlmm_ssc 0 0 4>;
++
++		hanoip_sec_mi2s_active: sec-mi2s-active-state {
++			sclk-pins {
++				pins = "ssc_gpio8";
++				function = "sec_mi2s_sclk";
++				drive-strength = <16>;
++				bias-bus-hold;
++			};
++
++			ws-pins {
++				pins = "ssc_gpio9";
++				function = "sec_mi2s_ws";
++				drive-strength = <16>;
++				bias-bus-hold;
++			};
++
++			data0-pins {
++				pins = "ssc_gpio10";
++				function = "sec_mi2s_data0";
++				drive-strength = <16>;
++				bias-bus-hold;
++			};
++
++			data1-pins {
++				pins = "ssc_gpio11";
++				function = "sec_mi2s_data1";
++				drive-strength = <16>;
++				bias-disable;
++				input-enable;
++			};
++		};
++	};
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-audio3.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-audio3.dts
+new file mode 100644
+index 00000000..f759e3d9
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-audio3.dts
+@@ -0,0 +1,22 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-pmos-audio2.dts"
++
++/*
++ * Audio bring-up, phase 3: the Awinic AW882xx speaker amplifier on I2C2
++ * (SE 0x888000, address 0x34), reset on TLMM GPIO43 as in the vendor tree,
++ * replacing the phase 2 placeholder codec on the speaker link. The driver
++ * keeps the amplifier muted and powered down until playback and starts
++ * attenuated (snd-soc-aw882xx attenuation_db, default 18 dB).
++ */
++&i2c2 {
++	speaker_amp: audio-codec@34 {
++		compatible = "awinic,aw882xx";
++		reg = <0x34>;
++		reset-gpios = <&tlmm 43 GPIO_ACTIVE_LOW>;
++		#sound-dai-cells = <0>;
++	};
++};
++
++&{/sound/speaker-dai-link/codec} {
++	sound-dai = <&speaker_amp>;
++};
 diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-perif-batt.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-perif-batt.dts
 new file mode 100644
 index 00000000..99bb250a
@@ -1434,160 +1398,213 @@ index 00000000..99bb250a
 +			       <3711100 10>, <3682200 5>,
 +			       <3400000 0>;
 +};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-rescue-test.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-rescue-test.dts
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-perif.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-perif.dts
 new file mode 100644
-index 00000000..a5bfd741
+index 00000000..f12eceec
 --- /dev/null
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-rescue-test.dts
-@@ -0,0 +1,26 @@
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos-perif.dts
+@@ -0,0 +1,84 @@
 +// SPDX-License-Identifier: BSD-3-Clause
-+/*
-+ * Variante de RESGATE: mesmo DT da clusteridle-test, mas com dois servicos
-+ * mascarados no boot, para isolar um travamento observado em 28/10 09:35.
-+ *
-+ * Sintoma: o initramfs monta a raiz, o systemd inicia e a tela para em
-+ *   "systemd[1]: System time advanced to timestamp on /var/lib/systemd/timesync/..."
-+ * sem USB (nem usb0, nem console gadget) e sem continuar o boot.
-+ *
-+ * Suspeitos (ambos introduzidos por mim horas antes):
-+ *   1. hanoip-rtc.service  -> faz `date -s` para +11 anos durante o boot
-+ *                             (ordered Before=time-set.target, DefaultDependencies=no)
-+ *   2. hanoip-ssc.service  -> Type=oneshot que espera o ADSP subir; depois do
-+ *                             suspend o ADSP ficou 'crashed' e ele pode ficar
-+ *                             preso nos retries
-+ *
-+ * Este DT so acrescenta systemd.mask=... ao bootargs. Serve para entrar no
-+ * sistema e consertar; nao e' para uso normal.
-+ */
-+#include "sm7150-motorola-hanoip-clusteridle-test.dts"
++#include <dt-bindings/interrupt-controller/irq.h>
++#include "sm7150-motorola-hanoip-pmos-audio3.dts"
 +
-+/ {
-+	chosen {
-+		bootargs = "earlycon=msm_geni_serial,0xa88000 console=ttyMSM0,115200n8 console=ttyGS0 console=ramoops console=tty1 loglevel=8 ignore_loglevel panic_on_oops=1 panic=5 pause_on_oops=5 pstore.backend=ramoops clk_ignore_unused consoleblank=0 vt.global_cursor_default=0 systemd.mask=hanoip-rtc.service systemd.mask=hanoip-ssc.service";
++/*
++ * Peripherals on top of the audio DT: vibrator, both flash LED channels
++ * and the NFC controller, as described by the vendor tree.
++ */
++
++/* LDO vibrator; the vendor runs it at 3.0 V without overdrive. */
++&pm6150_vib {
++	qcom,vib-max-microvolt = <3000000>;
++	status = "okay";
++};
++
++/*
++ * Channel 1 is the rear flash (vendor flash_0, up to 1150 mA) and channel 2
++ * the front one (flash_1, up to 600 mA); torch is 500 mA max on both. Keep
++ * them as separate LEDs, the rear one first so the Plasma flashlight (it
++ * looks for *:flash) picks it, and stay well below the vendor limits.
++ */
++&pm6150l_flash {
++	led-1 {
++		led-sources = <1>;
++		led-max-microamp = <150000>;
++	};
++
++	led-2 {
++		function = LED_FUNCTION_FLASH;
++		function-enumerator = <1>;
++		color = <LED_COLOR_ID_WHITE>;
++		led-sources = <2>;
++		led-max-microamp = <100000>;
++		flash-max-microamp = <500000>;
++		flash-max-timeout-us = <1280000>;
 +	};
 +};
-diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip.dts
-old mode 100644
-new mode 100755
-index 3161c8bd..9834e57f
---- a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip.dts
-+++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip.dts
-@@ -54,7 +54,16 @@
- 		ranges;
- 
- 		stdout-path = "serial0:115200n8";
--		bootargs = "earlycon=msm_geni_serial,0xa88000 console=ttyMSM0,115200n8 console=ttyGS0 console=ramoops console=tty1 loglevel=8 ignore_loglevel panic_on_oops=1 panic=5 pause_on_oops=5 pstore.backend=ramoops clk_ignore_unused consoleblank=0 vt.global_cursor_default=0 maxcpus=6 cpuidle.off=1 cpufreq.off=1 idle=poll";
-+		/*
-+		 * NAO reintroduzir maxcpus=6 nem cpuidle.off=1/cpufreq.off=1/idle=poll
-+		 * aqui. Com maxcpus=6 o kernel fecha as capacidades do sistema com os
-+		 * A55 e depois RECUSA o CPU6 ("Detected conflict for capability 80
-+		 * (Spectre-v2)"); cpuidle.off/cpufreq.off desligam justamente o que se
-+		 * quer; e idle=poll nao existe em arm64. No historico isso limitou o
-+		 * aparelho a 6 nucleos por semanas. Os 8 nucleos e o cpufreq nos dois
-+		 * clusters foram validados em 25/10 e de novo em 28/10.
-+		 */
-+		bootargs = "earlycon=msm_geni_serial,0xa88000 console=ttyMSM0,115200n8 console=ttyGS0 console=ramoops console=tty1 loglevel=8 ignore_loglevel panic_on_oops=1 panic=5 pause_on_oops=5 pstore.backend=ramoops clk_ignore_unused consoleblank=0 vt.global_cursor_default=0";
- 
- 		framebuffer@9c000000 {
- 			compatible = "simple-framebuffer";
-@@ -584,6 +593,19 @@
- 
- &pm6150_rtc {
- 	status = "okay";
 +
-+	/*
-+	 * O driver calcula time = contador_cru + offset, e o offset vem de uma
-+	 * celula nvmem que este DT nao declara (nem ha a alternativa
-+	 * qcom,uefi-rtc-info). Resultado medido em 28/10: read_time devolvia
-+	 * 1974-08-15 (o contador cru do PMIC, ~19.066 dias atras) e set_time
-+	 * falhava com -ENODEV, entao o RTC nunca acertava.
-+	 *
-+	 * allow-set-time faz o driver escrever o contador do PMIC direto. Com
-+	 * isso "hwclock -w" grava a hora certa de forma permanente (a PMIC
-+	 * mantem o contador) e o relogio nao volta para 1974 a cada boot.
-+	 */
-+	allow-set-time;
- };
- 
- &pm6150_typec {
-@@ -594,13 +616,35 @@
- 	connector {
- 		compatible = "usb-c-connector";
- 
--		power-role = "source";
-+		/*
-+		 * A telefone e' SINK: ele RECEBE energia (carrega), e o TCPM do
-+		 * kernel negocia PD.
-+		 *
-+		 * Com power-role = "source" (valor que veio do port de referencia
-+		 * do Xiaomi) o TCPM registrava a porta como FONTE PD: apresentava
-+		 * Rp/VCONN na linha CC e um carregador USB-C nunca ligava o VBUS.
-+		 * Medido com carregador de 100 W: APSD_STATUS = 0x00, ONLINE = 0,
-+		 * nada de carga; o aparelho so carregava quando o ABL ja tinha
-+		 * estabelecido o VBUS antes do kernel subir.
-+		 *
-+		 * "sink" sozinho nao serve: o TCPM falha no probe com -EINVAL sem
-+		 * sink-pdos. Entao: papel dual (a porta registra) com sink-pdos
-+		 * contendo APENAS 5 V. Sem PDO de 9/12 V o VBUS nunca sobe acima de
-+		 * 5 V -- e' a escolha conservadora de proposito.
-+		 */
-+		power-role = "dual";
- 		data-role = "dual";
- 		self-powered;
- 
-+		/* 5 W = 5 V * 1 A, o mesmo teto de entrada que o driver programa. */
-+		op-sink-microwatt = <5000000>;
++/*
++ * Notification LED: one white LED on TRILED sink 1 (LPG channel 1, the
++ * vendor "charging" LED). Sinks 2 and 3 light nothing on their own.
++ */
++&pm6150l_lpg {
++	status = "okay";
 +
- 		source-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_DUAL_ROLE |
- 			       PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>;
- 
-+		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_DUAL_ROLE |
-+			     PDO_FIXED_USB_COMM | PDO_FIXED_DATA_SWAP)>;
++	led@1 {
++		reg = <1>;
++		color = <LED_COLOR_ID_WHITE>;
++		function = LED_FUNCTION_STATUS;
++	};
++};
 +
- 		ports {
- 			#address-cells = <1>;
- 			#size-cells = <0>;
-@@ -845,7 +889,22 @@
- };
- 
- &usb_1_dwc3 {
--	dr_mode = "peripheral";
-+	/*
-+	 * OTG: o controlador passa a poder ser HOST, nao so' device.
-+	 *
-+	 * Quem decide o papel a cada plugue e' o TCPM, olhando as linhas CC:
-+	 * periferico (Rd) -> somos source/host (xHCI carrega, UDC some, o
-+	 * regulador pm6150_vbus e' habilitado pelo proprio TCPM e 5 V saem
-+	 * pela porta); PC (Rp) -> somos sink/device (gadget sobe como hoje).
-+	 *
-+	 * Sem "role-switch-default-mode" o padrao do dwc3, verificado em
-+	 * drivers/usb/dwc3/drd.c, e' PERIPHERAL: no boot sem cabo o aparelho
-+	 * continua sendo dispositivo e o SSH por USB segue funcionando.
-+	 * Espelha o sm7150-google-sunfish.dts, que e' o mesmo SoC e o mesmo
-+	 * PMIC com OTG funcionando.
-+	 */
-+	dr_mode = "otg";
-+	usb-role-switch;
- 	maximum-speed = "high-speed";
- 	phys = <&usb_1_hsphy>;
- 	phy-names = "usb2-phy";
-diff --git a/dts/upstream/src/arm64/qcom/sm7150.dtsi b/dts/upstream/src/arm64/qcom/sm7150.dtsi
-index bb447a4f..da29fe02 100644
---- a/dts/upstream/src/arm64/qcom/sm7150.dtsi
-+++ b/dts/upstream/src/arm64/qcom/sm7150.dtsi
-@@ -643,7 +643,14 @@
- 	};
- 
- 	pmu-a76 {
--		compatible = "arm,cortex-a78-pmu";
-+		/*
-+		 * A76, não A78: o nó se chama pmu-a76 e o cluster é Cortex-A76
-+		 * (Kryo 470 Gold). O compatible estava "arm,cortex-a78-pmu",
-+		 * herdado do fork. Funcionalmente o init é o mesmo
-+		 * (PMUV3_INIT_SIMPLE nos dois), mas o nome do PMU registrado sai
-+		 * errado (armv8_cortex_a78) e confunde qualquer análise de perf.
-+		 */
-+		compatible = "arm,cortex-a76-pmu";
- 		interrupts = <GIC_PPI 7 IRQ_TYPE_LEVEL_LOW>;
- 	};
- 
++/* NXP PN54x (vendor qcom,nq-nci): IRQ GPIO37, VEN GPIO12, firmware GPIO36. */
++&i2c2 {
++	nfc@28 {
++		compatible = "nxp,nxp-nci-i2c";
++		reg = <0x28>;
++
++		interrupt-parent = <&tlmm>;
++		interrupts = <37 IRQ_TYPE_EDGE_RISING>;
++
++		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
++		firmware-gpios = <&tlmm 36 GPIO_ACTIVE_HIGH>;
++
++		pinctrl-0 = <&nfc_int_active>, <&nfc_enable_active>;
++		pinctrl-names = "default";
++	};
++};
++
++&tlmm {
++	nfc_int_active: nfc-int-active-state {
++		pins = "gpio37";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-down;
++	};
++
++	nfc_enable_active: nfc-enable-active-state {
++		pins = "gpio12", "gpio36";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos.dts
+new file mode 100644
+index 00000000..a19e4440
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-pmos.dts
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-battery-diagnostic.dts"
++
++/*
++ * pmOS on the super tail: same hardware as the battery telemetry variant.
++ * The ILI7807S is a TDDI whose touch firmware lives in IRAM and is lost when
++ * the panel powers off, so the touch follows the panel and reloads it.
++ */
++&spi6 {
++	touchscreen@0 {
++		panel = <&panel>;
++	};
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-touch-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-touch-diagnostic.dts
+new file mode 100644
+index 00000000..f4cd043e
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-touch-diagnostic.dts
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-display-diagnostic.dts"
++
++&spi6 {
++	touchscreen@0 {
++		/* The downstream driver requests falling edges, despite its old DT. */
++		interrupts-extended = <&tlmm 9 IRQ_TYPE_EDGE_FALLING>;
++	};
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-ufs-local-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-ufs-local-diagnostic.dts
+new file mode 100644
+index 00000000..b77e4178
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-ufs-local-diagnostic.dts
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include "sm7150-motorola-hanoip-cpuidle-local-diagnostic.dts"
++
++/*
++ * Everything from the local CPUidle baseline plus UFS. Drivers are modules;
++ * /init does not load or mount storage. The base node keeps the required
++ * iommus = <&apps_smmu 0x300 0x0>.
++ */
++&ufs_mem_hc {
++	status = "okay";
++};
++
++&ufs_mem_phy {
++	status = "okay";
++};
+diff --git a/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-wifi-diagnostic.dts b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-wifi-diagnostic.dts
+new file mode 100644
+index 00000000..2728173f
+--- /dev/null
++++ b/dts/upstream/src/arm64/qcom/sm7150-motorola-hanoip-wifi-diagnostic.dts
+@@ -0,0 +1,59 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#include <dt-bindings/firmware/qcom,scm.h>
++#include "sm7150-motorola-hanoip-ufs-local-diagnostic.dts"
++
++/*
++ * Wi-Fi bring-up: start the modem (it hosts the WCN3990 WLAN firmware) and
++ * give rmtfs a fixed buffer. Android allocates rmtfs dynamically; this range
++ * is plain RAM there (outside removed_region and every firmware carve-out).
++ * rmtfs runs file-backed and read-only (-o /run/efs -r): EFS never touches UFS.
++ */
++&reserved_memory {
++	rmtfs_mem: memory@9a000000 {
++		compatible = "qcom,rmtfs-mem";
++		reg = <0x0 0x9a000000 0x0 0x202000>;
++		no-map;
++
++		qcom,client-id = <1>;
++		qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
++		qcom,use-guard-pages;
++	};
++};
++
++&remoteproc_mpss {
++	firmware-name = "qcom/sm7150/motorola/hanoip/modem.mdt";
++	status = "okay";
++};
++
++/*
++ * As on Android (ipa_fws loaded by the AP), the AP loads the IPA GSI
++ * firmware from the modem partition before the modem starts. Without IPA
++ * the modem aborted ~1.5 s after boot (EX:kernel tmr_slave1), with or
++ * without ath10k loaded.
++ */
++&ipa {
++	qcom,gsi-loader = "self";
++	memory-region = <&ipa_fw_mem>;
++	firmware-name = "qcom/sm7150/motorola/hanoip/ipa_fws.mdt";
++	status = "okay";
++};
++
++/*
++ * The WCN3990 copy-engine interrupts are pulses: Android configures them as
++ * edge. Declared level-high, no CE interrupt ever reached the CPU (HTC ready
++ * only arrived by polling and the HTT connect timed out).
++ */
++&wifi {
++	interrupts = <GIC_SPI 414 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 415 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 416 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 417 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 418 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 419 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 420 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 421 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 422 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 423 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 424 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 425 IRQ_TYPE_EDGE_RISING>;
++};

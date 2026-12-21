@@ -37,12 +37,12 @@ its data on the Tailscale address only, port 8080:
 - The live figures (CPU and its clocks, GPU, RAM, battery, power, body and the temperatures, the network rates, uptime,
   zram, OOM kills, watchdog) are read from the files on each request, at most 0.9 s old: a fresh answer every second. CPU
   and network rates are deltas between two samples, so the first answer after start has them null.
-- Ping, services, the NAS disk and its scrub, Wi-Fi, Tailscale, the boot slot and the `/status` text come from
+- Ping, services, Wi-Fi, Tailscale, the boot slot and the `/status` text come from
   `hanoip-status` and the commands, at most every 10 s (`slow_at` in the JSON is when they were read). A request never
   waits for them after the first one; it gets the last result, and a refresh runs in the background only while a page asks.
 - `/api/status` is the JSON: the `/status` text, system (uptime, reboots, OOM kills, RAM, zram), boot (slot from the ABL,
-  and whether it is marked successful), storage (the NAS disk and its last scrub), network (Wi-Fi, Ethernet (`network.ethernet.up`,
-  the rule of `hanoip-ethernet-wifi`), Tailscale, Samba on the tailnet), services, watchdog and versions (kernel and the package's pkgrel).
+  and whether it is marked successful), storage (the flash and the last backup), network (Wi-Fi, Ethernet (`network.ethernet.up`,
+  the rule of `hanoip-ethernet-wifi`), Tailscale), services, watchdog and versions (kernel and the package's pkgrel).
 - A field that cannot be read is `null` and the page shows `n/a`; nothing is approximated.
 - The address is read at start (`tailscale ip -4`), so nothing about it is written in the repo.
 - `hanoip-dashboard --data` prints the same JSON once, on the phone, for a check.
@@ -51,7 +51,7 @@ What the page shows: a health ring with six checks (SSH, the bot, Wi-Fi, Tailsca
 process killed for lack of memory), rings for the battery and the RAM, charts for the power draw, the CPU, the
 temperatures, the ping, the network and the watchdog, bars for zram and the disks, the A/B slot, the services, and the
 raw `/status` text. The charts hold only what the open page has seen, up to an hour; a reload starts them again. It warns
-below 20 % of battery and from 85 % of RAM or of the NAS disk. One column on a phone, a 12-column grid from 960 px, light
+below 20 % of battery and from 85 % of RAM or of the internal storage. One column on a phone, a 12-column grid from 960 px, light
 and dark.
 
 The first request after the service starts waits for the first slow collection (over 6 s); after that an answer takes a
@@ -65,7 +65,7 @@ on the phone was checked by hand; the data and the access were checked by `scrip
 ## Services
 
 The device package's mainline subpackage (`device-motorola-hanoip-mainline`) installs the units, and its preset
-(`hanoip.preset`) enables them. Each one that needs restored data or the NAS disk waits for it with a unit condition, so
+(`hanoip.preset`) enables them. Each one that needs restored data waits for it with a unit condition, so
 a boot without them is still a clean boot.
 
 | Service | What it does | Check |
@@ -81,14 +81,13 @@ a boot without them is still a clean boot.
 | `hanoip-dashboard` | The status page above | `curl` to its tailnet address, port 8080 |
 | `hanoip-screen-off` | Keeps the screen off (see "The screen") | the screen stays dark |
 | `systemd-timesyncd` | The clock (chrony is not used on Duranium) | `timedatectl` |
-| zram | A zstd swap, the mainline `postmarketos-zram-swap` | `swapon --show` |
+| zram | An lz4 swap (zstd before `pkgrel 76`), the mainline `postmarketos-zram-swap` | `swapon --show` |
 | `adguardhome` | DNS for the LAN at `$HANOIP_DNS_IP` and on loopback; it runs only while the cable carries that address, see "AdGuard Home" | `nslookup example.com $HANOIP_DNS_IP` from a LAN client, with the cable in |
 | `hanoip-adguard-cable` | Runs `adguardhome` only while `eth0` carries `$HANOIP_DNS_IP`; checked every 5 s | `systemctl status hanoip-adguard-cable` |
 | `hanoip-adguard-admin.socket` | The AdGuard admin page on `$HANOIP_TAILNET_IP:3000`, tailnet only | `curl` to the tailnet address, port 3000, from a tailnet client |
 | `hanoip-dns-guard.timer` | Every minute: AdGuard on DNS-over-TLS while it answers, plain 1.1.1.2 and 9.9.9.9 while port 853 is blocked; each switch is told on Telegram | `journalctl -u hanoip-dns-guard` |
+| `hanoip-flash-guard.timer` | Once a day: tells the owner on Telegram when the UFS is more worn than what was last told (life used, spare blocks); what was told is in `/var/lib/hanoip-flash-guard/told` | `systemctl status hanoip-flash-guard`, `journalctl -u hanoip-flash-guard` |
 | `hanoip-dns-warm` | After each start of `adguardhome`, asks it again for the names of the last 7 days, from 127.0.0.2 (kept out of the log and statistics) | `journalctl -u hanoip-dns-warm` ("warmed N of M") |
-| `smb` and `syncthing` | The NAS shares; they wait for the disk (see "The NAS disk") | `systemctl status smb syncthing` |
-| `mnt-hd\x2da.mount`, `mnt-hd\x2db.mount` | The two NAS partitions, `nofail` | `findmnt /mnt/hd-a /mnt/hd-b` |
 
 Switched off by the preset, because a headless server does not need them: avahi (mDNS, port 5353), rtkit, systemd-oomd,
 the login prompt on the tty (`getty@`). LLMNR and mDNS are off in resolved (its stub stays; AdGuard binds `127.0.0.1` and `$HANOIP_DNS_IP`, never `0.0.0.0`),
@@ -267,14 +266,12 @@ already set, and a reboot with the cable brought AdGuard back by itself.
 
 `/etc/nftables.nft` is loaded at boot (enabled). It starts with `flush ruleset` and includes `/etc/nftables.d/*.nft` in name
 order; the first match wins. Checked on the phone on 2026-11-12: all the files below are there, and the effective input
-chain has policy `drop`, with SSH accepted only on `usb*` and `tailscale0` and dropped from any other interface, and
-Samba (139, 445) accepted only on `tailscale0`. `50_sshd.nft` is a symlink to pmOS's `nftables.avail`.
+chain has policy `drop`, with SSH accepted only on `usb*` and `tailscale0` and dropped from any other interface. `50_sshd.nft` is a symlink to pmOS's `nftables.avail`.
 
 | File | From | Does |
 |---|---|---|
 | `01_wwan.nft` | pmOS | Drops everything on `wwan*` and `qmapmux*` |
 | `02_hanoip-ssh.nft` | this repo | SSH only over `usb*` and `tailscale0` |
-| `03_hanoip-samba.nft` | this repo | Ports 139 and 445 only on `tailscale0` |
 | `10_dhcp.nft` | pmOS | DHCP on `usb*` and `wlan*` |
 | `50_ausweisapp2.nft`, `50_localsend.nft` | pmOS | Ports of those apps |
 | `50_sshd.nft` | pmOS | Accepts port 22 from everywhere; the file above wins first |
@@ -302,9 +299,9 @@ screen. The kernel log is still written; follow it over SSH.
 
 ## Memory, disks and what the kernel offers
 
-- **zram**: zstd, 150 % of RAM, `swappiness=180`, `page-cluster=0`. On a sample of real files zstd packed 2.24x at about
+- **zram**: zstd on the frozen 4.14, lz4 on the mainline since pkgrel 76 (#32), 150 % of RAM, `swappiness=180`, `page-cluster=0`. On a sample of real files zstd packed 2.24x at about
   34 MiB/s, against lz4's 1.65x at about 180 MiB/s. Not measured under real memory pressure (issue #32).
-- **btrfs** is built in; the NAS partitions are btrfs. Check `btrfs inspect-internal dump-super` before a mount.
+- **btrfs** is built in (`CONFIG_BTRFS_FS`). The NAS partitions that used it are no longer mounted.
 - **Containers**: user, PID and network namespaces, the `pids` and `devices` cgroups, `br_netfilter` (built in), `overlayfs`,
   `veth`, `macvlan`. Use `crun`: the `runc` of Alpine edge panics on 4.14 (the mainline kernel has not been tested with it).
   Not available on the 4.14: WireGuard (use Tailscale), `CFS_BANDWIDTH`, swarm/overlay networks.
@@ -326,7 +323,9 @@ screen. The kernel log is still written; follow it over SSH.
   `90-hanoip-sentinel.conf` sets `kernel.panic=10`, so the phone reboots, and a panic keeps the RAM log. From pkgrel 68, after
   30 s stuck and again before the crash it sends the storage's state (in flight on `sdb`, `loop0` and the root, CX
   level, UFS clock and runtime PM, UFS error counters, I/O pressure, blocked tasks) to the kernel log and to Telegram,
-  over a connection loaded beforehand (no disk, no DNS). Its memory is
+  over a connection loaded beforehand (no disk, no DNS). From pkgrel 70 each report is followed by the kernel log as a
+  file (`hanoip-kernel-stuck-*.txt`, `hanoip-kernel-crash-*.txt`), read from `/dev/kmsg` after a sysrq `w`, so the
+  blocked tasks' stacks leave the phone before the crash (#53). Its memory is
   locked and that path runs no program from the disk. The same daemon asks AdGuard for a name on `127.0.0.1`, reads
   sshd's banner (every 30 s: each probe logs a `[preauth]` line) and asks tailscaled's local API for its state; three
   bad checks restart that service and tell Telegram, and if AdGuard or sshd are still down 3 minutes after the first
@@ -338,41 +337,15 @@ screen. The kernel log is still written; follow it over SSH.
 - **Kernel modules** load (patch 0010). The module tree has to come from the same build as the running kernel;
   `scripts/push-modules` copies it and checks the release.
 
-## The NAS disk
+**Root filesystem and I/O scheduler: ext4 and `mq-deadline`** (decided 2026-12-20, issues #33 and #34). f2fs was faster on
+`fsync`-bound writes (about 2x) but had a DNS tail about 3x longer under heavy writes, `none` made no difference to DNS
+latency, and moving the root means rewriting `userdata`. The figures and their limits are in `NOTES.md`; reproduce them
+with `scripts/bench-fs-ufs`. Btrfs has its own issue.
 
-A 3.5" SAMSUNG HD502HJ (500 GB, 7200 rpm) behind a USB-SATA bridge. It is formatted on the PC. Its serial stays out of the
-repo: identify it with `smartctl -i -d sat <dev>`.
-
-**It has a damaged zone, so it is partitioned around it** (GPT, 512 B logical sectors, 1 MiB aligned):
-
-| Partition | Label | Range | Size |
-|---|---|---|---|
-| 1 | `hd-a` | 1 MiB to 100 GB | 93 GiB |
-| none | | 100 GB to 165 GB | ~65 GB, never partition or write it |
-| 2 | `hd-b` | 165 GB to the end | 312 GiB |
-
-Why: from LBA 220053504 (~112.7 GB) the surface fails every ~15 MB and each read of it drops the disk off USB. The rest that
-was read (0 to ~105 GB and 150 GiB to the end) read clean at 110 MB/s. See "Storage" in [`PITFALLS.md`](PITFALLS.md).
-
-How it is used on Duranium (2026-11-12):
-
-- The disk appears on the hub when the hub is plugged in (its own power supply, USB host mode). Both partitions mount by
-  label at boot (`nofail`, so a missing disk does not hold the boot), read-write with `compress=zstd`.
-- **A disk that arrives after the boot is not mounted by itself.** Mount it by hand with `systemctl start` of the two mount
-  units; `smb` and `syncthing` then start.
-- Plugging the hub in with the phone booted does not take the USB role back: a boot leaves the port in the device role, so
-  there is no Ethernet and no disk until the hub is plugged in again. Whatever sets the host role at boot must not take
-  `usb0` away from a PC on the cable (issue #28, open).
-- Samba (`hd-b`, the `cloud` share): port 445 answers over the tailnet and not on the LAN; an anonymous `smbclient -L` is
-  refused. A login from a client with the share's password is not checked yet (issue #27).
-- Syncthing (`hd-a`, the `obsidian` folder): its state stays on the internal flash, so it survives the disk dropping. It
-  scanned the folder after the mount on 2026-11-12. A sync from a client is not checked yet (issue #27).
-- Keep only data that is reproducible or has a second copy. The disk is wearing out: watch `Current_Pending_Sector` with
-  `smartctl -A -d sat <dev>` on the PC now and then (148 on 2026-11-02, `Reallocated_Sector_Ct` 0). If it keeps rising,
-  replace the disk. A SMART check on the phone is issue #29.
-- Run `btrfs scrub start <mount point>` regularly: btrfs checksums data, so a bad read is reported instead of passing (the
-  dashboard's scrub field shows `n/a` until a scrub has run).
-- Unmount before powering the disk off. After a USB drop, power-cycling the drive is what brings it back.
+**Flash wear:** the dashboard reads the UFS health descriptor: the life used, in steps of 10 % (the phone read 30 to 40 %
+on 2026-12-20), and the spare blocks (normal, warning at 80 % used, critical at 90 %). `hanoip-flash-guard` checks it once
+a day and tells the owner on Telegram when either gets worse. `DRY_RUN=1 python3 /etc/hanoip/hanoip-flash-guard` (as
+root) shows what it would send.
 
 ## Updating the phone
 
@@ -450,6 +423,7 @@ phone where the image had none hides that directory in every later image. `--fix
   - The kernel's hang detectors (kernel `pkgrel 2`): a task in D state for 120 s, a soft or hard CPU lockup and a stalled
     workqueue print a warning with a backtrace (errors, so they pass `quiet` into the journal and the ramoops console).
     A hard lockup panics. Since pkgrel 67 a hung task panics too (`kernel.hung_task_panic=1`), with the timeout raised to
-    240 s (`90-hanoip-sentinel.conf`) so a NAS disk spinning up does not; until then a hung task only warned.
+    240 s (`90-hanoip-sentinel.conf`) so a slow disk spinning up does not; until then a hung task only warned.
   - `hanoip-sentinel`'s reason line (`hanoip-sentinel: stuck for ...`) and the blocked tasks it lists (sysrq `w`) go to
-    the kernel log just before it crashes the kernel, so they are in pstore after the reboot if the panic kept it.
+    the kernel log just before it crashes the kernel. pstore kept none of it on 2026-12-15; from pkgrel 70 the same log
+    reaches Telegram as a file before the crash.

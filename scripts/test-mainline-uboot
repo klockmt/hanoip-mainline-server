@@ -42,7 +42,7 @@ grep -qF 'OFF=$((16 * 1048576))' "$img" && grep -qF 'MAX=$((32 * 1048576))' "$im
 grep -qx '# CONFIG_FASTBOOT_FLASH is not set' "$cfg" || fail "this U-Boot could flash"
 grep -qx 'CONFIG_ENV_DEFAULT_ENV_TEXT_FILE="board/qualcomm/hanoip-server.env"' "$cfg" ||
 	fail "the default environment is not hanoip-server.env (base.config points at the diagnostic one)"
-grep -qx 'CONFIG_QCOM_UFS=y' "$cfg" || fail "no UFS: the kernel in boot_a cannot be read"
+grep -qx 'CONFIG_UFS_QCOM=y' "$cfg" || fail "no UFS: the kernel in boot_a cannot be read"
 # The watchdog starts with U-Boot, nothing feeds it until the kernel and the handoff does not stop it (2026-11-08):
 # a U-Boot that fed it sat at its prompt for good, and his handoff left the kernel without one until stage 1.
 grep -qx '# CONFIG_WATCHDOG is not set' "$cfg" && grep -qx 'CONFIG_WATCHDOG_AUTOSTART=y' "$cfg" ||
@@ -73,4 +73,37 @@ v=$(sed -n 's/^[[:space:]]*o=\$u\/obj-\$n; img=\(u-boot-[^;]*\);.*/\1/p' "$b" | 
 # U-Boot 2026.01's mkimage signs with OpenSSL ENGINE, which OpenSSL 4 dropped: with libcrypto in the host tools the build stops at the link
 # step (undefined reference to ENGINE_load_builtin_engines, 2026-11-24). The target image does not use them.
 grep -qF '# CONFIG_TOOLS_LIBCRYPTO is not set' "$b" && grep -qF '# CONFIG_TOOLS_KWBIMAGE is not set' "$b" || fail "$b builds the host tools with libcrypto, which does not link against OpenSSL 4"
+# Issue #36: the base is upstream U-Boot (signed tag, pinned commit and tree) plus base/*.patch in order, not the
+# sm7150-mainline fork.
+grep -q '^UPSTREAM=https://git.u-boot-project.org/u-boot/u-boot.git' "$b" || fail "$b does not fetch upstream U-Boot"
+! grep -v '^#' "$b" | grep -q 'github.com/sm7150-mainline' || fail "$b still fetches the sm7150-mainline fork"
+grep -qF 'for p in "$ml"/base/[0-9]*.patch; do git -C "$u/git" apply' "$b" || fail "$b does not apply the base series"
+base=kernel/mainline/uboot/base
+i=0
+for p in "$base"/[0-9]*.patch; do
+	i=$((i + 1))
+	case $(basename "$p") in "$(printf %04d $i)"-*) ;; *) fail "$p is out of sequence (expected $(printf %04d $i)-*)" ;; esac
+done
+[ $i -gt 0 ] || fail "no patch in $base"
+# The environment maps userdata with "linear scsi <dev> 0x<start>": upstream blkmap reads that number as decimal.
+grep -qF 'simple_strtoul(argv[3], NULL, 0)' "$base"/0*-cmd-blkmap-support-hex-blknr.patch || fail "no patch makes blkmap accept 0x numbers"
+# Only the include chain of the production device tree and of the server's is carried (issue #36): every hanoip
+# device tree that chain reaches must be added by a base patch.
+dts_added() { sed -n 's|^+++ b/dts/upstream/src/arm64/qcom/\(sm7150-motorola-hanoip[^ ]*\.dts\)$|\1|p' "$base"/[0-9]*.patch; }
+dts_includes() { # the includes of one added device tree, read from the patch that adds it
+	awk -v f="+++ b/dts/upstream/src/arm64/qcom/$1" '$0 == f { on = 1; next } /^diff --git / { on = 0 }
+		on && /^\+#include "sm7150-motorola-hanoip/ { gsub(/^\+#include "|"$/, ""); print }' "$base"/[0-9]*.patch
+}
+added=$(dts_added)
+todo="sm7150-motorola-hanoip-cam-tres.dts $(sed -n 's/^#include "\(sm7150-motorola-hanoip[^"]*\)"$/\1/p' kernel/mainline/dts/*.dts)"
+seen=""
+while :; do
+	set -- $todo
+	[ $# -gt 0 ] || break
+	d=$1; shift; todo="$*"
+	case " $seen " in *" $d "*) continue ;; esac
+	seen="$seen $d"
+	echo "$added" | grep -qx "$d" || fail "$d is in the device tree chain but no patch in $base adds it"
+	todo="$todo $(dts_includes "$d")"
+done
 echo "ok    test-mainline-uboot"

@@ -206,8 +206,8 @@ Three things broke on the way and have tests (`scripts/test-mainline-root`): the
 `fsg_a` and `fsg_b`, identical here), the modem does not start by itself (the ADSP does), and chrony started before the
 Wi-Fi had no source, which left the clock in 1974 and Tailscale logged out.
 
-Not there yet: the server's own services (AdGuard Home, Samba, Syncthing, the Telegram bot, `hanoip-status`), the USB
-host for the NAS disk, and a boot that does not need the PC.
+Not there yet: the server's own services (AdGuard Home, the Telegram bot, `hanoip-status`), and a boot that does not need
+the PC.
 
 ## 7d. 2026-11-08: U-Boot in `boot_a` boots the mainline root
 
@@ -253,7 +253,7 @@ kernel cannot mount an ext4 whose orphan file holds inodes), and chrony's `rtcsy
 write about 30 times a second.
 
 Still open:
-- The mainline root is not the server yet: AdGuard Home, Samba, Syncthing, the Telegram bot and `hanoip-status` run
+- The mainline root is not the server yet: AdGuard Home, the Telegram bot and `hanoip-status` run
   only on the 4.14, so slot b is active again.
 - The cause of the S1 stall. It did not happen in S2 to S4; the deadline now reboots it and leaves a log.
 - LUN 0 (16 MB) answers slowly under mainline: its partitions show up 27 s into the boot, and stage 1 finds super at
@@ -292,6 +292,137 @@ replace the Alpine development root, which `mainline-make-root` writes again at 
 `userdata` after shrinking the server's root, or all of `userdata` in place of the 4.14. The device package, the
 kernel package and systemd units for the phone's own pieces (the modem start, the charge limit, the guard) are needed
 in every case; systemd's own watchdog support would replace the stage-1 daemon.
+
+## 7f. 2026-12-20: U-Boot built from upstream U-Boot, not the sm7150 fork (issue #36)
+
+`scripts/build-mainline-uboot` now starts from upstream U-Boot, the GPG-signed tag `v2026.01` fetched from
+`source.denx.de` (commit `127a42c7`, tree `fe361925`, both pinned), and applies the series in
+`kernel/mainline/uboot/base/` (16 patches, tree `35b88303` pinned), then the server's own patches and environment as
+before. The fork is a source of patches only, as for the kernel.
+
+**The old base**, kept here because the build no longer names it: `sm7150-mainline/u-boot`, branch `tauchgang`, commit
+`f8c04469e8284aa2f1691a30aa3b7dc59fa0b8cd` (tree `d4ca1b8f`), plus the two board diffs
+`hanoip-vs-sm7150-mainline-tauchgang.diff` and `hanoip-dts-cam-tres-delta.diff` (tree `4cdf5879`; the build on the
+phone is `a38f1757`, from before the thermistor nodes). That commit is upstream `v2026.01-rc3` (its `EXTRAVERSION`)
+plus 57 changed files.
+
+**What the series carries:**
+
+| Patches | From | What |
+|---|---|---|
+| 0001 | fork `e9eed521` (on its way to Linux) | the `DISPCC_MDSS_CORE_BCR` reset index |
+| 0002 | fork `3b2c50f9` | `sm7150.dtsi` and the `pm6150.dtsi` nodes it needs: the SoC device tree is on the list, not in Linux, so not in U-Boot's `dts/upstream`. The clock and pin drivers of the SM7150 are upstream already |
+| 0003 | fork `200f3aa1` | `blkmap map ... linear` reads `0x` numbers: the environment maps `userdata` with the hex value `part start` prints. Upstream still parses it as decimal (`v2026.10` too) |
+| 0004 | fork `f8c04469` | the text offset of the image header fixed at `0x80000`. Every U-Boot the hanoip ABL started carried it; it stays until a build without it is tried |
+| 0005-0013 | this project (the old `hanoip-vs-...diff`, one topic each) | the ABL identity and slot in the Linux DT, UFS and USB powered down before the kernel, Android images booted with U-Boot's own FDT, fastboot on UFS LUNs, `bootflow` on SCSI, the UFS reference clock, the RPMh done bit, the GENI message, the dwc3 gadget |
+| 0014-0016 | this project | the `sm7150.dtsi`/`pm6150l.dtsi` fixes, the hanoip board, and the 28 hanoip variants in the include chain of `cam-tres` (production) and of `kernel/mainline/dts/sm7150-motorola-hanoip-server.dts` |
+
+**Left out:** the fork's Raspberry Pi, TI, Meson, i.MX, OnePlus, CI and Docker changes, the Xiaomi and sunfish device
+trees, `configs/tauchgang.config` and `qcom-phone.config` (`base.config` is a full `.config` already), `qcom-phone.env`
+and `hanoip-diagnostic.env` (the build uses `hanoip-server.env`), the "U-Boot Tauchgang" SMBIOS vendor (nothing here
+reads it; Linux now sees `U-Boot`), and 17 diagnostic variants outside that chain (`audio-etapa2`-`4`, `6`-`11`,
+`cam-etapa2`, `3`, `pmos-camid`, `pmos-perif-nonfc`, `pmos-sensors`, `pmos-venus`, `rescue-test`, `ufs-diagnostic`).
+`scripts/test-mainline-uboot` checks that every hanoip device tree of the chain is added by a patch.
+
+**What changed in the image** (both built with `SOURCE_DATE_EPOCH` fixed, `cam-tres` and the `server` variant): the
+embedded DTB is identical byte for byte (105928 and 97776 bytes), the `.config` and `u-boot.cfg` are identical, the
+default environment differs only in its version comment, and `u-boot.bin` grew 136 bytes. Of the 284 files that differ
+between the old and new trees, 242 are upstream's rc3 to `v2026.01` changes and the rest is the list above. Those
+upstream changes reach three files this image builds: `scsi.c` (a double count of blocks in the READ16 path, used only
+beyond 2^28 blocks, far past this UFS), `fdt_support.c` (`bootm` adds `smbios3-entrypoint` to `/chosen`: the Alpine
+rescue boot only; Duranium boots through EFI) and `efi_capsule.c` (a refactor).
+
+**RAM boot on the phone (2026-12-20, nothing flashed):** `scripts/reboot-bootloader`, then `fastboot boot` of
+`out/u-boot-hanoip-server.img` (sha256 `c84c760f`) with slot b active and image `26122003`. SSH over USB answered
+27 s after `fastboot boot`. DMI reported `bios_vendor=U-Boot`, `bios_version=2026.01-dirty` (the build on `boot_b`
+reports `U-Boot Tauchgang` and `2026.01-rc3-gf8c04469e828-dirty`), so the new U-Boot was the one that booted.
+`hanoip-ml-abl-slot` gave `_b`, `/chosen/u-boot,abl-bootargs` carried `androidboot.slot_suffix=_b` and the
+ABL's `linux,hwrev` and `mmi,powerup_reason`. systemd used `qcom_wdt` (state `active`, timeout 20 s) and reported
+`running` with no failed unit. `hanoip-health` marked slot b successful. No UFS, RPMh or dwc3 error appeared in the
+kernel log. A plain `systemctl reboot` came back on the `boot_b` U-Boot.
+
+The PMIC thermistor nodes booted here for the first time (the `boot_b` build predates them, and the fork build of tree
+`4cdf5879` embeds the same DTB). `nvm-therm-adc` reads (31.6 °C), but `quiet_therm` fails (`Temperature check failed
+(-22)`, `temp` returns `EINVAL`). The DTB is the same as the fork build's, so the change of base did not cause it.
+
+Seen during the test and unrelated to U-Boot: on the USB cable, with no hub, Wi-Fi never connects. Both
+NetworkManager Wi-Fi profiles are bound to `connection.interface-name=wlan0`, but the interface is `wld0`. The boots
+earlier that day with the `boot_b` U-Boot show `wld0` too. `adguardhome` being stopped is by design: it runs only while
+`eth0` carries the LAN address (`HOMELAB.md`). Both are now issues: Wi-Fi is #59, `quiet_therm` is #60.
+
+## 7g. 2026-12-20: U-Boot moved to v2026.10, the latest stable release
+
+The same day, the base moved from `v2026.01` to `v2026.10`, the latest stable U-Boot release (`v2027.01` was at rc4).
+The commit is `55084065` and the tree `c54aa18f`, both pinned. The URL is `git.u-boot-project.org`, where
+`source.denx.de` now redirects; both hosts give the same commit for the tag. `git verify-tag` gives a good signature
+for `v2026.10` and for `v2026.01`, from EDDSA key `F3CEA8743D60E0192F9B4C7A2BE2A0F50ABFE40A` ("Thomas Rini",
+fetched from keys.openpgp.org; nobody here has certified it). The build checks the pinned commit and tree, not the
+signature.
+
+**The series went from 16 patches to 12** (tree `228aaa82` pinned). The patches keep their names, with new numbers:
+
+| Old patch | Why it left |
+|---|---|
+| 0001 `DISPCC_MDSS_CORE_BCR` | `v2026.10` has it (`dts/upstream`) |
+| 0008 fastboot on every UFS LUN | `fb_mmc.c` is not built: the server U-Boot has `FASTBOOT_FLASH` off, and `scripts/test-mainline-uboot` keeps it off. Upstream also moved that code to `fb_block.c` |
+| 0011 RPMh TCS done bit | `v2026.10` clears `RSC_DRV_IRQ_CLEAR` at the same place |
+| 0013 dwc3 gadget | `v2026.10` has the same `core.h`, `gadget.h`, soft reset, `run_stop` timeouts and `select_utmi_clk` delays. The only thing left was one `dev_err` turned into `dev_dbg` |
+
+The server's own patches (`kernel/mainline/uboot/0001`-`0003`) apply unchanged. One Kconfig symbol was renamed,
+`QCOM_UFS` to `UFS_QCOM` (`server.config`). The build's check that every `server.config` line survives
+`olddefconfig` caught it.
+
+**Upstream changes reviewed** in what this image uses:
+- `qcom_wdt_probe` stops the watchdog. `WATCHDOG_AUTOSTART` starts it again right after the probe (`initr_watchdog`),
+  so U-Boot still hands over a running watchdog.
+- `of_fixup.c` no longer forces USB to high speed when a driver exists for the SuperSpeed PHY. The new
+  `phy-qcom-qmp-combo` only matches `qcom,sc7280-qmp-usb3-dp-phy`, so on `qcom,sm7150-qmp-usb3-dp-phy` the fixup
+  applies as before. The driver is a lead for issue #42.
+- `ufs-qcom.c` sets `core_clk_unipro` from the OPP table in the device tree, with a fallback. `sm7150.dtsi` has
+  `operating-points-v2`.
+- The `efi_boottime.c` changes touch `LoadImage` errors and `Exit` ordering, not the handoff.
+
+**Compared with the `v2026.01` build** (both variants, `SOURCE_DATE_EPOCH` fixed): the embedded DTB is identical byte
+for byte, and the default environment's variables are identical. The `.config` differs only by the rename, the host
+tools' `RSASSA_PSS` rename, and symbols other options select (`DEVRES`, `MMU_PGPROT`, `NET_LEGACY`,
+`SUPPORTS_FW_LOADER`, `DM_GPIO_LOOKUP_LINE_NAME`). `u-boot.bin` grew from 1337864 to 1404232 bytes; the image is 548864
+bytes (sha256 `e706a409` for `u-boot-hanoip-server.img`).
+
+**RAM boot on the phone (2026-12-21, nothing flashed):** run as in 7f, image sha256 `e706a409`, slot b, image
+`26122003`. SSH over USB answered 26 s after `fastboot boot`. DMI reported `U-Boot` `2026.10-dirty` and the kernel
+`EFI v2.11 by Das U-Boot`. `hanoip-ml-abl-slot` gave `_b`, and `/chosen` carried the ABL's slot, `linux,hwrev` and
+`mmi,powerup_reason`. `qcom_wdt` was `active` (20 s), systemd `running` with no failed unit, and `hanoip-health`
+marked slot b successful. The UFS disks were all there, with no UFS, RPMh, dwc3 or QUSB2 error in the kernel log
+(42 warnings, against 44 in the `v2026.01` boot). `nvm-therm-adc` read 27.1 °C.
+
+Seen during the test and unrelated to U-Boot: on the USB cable with no hub, the phone reboots about every 5 minutes,
+with the `boot_b` U-Boot too (boots ending 00:00, 00:06 and 00:11). The cause is `hanoip-sentinel`: with no `eth0`,
+`hanoip-adguard-cable` keeps AdGuard Home stopped by design. The sentinel counts that as AdGuard not answering,
+restarts it (the cable unit stops it again within a second), and asks for `systemctl reboot` 180 s later, at about
+313 s into each boot. Its DNS lookup of Telegram's address also throws `socket.gaierror` every minute when there is
+no network. With Wi-Fi down (#59), only the hub's Ethernet stops the loop. Both are fixed in image `26122004` (#59, #61;
+`DURANIUM.md`).
+
+## 7h. 2026-12-21: the v2026.10 U-Boot on boot_b, with quiet_therm fixed (issue #60)
+
+**The sensor.** `quiet_therm` was on PM6150 channel 0x50 (`AMUX_THM4`), which `qcom-spmi-adc5` has no conversion for, hence
+`EINVAL`. A test build of that module with the conversion added, loaded on the phone, read -40 °C: an open input. In
+the stock device tree the zone `quiet_therm` points at `<&pm6150l_adc_tm 0x55>`, the sensor of `nvm-therm-adc`; 0x50
+belongs to another zone, `quiet-therm-adc`. Both zones now read channel 0x55, through ADC-TM channels 0 and 1, and the PM6150
+ADC-TM is off again. No kernel change was needed. The patched tree is `e62082ab`, the image sha256 `26d89a74`; against the
+build of 7g the embedded DTB differs only in these nodes and in phandle numbers.
+
+**From RAM, then written.** After a RAM boot in which both zones read 29.5 °C, the image went to `boot_b` from the running
+system: the first 16 MiB only, the kernel of the Alpine rescue at 16 MiB unchanged. All six boot partitions were backed up to
+the PC first. `boot_b` read back equal to the expected image (sha256 `22b7669e`), and `boot_a` was not written: it keeps the fork
+build of 2026-11-28 (whole partition sha256 `ca07ec61`), which `boot_b` held too.
+
+**Normal boot from `boot_b`:** DMI `2026.10-dirty`, slot `_b` marked successful, `qcom_wdt` active, systemd `running`
+with no failed unit, no UFS, RPMh or USB error in the kernel log, SSH over the cable and the tailnet. Both zones read 29.8 °C
+(PMIC die 32.7 °C, battery 26.3 °C) and `hanoip-status` shows it as `Body`. The build of 7g had been written to `boot_b`
+and booted once just before, without the thermistor fix.
+
+**Not checked:** this U-Boot with the hub plugged at boot, and the Alpine rescue started by it.
 
 ## 8. Commands used to reproduce (first attempt)
 ```

@@ -156,55 +156,6 @@ def slot_successful():
     return None
 
 
-def nas_dir():
-    return os.environ.get("HANOIP_NAS_DIR", "/mnt/hd-b")
-
-
-def nas():
-    mounts = text(f"{PROC}/mounts")
-    if mounts is None:
-        return None
-    d = nas_dir()
-    fields = [l.split() for l in mounts.splitlines()]
-    if not any(len(f) >= 3 and f[1] == d and f[2] == "btrfs" for f in fields):
-        return {"mounted": False, "used_pct": None, "used_gb": None, "total_gb": None}
-    try:
-        st = os.statvfs(d)
-        total = st.f_blocks * st.f_frsize
-        used = (st.f_blocks - st.f_bfree) * st.f_frsize
-        avail = st.f_bavail * st.f_frsize
-    except OSError:
-        return {"mounted": True, "used_pct": None, "used_gb": None, "total_gb": None}
-    # The same figures df shows: Use% is used / (used + available to users).
-    return {"mounted": True, "used_pct": round(used * 100 / (used + avail)), "used_gb": round(used / GIB, 2),
-            "total_gb": round(total / GIB, 2)}
-
-
-@safe
-def scrub():
-    out = run("btrfs", "scrub", "status", nas_dir())
-    if out is None:
-        return None
-    fields = {}
-    for line in out.splitlines():
-        key, sep, value = line.partition(":")
-        if sep:
-            fields[key.strip()] = value.strip()
-    state = fields.get("Status")
-    if not state:
-        return None
-    summary = fields.get("Error summary")
-    errors = None
-    if summary is not None:
-        errors = 0 if summary.startswith("no errors") else sum(int(n) for n in re.findall(r"=(\d+)", summary))
-    finished = None
-    if state == "finished" and "Scrub started" in fields and "Duration" in fields:
-        start = time.mktime(time.strptime(" ".join(fields["Scrub started"].split()), "%a %b %d %H:%M:%S %Y"))
-        h, m, s = (int(x) for x in fields["Duration"].split(":"))
-        finished = int(start + h * 3600 + m * 60 + s)
-    return {"state": state, "finished_at": finished, "errors": errors}
-
-
 def wifi():
     dev = os.environ.get("HANOIP_WIFI_DEV", "wlan0")
     up = ssid = None
@@ -292,16 +243,6 @@ def tailscale_peers(st):
     return {"direct": sum(1 for p in peers if p.get("Online") and p.get("CurAddr")),
             "relayed": sum(1 for p in peers if p.get("Online") and not p.get("CurAddr") and p.get("Relay")),
             "offline": sum(1 for p in peers if not p.get("Online"))}
-
-
-@safe
-def samba_active():
-    state = (run("systemctl", "is-active", "smb", rc_any=True) or "").strip()
-    ss = run("ss", "-H", "-ltn")
-    if not state or ss is None:
-        return None
-    ports = {int(line.split()[3].rsplit(":", 1)[1]) for line in ss.splitlines() if len(line.split()) >= 4}
-    return state == "active" and bool(ports & {139, 445})
 
 
 def unit_state(unit):
@@ -852,7 +793,7 @@ def fast_sample(prev, mono):
                   "input_v": None if in_v is None else in_v / 1e6,
                   "input_a": None if in_a is None else in_a / 1e6,
                   "usb_type": usb_type.group(1) if usb_type else None, "pd_mode": pd},  # energy_today_wh: fast_part()
-        # shortcut: body is quiet_therm when it converts, else the PMIC die (pm6150-thermal): no case sensor converts on PM6150 yet (issue #44).
+        # Body is quiet_therm when it reads, else the PMIC die (pm6150-thermal): a boot from an older U-Boot has no quiet_therm (issues #44, #60).
         "body_temp_c": next((t for t in (zone_temp("quiet_therm"), zone_temp("pm6150-thermal")) if t is not None), None),
         "net": {"iface": iface, "rx_kbit": rx_kbit, "tx_kbit": tx_kbit},
     }
@@ -900,8 +841,6 @@ def merged(slow, fast, path=()):
 
 # The slow part: hanoip-status and the commands. Each field is safe on its own, so this does not raise.
 def collect_slow():
-    nas_doc = nas()
-    mounted = bool(nas_doc and nas_doc["mounted"])
     status = status_text()
     st = tailscale_status()  # one call for the flag and the peers
     slow_metrics = metrics(status)
@@ -912,11 +851,10 @@ def collect_slow():
         "metrics": slow_metrics,
         "system": {"reboots": reboots(), "time": time_sync()},
         "boot": {"slot": boot_slot(), "slot_successful": slot_successful(), "rollback": rollback()},
-        "storage": {"nas": nas_doc, "scrub": scrub() if mounted else None, "backup": backup()},
+        "storage": {"backup": backup()},
         "network": {"wifi": wifi(), "ethernet": {"up": ethernet_up()},
-                    "tailscale": {"up": tailscale_up(st), "peers": tailscale_peers(st)},
-                    "samba_tailnet": {"active": samba_active()}, "dns": dns_probe()},
-        "services": {"sshd": unit_state("sshd"), "samba": unit_state("smb"), "bot": unit_state("hanoip-bot"),
+                    "tailscale": {"up": tailscale_up(st), "peers": tailscale_peers(st)}, "dns": dns_probe()},
+        "services": {"sshd": unit_state("sshd"), "bot": unit_state("hanoip-bot"),
                      "containers": containers(), "failed": failed_units(), "adguard": adguard(),
                      "bot_heartbeat": bot_heartbeat()},
         "version": version(),

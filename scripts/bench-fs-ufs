@@ -1,0 +1,116 @@
+#!/bin/sh
+# Compares filesystems (and mount options) on the phone's UFS by measurement (issue #33). Everything happens inside
+# files in the root's /var/tmp/fsbench, on loop devices: no partition and not userdata is written.
+# usage: bench-fs-ufs push                 send fio and the device scripts (1 MB/s, as the USB link needs)
+#        bench-fs-ufs run ARM...           start the runs as a systemd unit on the phone (survives the ssh session)
+#        bench-fs-ufs status               is it running, and the last lines of its log
+#        bench-fs-ufs report [BASE [DIR]]  fetch results (DIR: results, results-age50, ...), print the Markdown table
+#        bench-fs-ufs crash ARM TRIALS     power-loss trials: write records, reset the phone with sysrq b, check what survived
+#        bench-fs-ufs crash-report         the table of all power-loss trials
+# ARM is fs[+mkfs_feature][:mount,options][@scheduler], fs ext4 or f2fs, e.g. ext4+fast_commit, ext4:lazytime,discard,
+# f2fs:fsync_mode=strict, ext4@none. @scheduler changes the scheduler of the whole disk while that arm runs.
+# Env: BENCH_REPS (default 5), BENCH_SIZE_MIB (256), BENCH_RUNTIME_S (20), BENCH_AGE="50 80 90" (also fill and churn the
+# filesystem to those levels, measuring at each), BENCH_DNS=1 (measure the DNS latency of a second AdGuard on that
+# filesystem, idle and under writes, instead of fio), DRY_RUN=1 prints the plan only.
+# crash RESETS THE PHONE TRIALS TIMES: the server (DNS included) is down for about two minutes each time.
+# HANOIP_FIO_BIN (in .env) is a static aarch64 fio: from the fio-3.43 tag, `./configure --cc=aarch64-linux-gnu-gcc
+# --build-static --disable-native --disable-shm`, then delete the LIBNFS lines of config-host.mak and config-host.h.
+set -eu
+here=$(dirname "$0")
+. "$here/env.sh"
+dir=/var/tmp/fsbench
+dev="sh $dir/bench-fs-ufs-device"
+reps=${BENCH_REPS:-5}; size=${BENCH_SIZE_MIB:-256}; rt=${BENCH_RUNTIME_S:-20}
+run() { if [ -n "${DRY_RUN:-}" ]; then printf '+ %s\n' "$*"; else "$@"; fi; }
+
+push_file() { # push_file LOCAL REMOTE MODE: copied at 1 MB/s
+	run sh -c "pv -L 1m < '$1' | '$here/hanoip-ssh' 'cat > $2 && chmod $3 $2'"
+}
+
+push() {
+	[ -n "${HANOIP_FIO_BIN:-}" ] || { echo "HANOIP_FIO_BIN is not set in .env (a static aarch64 fio)" >&2; exit 1; }
+	[ -n "${DRY_RUN:-}" ] || [ -x "$HANOIP_FIO_BIN" ] || { echo "HANOIP_FIO_BIN='$HANOIP_FIO_BIN' is not an executable file" >&2; exit 1; }
+	run "$here/hanoip-ssh" "mkdir -p $dir"
+	push_file "$HANOIP_FIO_BIN" "$dir/fio" 755
+	for f in bench-fs-ufs-device bench-fs-ufs-small bench-fs-ufs-age bench-fs-ufs-crash bench-fs-ufs-dns; do
+		push_file "$here/$f" "$dir/$f" 755
+	done
+}
+
+start() {
+	[ $# -ge 1 ] || { echo "usage: $0 run ARM... (got no arm)" >&2; exit 2; }
+	envs=; [ -z "${BENCH_AGE:-}" ] || envs="env BENCH_AGE='$BENCH_AGE' "
+	[ -z "${BENCH_DNS:-}" ] || envs="${envs:-env }BENCH_DNS=1 "
+	run "$here/hanoip-sudo" "systemd-run --unit=fsbench --collect -p StandardOutput=truncate:$dir/log -p StandardError=inherit ${envs}$dev $reps $size $rt $*"
+}
+
+status() {
+	run "$here/hanoip-ssh" "systemctl is-active fsbench; tail -3 $dir/log"
+}
+
+fetch() { # fetch SUBDIR TMP: the results directory of the phone into TMP
+	"$here/hanoip-ssh" "tar -C $dir/$1 -cf - ." | tar -xf - -C "$2"
+}
+
+report() { # report [BASELINE [SUBDIR]]
+	sub=${2:-results}
+	if [ -n "${DRY_RUN:-}" ]; then echo "+ hanoip-ssh 'tar -C $dir/$sub -cf - .' | tar -xf - -C TMP; bench-fs-ufs-report TMP ${1:-ext4}"; return; fi
+	tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+	fetch "$sub" "$tmp"
+	python3 "$here/bench-fs-ufs-report" "$tmp" "${1:-ext4}"
+}
+
+crash_report() {
+	if [ -n "${DRY_RUN:-}" ]; then echo "+ hanoip-ssh 'tar -C $dir/results-crash -cf - .' | tar -xf - -C TMP; bench-fs-ufs-crash summary TMP/*.jsonl"; return; fi
+	tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+	fetch results-crash "$tmp"
+	python3 "$here/bench-fs-ufs-crash" summary "$tmp"/*.jsonl
+}
+
+wait_for_phone() { # the reset takes the link down; wait for ssh again, then let the boot settle
+	sleep 20
+	n=0
+	until "$here/hanoip-ssh" true 2>/dev/null; do
+		n=$((n + 1))
+		[ "$n" -le 60 ] || { echo "the phone did not answer ssh within 10 minutes of the reset" >&2; exit 1; }
+		sleep 10
+	done
+	sleep 30
+}
+
+crash_trial() { # crash_trial ARM TRIAL: a fresh filesystem, 6 to 14 s of durable writes, the reset, the check
+	run "$here/hanoip-sudo" "$dev prep $1"
+	if [ -n "${DRY_RUN:-}" ]; then
+		echo "+ hanoip-sudo 'bench-fs-ufs-crash write $dir/mnt' > ACKS &; sleep 6..14; hanoip-sudo '$dev boom'; wait for the phone"
+		echo "+ hanoip-sudo '$dev recover $1 $2 LAST_ACKED_NUMBER'"; return
+	fi
+	acks=$(mktemp)
+	"$here/hanoip-sudo" "python3 $dir/bench-fs-ufs-crash write $dir/mnt" > "$acks" 2>/dev/null &
+	writer=$!
+	sleep "$(awk 'BEGIN { srand(); print 6 + int(rand() * 9) }')"
+	"$here/hanoip-sudo" "$dev boom" > /dev/null 2>&1 || true
+	kill "$writer" 2>/dev/null || true
+	wait "$writer" 2>/dev/null || true
+	last=$(grep -E '^[0-9]+$' "$acks" | tail -1); rm -f "$acks"
+	[ -n "$last" ] || { echo "trial $2 of $1: the writer promised no record before the reset" >&2; return 1; }
+	wait_for_phone
+	"$here/hanoip-sudo" "$dev recover $1 $2 $last"
+}
+
+crash() { # crash ARM TRIALS
+	[ $# -eq 2 ] && [ "$2" -ge 1 ] 2>/dev/null || { echo "usage: $0 crash ARM TRIALS (got '$*')" >&2; exit 2; }
+	t=1
+	while [ "$t" -le "$2" ]; do crash_trial "$1" "$t"; t=$((t + 1)); done
+	run "$here/hanoip-sudo" "$dev cleanup"
+}
+
+cmd=${1:-}; [ $# -eq 0 ] || shift
+case $cmd in
+push) push ;;
+run) start "$@" ;;
+status) status ;;
+report) report "$@" ;;
+crash) crash "$@" ;;
+crash-report) crash_report ;;
+*) echo "usage: $0 push | run ARM... | status | report [BASELINE [DIR]] | crash ARM TRIALS | crash-report (got '$cmd')" >&2; exit 2 ;;
+esac

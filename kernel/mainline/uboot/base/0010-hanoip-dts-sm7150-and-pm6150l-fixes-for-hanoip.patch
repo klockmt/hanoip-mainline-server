@@ -1,0 +1,282 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hanoip <hanoip@localhost>
+Date: Sat, 24 Oct 2026 14:19:34 +0000
+Subject: [PATCH] hanoip: dts: sm7150 and pm6150l fixes for hanoip
+
+---
+  dts/upstream/src/arm64/qcom/pm6150l.dtsi | 19 ++++++
+  dts/upstream/src/arm64/qcom/sm7150.dtsi  | 73 ++++++++++++++----------
+  2 files changed, 63 insertions(+), 29 deletions(-)
+
+diff --git a/dts/upstream/src/arm64/qcom/pm6150l.dtsi b/dts/upstream/src/arm64/qcom/pm6150l.dtsi
+index 334f976f..3ea345b7 100644
+--- a/dts/upstream/src/arm64/qcom/pm6150l.dtsi
++++ b/dts/upstream/src/arm64/qcom/pm6150l.dtsi
+@@ -135,5 +135,24 @@
+ 
+ 			status = "disabled";
+ 		};
++
++		pm6150l_lcdb: regulator@ec00 {
++			compatible = "qcom,pm6150l-lcdb";
++			reg = <0xec00>;
++			interrupts = <0x5 0xec 0x1 IRQ_TYPE_EDGE_RISING>;
++			interrupt-names = "sc-err";
++
++			lcdb_lab: lab {
++				regulator-name = "lcdb_lab";
++				regulator-min-microvolt = <5500000>;
++				regulator-max-microvolt = <5500000>;
++			};
++
++			lcdb_ibb: ibb {
++				regulator-name = "lcdb_ibb";
++				regulator-min-microvolt = <5500000>;
++				regulator-max-microvolt = <5500000>;
++			};
++		};
+ 	};
+ };
+diff --git a/dts/upstream/src/arm64/qcom/sm7150.dtsi b/dts/upstream/src/arm64/qcom/sm7150.dtsi
+index ebcc512a..da29fe02 100644
+--- a/dts/upstream/src/arm64/qcom/sm7150.dtsi
++++ b/dts/upstream/src/arm64/qcom/sm7150.dtsi
+@@ -643,7 +643,14 @@
+ 	};
+ 
+ 	pmu-a76 {
+-		compatible = "arm,cortex-a78-pmu";
++		/*
++		 * A76, não A78: o nó se chama pmu-a76 e o cluster é Cortex-A76
++		 * (Kryo 470 Gold). O compatible estava "arm,cortex-a78-pmu",
++		 * herdado do fork. Funcionalmente o init é o mesmo
++		 * (PMUV3_INIT_SIMPLE nos dois), mas o nome do PMU registrado sai
++		 * errado (armv8_cortex_a78) e confunde qualquer análise de perf.
++		 */
++		compatible = "arm,cortex-a76-pmu";
+ 		interrupts = <GIC_PPI 7 IRQ_TYPE_LEVEL_LOW>;
+ 	};
+ 
+@@ -1424,11 +1431,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				required-opps = <&rpmhpd_opp_low_svs>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1460,11 +1467,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				operating-points-v2 = <&qup_opp_table>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1497,11 +1504,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				required-opps = <&rpmhpd_opp_low_svs>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1533,11 +1540,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				operating-points-v2 = <&qup_opp_table>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1570,11 +1577,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				required-opps = <&rpmhpd_opp_low_svs>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1606,11 +1613,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				operating-points-v2 = <&qup_opp_table>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1643,7 +1650,7 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				operating-points-v2 = <&qup_opp_table>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&system_noc A1NOC_SNOC_MAS QCOM_ICC_TAG_ALWAYS
+ 						 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ALWAYS>;
+@@ -1668,11 +1675,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				required-opps = <&rpmhpd_opp_low_svs>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1704,11 +1711,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				required-opps = <&rpmhpd_opp_low_svs>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1740,11 +1747,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				operating-points-v2 = <&qup_opp_table>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1777,7 +1784,7 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				operating-points-v2 = <&qup_opp_table>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&system_noc A1NOC_SNOC_MAS QCOM_ICC_TAG_ALWAYS
+ 						 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ALWAYS>;
+@@ -1802,11 +1809,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				required-opps = <&rpmhpd_opp_low_svs>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1838,11 +1845,11 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				operating-points-v2 = <&qup_opp_table>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+-						<&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++						<&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+ 				interconnect-names = "qup-core",
+ 						     "qup-config",
+@@ -1875,7 +1882,7 @@
+ 				power-domains = <&rpmhpd RPMHPD_CX>;
+ 				operating-points-v2 = <&qup_opp_table>;
+ 
+-				interconnects = <&aggre1_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
++				interconnects = <&aggre2_noc MASTER_QUP_1 QCOM_ICC_TAG_ALWAYS
+ 						 &config_noc SLAVE_QUP_1 QCOM_ICC_TAG_ALWAYS>,
+ 						<&system_noc A1NOC_SNOC_MAS QCOM_ICC_TAG_ALWAYS
+ 						 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ALWAYS>;
+@@ -1969,6 +1976,7 @@
+ 				 <&gcc GCC_AGGRE_UFS_PHY_AXI_CLK>,
+ 				 <&gcc GCC_UFS_PHY_AHB_CLK>,
+ 				 <&gcc GCC_UFS_PHY_UNIPRO_CORE_CLK>,
++				 <&gcc GCC_UFS_PHY_ICE_CORE_CLK>,
+ 				 <&rpmhcc RPMH_CXO_CLK>,
+ 				 <&gcc GCC_UFS_PHY_TX_SYMBOL_0_CLK>,
+ 				 <&gcc GCC_UFS_PHY_RX_SYMBOL_0_CLK>;
+@@ -1976,6 +1984,7 @@
+ 				      "bus_aggr_clk",
+ 				      "iface_clk",
+ 				      "core_clk_unipro",
++				      "core_clk_ice",
+ 				      "ref_clk",
+ 				      "tx_lane0_sync_clk",
+ 				      "rx_lane0_sync_clk";
+@@ -2066,8 +2075,6 @@
+ 				      "ref_aux",
+ 				      "qref";
+ 
+-			resets = <&ufs_mem_hc 0>;
+-			reset-names = "ufsphy";
+ 
+ 			power-domains = <&gcc UFS_PHY_GDSC>;
+ 
+@@ -2082,7 +2089,15 @@
+ 				     "qcom,inline-crypto-engine";
+ 			reg = <0x0 0x01d90000 0x0 0x8000>;
+ 
+-			clocks = <&gcc GCC_UFS_PHY_ICE_CORE_CLK>;
++			clocks = <&gcc GCC_UFS_PHY_AXI_CLK>,
++				 <&gcc GCC_UFS_MEM_CLKREF_CLK>,
++				 <&gcc GCC_UFS_PHY_AHB_CLK>,
++				 <&gcc GCC_UFS_PHY_ICE_CORE_CLK>;
++			clock-names = "ufs_core_clk", "bus_clk", "iface_clk", "ice_core_clk";
++			qcom,enable-ice-clk;
++			qcom,op-freq-hz = <0>, <0>, <0>, <300000000>;
++
++			power-domains = <&gcc UFS_PHY_GDSC>;
+ 		};
+ 
+ 		ipa: ipa@1e40000 {

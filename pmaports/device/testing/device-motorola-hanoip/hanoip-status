@@ -2,7 +2,7 @@
 # Phone health in one screen, one group of values per line; `hanoip-status -h` says what each
 # line is and where it comes from. HANOIP_SYS_DIR replaces /sys, for tests (scripts/test-status).
 # shortcut: traffic is the rate over 1 s on the default route, not the link capacity.
-# shortcut: body is quiet_therm when it converts, else the PMIC die (pm6150-thermal): no case sensor converts on PM6150 yet (issue #44).
+# Body is quiet_therm when it reads, else the PMIC die (pm6150-thermal): a boot from an older U-Boot has no quiet_therm (issues #44, #60).
 if [ "${1:-}" = -h ]; then
 	cat <<'EOF'
 One line each, in this order:
@@ -79,7 +79,8 @@ fi
 cycles=$(rd $bat/cycle_count n/a)
 
 echo "Server - $lat_gw | $pinghost  - $lat_net"
-echo "$dev rx $(( (rx1-rx0)*8/1000 )) kbit/s, tx $(( (tx1-tx0)*8/1000 )) kbit/s"
+if [ -n "$dev" ]; then echo "$dev rx $(( (rx1-rx0)*8/1000 )) kbit/s, tx $(( (tx1-tx0)*8/1000 )) kbit/s"
+else echo "n/a rx n/a, tx n/a"; fi
 echo "CPU - $(( ((t1-t0)-(id1-id0))*100/(t1-t0) )) % | $freqs | $(zones 'cpu-*-usr' 'cpu[0-9]*-thermal') °C"
 echo "GPU - $gpubusy | $(( gpuhz / 1000000 )) MHz | $(zones 'gpuss-*-usr' 'gpuss[0-9]*-thermal') °C | $gpu"
 awk -v temp="$(zones ddr-usr ddr-thermal)" '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "RAM - %.0f %% | %.1f/%.1f GB | %s °C\n", (t-a)*100/t, (t-a)/1048576, t/1048576, temp}' /proc/meminfo

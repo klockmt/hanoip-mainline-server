@@ -1,0 +1,98 @@
+#!/bin/sh
+# Checks hanoip-flash-guard against a fake UFS health descriptor and a fake alert command (no phone): the first run only
+# notes where the flash stands, unless the spare blocks already warn; a rise in life used or in spare blocks used is told
+# once; a lower or equal value says nothing; an alert that fails is sent again on the next run; DRY_RUN=1 sends and writes
+# nothing; a missing descriptor fails the run. Also that the package ships it and enables the timer.
+set -eu
+cd "$(dirname "$0")/.."
+pkg=pmaports/device/testing/device-motorola-hanoip
+script=$pkg/hanoip-flash-guard
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+[ -f "$script" ] || fail "$script is missing"
+
+health=$dir/sys/bus/platform/devices/1d84000.ufshc/health_descriptor
+mkdir -p "$health"
+# The alert command: one line per message; it fails while $dir/offline exists.
+cat > "$dir/alert" <<EOF
+#!/bin/sh
+[ ! -e "$dir/offline" ] || exit 1
+printf '%s\n' "\$1" >> "$dir/alerts"
+EOF
+chmod +x "$dir/alert"
+export HANOIP_SYS_DIR="$dir/sys" HANOIP_FLASH_GUARD_STATE="$dir/state" HANOIP_ALERT_CMD="$dir/alert"
+
+# set_health <eol> <life_a> <life_b>, as the kernel prints them
+set_health() {
+	printf '%s\n' "$1" > "$health/eol_info"
+	printf '%s\n' "$2" > "$health/life_time_estimation_a"
+	printf '%s\n' "$3" > "$health/life_time_estimation_b"
+}
+fresh() { rm -rf "$dir/state" "$dir/alerts" "$dir/offline"; set_health "$@"; }
+run() { python3 "$script" > "$dir/out" 2> "$dir/err" || fail "the script exited non-zero: $(cat "$dir/err")"; }
+alerts() { [ -f "$dir/alerts" ] && wc -l < "$dir/alerts" || echo 0; }
+last() { tail -n 1 "$dir/alerts"; }
+
+fresh 0x01 0x04 0x04
+run; run
+[ "$(alerts)" = 0 ] || fail "it alerted on the values it found on the first run: $(last)"
+
+set_health 0x01 0x04 0x05
+run
+[ "$(alerts)" = 1 ] || fail "a rise in life used was not told once, got $(alerts)"
+case $(last) in *"40 a 50 %"*"30 a 40 %"*) ;; *) fail "the message does not give the new and the old range: $(last)" ;; esac
+run
+[ "$(alerts)" = 1 ] || fail "the same value was told twice"
+
+set_health 0x01 0x04 0x04
+run
+set_health 0x01 0x05 0x05
+run
+[ "$(alerts)" = 1 ] || fail "a value that was already told was told again after reading lower"
+
+set_health 0x02 0x05 0x05
+run
+[ "$(alerts)" = 2 ] || fail "a warning on the spare blocks was not told"
+case $(last) in *"80 %"*) ;; *) fail "the message does not say the spare blocks warn: $(last)" ;; esac
+
+fresh 0x02 0x04 0x04
+run
+[ "$(alerts)" = 1 ] || fail "spare blocks already warning on the first run were not told"
+
+fresh 0x01 0x0a 0x0a
+run
+set_health 0x01 0x0b 0x0b
+run
+case $(last) in *"mais de 100 %"*) ;; *) fail "a device past its life is not named so: $(last)" ;; esac
+
+fresh 0x01 0x04 0x04
+run
+set_health 0x01 0x05 0x05
+touch "$dir/offline"
+python3 "$script" > "$dir/out" 2> "$dir/err" && fail "a failed alert did not fail the run"
+rm "$dir/offline"
+run
+[ "$(alerts)" = 1 ] || fail "the alert that failed was not sent again, got $(alerts)"
+
+fresh 0x01 0x04 0x04
+run
+set_health 0x01 0x05 0x05
+before=$(cat "$dir/state/told")
+DRY_RUN=1 run
+[ "$(alerts)" = 0 ] || fail "DRY_RUN sent an alert"
+[ "$(cat "$dir/state/told")" = "$before" ] || fail "DRY_RUN changed the state"
+grep -q "40 a 50 %" "$dir/out" || fail "DRY_RUN does not show the message: $(cat "$dir/out")"
+
+rm "$health/eol_info"
+python3 "$script" > "$dir/out" 2> "$dir/err" && fail "a missing descriptor passed in silence"
+
+# Shipped: the package puts the script where the unit reads it and the preset enables the timer.
+for f in hanoip-flash-guard:etc/hanoip hanoip-flash-guard.service:etc/systemd/system hanoip-flash-guard.timer:etc/systemd/system; do
+	name=${f%:*} to=${f#*:}
+	grep -q "\"\$srcdir/$name\" \"\$pkgdir/$to/$name\"" $pkg/APKBUILD || fail "the APKBUILD does not install $name"
+	grep -q "$to/$name\\b" $pkg/APKBUILD || fail "$name is not listed for its subpackage"
+done
+grep -qx 'enable hanoip-flash-guard.timer' $pkg/hanoip.preset || fail "the preset does not enable the timer"
+grep -q '^ExecStart=/usr/bin/python3 /etc/hanoip/hanoip-flash-guard$' $pkg/hanoip-flash-guard.service || fail "the unit does not run the script"
+echo "flash-guard: ok"

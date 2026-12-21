@@ -6,16 +6,19 @@
 # disk too, so for a stalled disk the only way back is a kernel reset that needs neither the disk nor systemd.
 # Every round (STEP s) it:
 # - writes and fsyncs a file on / in a thread; if one has not finished after STALL s, it writes why to /dev/kmsg, asks
-#   the kernel to list the blocked tasks (sysrq w) and crashes it (sysrq c): a panic keeps the RAM log (pstore), and
-#   kernel.panic (hanoip-sentinel.conf) reboots 10 s later;
-# - asks AdGuard for a name on 127.0.0.1 (any answer counts: upstreams down still give SERVFAIL), reads sshd's "SSH-"
+#   the kernel to list the blocked tasks (sysrq w) and crashes it (sysrq c); kernel.panic (hanoip-sentinel.conf)
+#   reboots 10 s later. pstore kept nothing of the 2026-12-15 crash (issue #53), so the reports below carry the log;
+# - asks AdGuard for a name on 127.0.0.1 (any answer counts: upstreams down still give SERVFAIL; nothing on the port
+#   counts too, since hanoip-adguard-cable stops AdGuard on purpose while eth0 lacks the LAN address), reads sshd's "SSH-"
 #   banner on 127.0.0.1:22 (every third round) and asks tailscaled's local API for its state. After FAILS bad rounds in a row it restarts
 #   that service and says so on Telegram; if AdGuard or sshd are still down GIVEUP s later it reboots (tailscaled
 #   only gets restarts: it is also down when the internet is, and hanoip-watchdog covers the network).
 # When a write has been stuck for REPORT s, and again just before the crash, it reads the storage's state (requests in
-# flight on the UFS disk, the loop and the root, the CX power level, the UFS clock and runtime PM state, its non-zero
+# flight on the UFS disk, the loop and the root, the CX power level, the UFS clock, whether it scales, its runtime PM state, its non-zero
 # error counters, I/O pressure and the tasks blocked on I/O) and sends it to the kernel log and to Telegram over a
 # connection it can make without the disk: the token, the TLS context and Telegram's address are loaded beforehand.
+# After each report it asks for the blocked tasks' stacks (sysrq w) and sends the kernel log, read from /dev/kmsg, as a
+# file (hanoip-kernel-stuck-*.txt, hanoip-kernel-crash-*.txt).
 # Each read runs in a thread with a timeout, since a stuck UFS can hold sysfs too.
 # Its memory is locked and it runs no program on the disk-stall path. Run by hanoip-sentinel.service, as root.
 # The HANOIP_* variables point it at fakes and run a set number of rounds, for tests (scripts/test-sentinel).
@@ -34,6 +37,7 @@ ALIVE = E("HANOIP_SENTINEL_FILE", "/var/lib/hanoip/sentinel-alive")
 SYSRQ = E("HANOIP_SYSRQ", "/proc/sysrq-trigger")
 KMSG = E("HANOIP_KMSG", "/dev/kmsg")
 DNS = (E("HANOIP_SENTINEL_DNS_HOST", "127.0.0.1"), int(E("HANOIP_SENTINEL_DNS_PORT", "53")))
+DNS_WAIT = float(E("HANOIP_SENTINEL_DNS_WAIT", "5"))
 SSH = (E("HANOIP_SENTINEL_SSH_HOST", "127.0.0.1"), int(E("HANOIP_SENTINEL_SSH_PORT", "22")))
 TS_SOCK = E("HANOIP_SENTINEL_TS_SOCK", "/run/tailscale/tailscaled.sock")
 SYSTEMCTL = shlex.split(E("HANOIP_SYSTEMCTL", "systemctl"))
@@ -100,6 +104,7 @@ def state():
     parts = [f"inflight sdb={inflight['sdb']} loop0={inflight['loop0']} root={inflight[root]}",
              f"cx={readf('/sys/kernel/debug/pm_genpd/cx/perf_state')}",
              f"ufs_freq={readf(f'/sys/class/devfreq/{UFS}/cur_freq')}",
+             f"ufs_clkscale={readf(f'/sys/bus/platform/devices/{UFS}/clkscale_enable')}",
              f"ufs_rpm={readf(f'/sys/bus/platform/devices/{UFS}/power/runtime_status')}",
              f"wlun_rpm={readf('/sys/bus/scsi/devices/0:0:0:49488/power/runtime_status')}"]
     stats = readf(f"/sys/kernel/debug/ufshcd/{UFS}/stats")
@@ -141,28 +146,100 @@ class Telegram:
             if r:
                 self.addr = r[0][4]
 
-    def send(self, text):
+    def _post(self, method, body, ctype, limit):
         if not (self.token and self.addr):
             return False
         def go():
             try:
-                sock = socket.create_connection(self.addr, timeout=10)
+                sock = socket.create_connection(self.addr, timeout=limit - 5)
                 if self.tls:
                     sock = self.ctx.wrap_socket(sock, server_hostname=self.host.split(":")[0])
-                c = http.client.HTTPConnection(self.host, timeout=10)
+                c = http.client.HTTPConnection(self.host, timeout=limit - 5)
                 c.sock = sock
-                body = json.dumps({"chat_id": self.owner, "text": text}).encode()
-                c.request("POST", f"/bot{self.token}/sendMessage", body, {"Content-Type": "application/json"})
+                c.request("POST", f"/bot{self.token}/{method}", body, {"Content-Type": ctype})
                 return c.getresponse().status == 200
             except (OSError, http.client.HTTPException):
                 return False
-        return bool(timed(go, 15))
+        return bool(timed(go, limit))
+
+    def send(self, text):
+        body = json.dumps({"chat_id": self.owner, "text": text}).encode()
+        return self._post("sendMessage", body, "application/json", 15)
+
+    def send_file(self, name, content):
+        """content (bytes) as a document named name; multipart built by hand, so nothing is imported from the disk."""
+        b = "hanoip-sentinel-part"
+        head = (f'--{b}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{self.owner}\r\n'
+                f'--{b}\r\nContent-Disposition: form-data; name="document"; filename="{name}"\r\n'
+                "Content-Type: text/plain\r\n\r\n")
+        body = head.encode() + content + f"\r\n--{b}--\r\n".encode()
+        return self._post("sendDocument", body, f"multipart/form-data; boundary={b}", 30)
+
+
+def kernel_log(limit=4 << 20):
+    """The kernel's log ring from /dev/kmsg (memory only), dmesg-style: '[secs] text' per record, the newest limit bytes.
+    Reads for 3 s at most: a kernel that keeps logging (400 KB went through the 128 KB ring while it was read on the
+    phone, 2026-12-15) never lets the read reach the end, and a timeout would send nothing."""
+    def go():
+        lines, size, end = [], 0, time.monotonic() + 3
+        try:
+            fd = os.open(KMSG, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            return ""
+        try:
+            while time.monotonic() < end:
+                try:
+                    rec = os.read(fd, 8192)
+                except BlockingIOError:
+                    break  # the end of the ring
+                except BrokenPipeError:
+                    continue  # that record was overwritten while reading
+                if not rec:
+                    break
+                for line in kmsg_lines(rec.decode(errors="replace")):
+                    lines.append(line)
+                    size += len(line) + 1
+                while size > limit and lines:
+                    size -= len(lines.pop(0)) + 1
+        finally:
+            os.close(fd)
+        return "\n".join(lines)[-limit:]
+    return timed(go, 5) or ""
+
+
+def kmsg_lines(rec):
+    """'prio,seq,usec,flags;text' records to '[secs] text'; ' KEY=value' lines dropped, other lines kept as they are."""
+    out = []
+    for line in rec.splitlines():
+        if line.startswith(" "):
+            continue
+        head, sep, text = line.partition(";")
+        fields = head.split(",")
+        if sep and len(fields) >= 3 and fields[2].isdigit():
+            usec = int(fields[2])
+            line = f"[{usec // 1000000:5d}.{usec % 1000000:06d}] {text}"
+        out.append(line)
+    return out
+
+
+def sysrq(c):
+    try:
+        with open(SYSRQ, "a") as f:
+            f.write(c)  # one write per letter: the kernel reads one command per write
+    except OSError:
+        pass
 
 
 def report(bot, stalled, final):
     line = f"{'crashing the kernel' if final else 'a write is stuck'} after {stalled:.0f} s: {state()}"
     kmsg(line)
     bot.send(f"hanoip-sentinel: {line}")
+    # The disk is what hangs, so the journal and pstore keep nothing (issue #53): the stacks of the blocked tasks
+    # (sysrq w) and the kernel log leave the phone as a file.
+    sysrq("w")
+    log = kernel_log()
+    if log:
+        bot.send_file(f"hanoip-kernel-{'crash' if final else 'stuck'}-{time.time():.0f}.txt", log.encode())
 
 
 class Disk:
@@ -195,21 +272,22 @@ class Disk:
 def crash(stalled):
     kmsg(f"stuck for {stalled:.0f} s (a write to {ALIVE}, or a reboot that never came): crashing the kernel to reboot")
     for c in "wc":
-        try:
-            with open(SYSRQ, "a") as f:
-                f.write(c)  # one write per letter: the kernel reads one command per write
-        except OSError:
-            pass
+        sysrq(c)
 
 
 def dns_ok():
+    """True when AdGuard answers, or when nothing listens on its port. hanoip-adguard-cable stops AdGuard on purpose while
+    eth0 lacks the LAN address; counting that as a hang rebooted the phone every 5 minutes off the hub (2026-12-20).
+    A stopped AdGuard is the cable unit's to start; the sentinel is for the one that takes the query and never answers."""
     q = os.urandom(2) + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01"
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.settimeout(5)
+        s.settimeout(DNS_WAIT)
         try:
             s.connect(DNS)  # connected, so a closed port fails at once instead of after the timeout
             s.send(q)
             return s.recv(512)[:2] == q[:2]
+        except ConnectionRefusedError:
+            return True  # nothing on the port: stopped, not hung
         except OSError:
             return False
 
