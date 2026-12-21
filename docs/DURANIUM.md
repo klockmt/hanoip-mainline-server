@@ -676,3 +676,20 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
   `swappiness=180`, the services active, `clkscale_enable` 0, a name resolved by AdGuard; 50.7 s in all. The kernel log
   matches the previous boot for errors (none).
 - **Not measured:** the kernel's speed with `-mtune` against without it.
+
+## Image `26122004` (`pkgrel 77`): Wi-Fi and uptime off the hub (2026-12-21)
+
+- **Why.** Off the hub the phone had no Wi-Fi (`wld0`, #59) and rebooted every 5 minutes (`hanoip-sentinel`, #61).
+- **Build.** As for `26122002`: `scripts/setup-pmaports`, `scripts/pmb build --force device-motorola-hanoip` (1 min 47 s),
+  `scripts/duranium-image` with the same options (2 min 54 s). The kernel package was not rebuilt.
+- **Checked inside the image** against `26122003` (both `usr` erofs extracted in a container): one file added
+  (`10-hanoip-wlan.link`), none lost; changed: `hanoip-sentinel`, `pkgrel`, the package list, the version files and the
+  last-change date in `shadow`. The link file and the sentinel are equal to the repo's.
+- **Delivery.** `zstd -12`, over the USB cable at 1 MB/s with `hanoip-sentinel` stopped for that boot (it would have
+  rebooted the phone during the copy), three SHA-256 equal on both sides, `systemd-sysupdate update`, reboot; `26122003`
+  is the protected fallback. The user approved the write and the reboot.
+- **Boot, off the hub.** `IMAGE_VERSION=26122004`, `running`, nothing failed, slot `_b` marked successful, the boot
+  counter cleared. `wlan0` (from `10-hanoip-wlan.link`) connected by itself. At 732 s, still the same boot: SSH over the
+  tailnet, a name resolved, AdGuard stopped by design, no restart or reboot asked by the sentinel.
+- **Not checked on `26122004`:** the hub (Ethernet, AdGuard starting, Wi-Fi going off and back). The sentinel still
+  logs a `socket.gaierror` traceback when it looks up Telegram's address before the network is up; it is harmless.
