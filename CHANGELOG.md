@@ -31,6 +31,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   what it found. The addresses it missed are out of the docs and tests; the git history still has them.
 - The dashboard answers only when opened by its address or a tailnet name, and bounds idle connections.
 - The black box log is readable by root only, and a process name can no longer write a line in it.
+- The DNS warm-up has a limit on memory and time.
 
 ## [3.0.1] - 2026-12-21
 

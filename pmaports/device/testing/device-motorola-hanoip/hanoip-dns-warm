@@ -24,6 +24,7 @@ SRC = os.environ.get("HANOIP_DNS_WARM_SRC", "127.0.0.2")
 DAYS = float(os.environ.get("HANOIP_DNS_WARM_DAYS", "7"))
 WAIT = float(os.environ.get("HANOIP_DNS_WARM_WAIT", "600"))  # seconds to wait for AdGuard's first answer
 MAX = 5000  # name/type pairs at most, the most asked first
+SEEN = 4 * MAX  # pairs counted at most: a device that asks for random names must not fill the memory
 TYPES = {"A": 1, "AAAA": 28, "HTTPS": 65}
 
 
@@ -52,7 +53,7 @@ def logged():
                 return sorted(count, key=lambda k: -count[k])[:MAX]
             qn = e.get("question") or {}
             key = (qn.get("name", ""), qn.get("type", ""))
-            if key[0] and key[1] in TYPES and e.get("client") != SRC:
+            if key[0] and key[1] in TYPES and e.get("client") != SRC and (key in count or len(count) < SEEN):
                 count[key] = count.get(key, 0) + 1
         older = page.get("oldest") or ""
         if not rows or not older:

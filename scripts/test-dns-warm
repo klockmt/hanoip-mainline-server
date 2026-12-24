@@ -73,7 +73,22 @@ if out=$(HANOIP_DNS_WARM_WAIT=0 python3 "$script"); then fail "it succeeded with
 [ "$out" = "AdGuard gave no answer, nothing warmed" ] || fail "unexpected message with AdGuard silent: $out"
 [ "$(wc -l < "$dir/queries")" = 1 ] || fail "it kept asking with AdGuard silent"
 
+# A log flooded with random names: the pairs kept in memory stay bounded, and the names already known still count.
+python3 - "$script" <<'EOF' || fail "a flooded query log is not bounded"
+import importlib.machinery, importlib.util, io, json, sys, time
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("warm", sys.argv[1])
+warm = importlib.util.module_from_spec(importlib.util.spec_from_loader("warm", loader)); loader.exec_module(warm)
+warm.SEEN, now = 10, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+names = [f"n{i}.example" for i in range(500)] + ["n3.example"] * 3
+pages = [{"data": [{"time": now, "question": {"name": n, "type": "A"}, "client": "c"} for n in names], "oldest": "x"}, {"data": []}]
+warm.urllib.request.urlopen = lambda *a, **k: io.BytesIO(json.dumps(pages.pop(0)).encode())
+pairs = warm.logged()
+sys.exit(not (len(pairs) == 10 and pairs[0] == ("n3.example", "A")))
+EOF
+
 u=$pkg/hanoip-dns-warm.service
+grep -qx 'MemoryMax=256M' $u && grep -qx 'TimeoutStartSec=30min' $u || fail "the unit has no limit on memory or time"
 grep -qx 'WantedBy=adguardhome.service' $u || fail "the unit is not pulled in by adguardhome"
 grep -qx 'PartOf=adguardhome.service' $u || fail "the unit does not rerun when adguardhome restarts"
 grep -qx 'RemainAfterExit=yes' $u || fail "the unit would rerun at every 'systemctl start adguardhome' of the cable unit"

@@ -12,6 +12,9 @@ RemainAfterExit=yes
 # The script is under /etc/hanoip, which is noexec on Duranium, so python3 reads it. It only needs loopback.
 ExecStart=/usr/bin/python3 /etc/hanoip/hanoip-dns-warm
 DynamicUser=yes
+# the wait for the network (10 min) and the queries; a query log flooded with names must not keep it running
+TimeoutStartSec=30min
+MemoryMax=256M
 # The login of AdGuard's API (scripts/adguard-install). Without the file the credential is empty and the unit still starts.
 LoadCredential=adguard-auth:/etc/hanoip/adguard-auth
 SetCredential=adguard-auth:
