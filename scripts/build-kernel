@@ -16,7 +16,7 @@ if [ ! -f "$tree/Makefile" ]; then
 	[ -s "$tmp" ] || curl -fL --retry 3 -o "$tmp" "$url"
 	want=$(grep "linux-motorola-hanoip-$commit.tar.gz" "$pkg/APKBUILD" | tail -1 | cut -d' ' -f1)
 	have=$(sha512sum "$tmp" | cut -d' ' -f1)
-	[ "$want" = "$have" ] || echo "WARNING: tarball checksum differs from APKBUILD (GitHub may recompress archives); continuing." >&2
+	[ "$want" = "$have" ] || { echo "$tmp has sha512 $have, expected $want (the APKBUILD). Delete it to download again; nothing was unpacked." >&2; exit 1; }
 	tar -xzf "$tmp" -C "$tree" --strip-components=1
 fi
 

@@ -1,0 +1,39 @@
+#!/bin/sh
+# No build uses a source that is not the pinned one: a tarball with another hash stops build-kernel and build-mainline-kernel
+# before anything runs in it, and build-image never lets pmbootstrap rewrite the checksums. Nothing is downloaded.
+set -eu
+cd "$(dirname "$0")/.."
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+bad=0
+fail() { echo "FAIL: $*" >&2; bad=1; }
+mkdir -p "$dir/scripts" "$dir/bin" "$dir/k/tree" "$dir/ml/dl" "$dir/src/linux-7.3"
+cp scripts/env.sh scripts/build-kernel scripts/build-mainline-kernel scripts/build-image "$dir/scripts/"
+ln -s "$PWD/pmaports" "$dir/pmaports"; ln -s "$PWD/kernel" "$dir/kernel"
+printf 'KERNEL_DOWNSTREAM_DIR=%s/k/tree\nHANOIP_MAINLINE_DIR=%s/ml\nPMBOOTSTRAP=%s/bin/pmbootstrap\nPMAPORTS_DIR=%s/p\nPMB_WORK=%s/w\n' "$dir" "$dir" "$dir" "$dir" "$dir" > "$dir/.env"
+for c in curl git pmbootstrap; do printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$c" "$dir" > "$dir/bin/$c"; done
+chmod +x "$dir/bin/"*
+: > "$dir/calls"
+run() { (cd "$dir" && PATH="$dir/bin:$PATH" sh "scripts/$1") > "$dir/out" 2>&1; }
+
+# A tarball that is complete but not the pinned one.
+echo 'all:' > "$dir/src/linux-7.3/Makefile"
+commit=$(sed -n 's/^_commit="\(.*\)"/\1/p' pmaports/device/downstream/linux-motorola-hanoip/APKBUILD)
+tar -C "$dir/src" -czf "$dir/k/.hanoip-kernel-$commit.tar.gz" linux-7.3
+if run build-kernel; then fail "build-kernel went on with a tarball of another hash"; fi
+[ ! -e "$dir/k/tree/Makefile" ] || fail "build-kernel unpacked a tarball of another hash"
+grep -q 'expected' "$dir/out" || fail "build-kernel does not say which hash it wanted: $(cat "$dir/out")"
+
+# The list of hashes comes from the same server, so it does not vouch for the tarball.
+tar -C "$dir/src" -cJf "$dir/ml/dl/linux-7.3.tar.xz" linux-7.3
+(cd "$dir/ml/dl" && sha256sum linux-7.3.tar.xz > sha256sums.asc)
+if run build-mainline-kernel; then fail "build-mainline-kernel went on with a tarball of another hash"; fi
+[ ! -e "$dir/ml/linux" ] && ! grep -q '^git' "$dir/calls" || fail "build-mainline-kernel unpacked it, or ran git in it, before checking the hash"
+
+# The image build uses the committed sums.
+mkdir -p "$dir/k/tree/.output/arch/arm64/boot"; echo x > "$dir/k/tree/.output/arch/arm64/boot/Image.gz"; : > "$dir/calls"
+run build-image || fail "build-image failed with the stand-in pmbootstrap: $(tail -1 "$dir/out")"
+grep -q 'pmbootstrap.* build --force device-motorola-hanoip' "$dir/calls" || fail "build-image does not build the device package"
+if grep -q checksum "$dir/calls"; then fail "build-image rewrites the checksums from what it downloaded"; fi
+[ $bad -eq 0 ] && echo "build-sources: all checks pass"
+exit $bad

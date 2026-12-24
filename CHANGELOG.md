@@ -25,6 +25,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - Files with the phone's identity or a password are readable by their owner only: the modem's EFS copies on the phone, `.env`, the
   partition backups and the device tree of `abl-read-handover`. `collect-device` copies to shared storage only with `DEST=`.
 - `sh -x` no longer prints the phone's sudo password in any script.
+- The builds stop at a source whose hash is not the one in this repository (`build-image`, `build-kernel`, `build-mainline-kernel`).
 
 ## [3.0.1] - 2026-12-21
 

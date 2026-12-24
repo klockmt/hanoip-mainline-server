@@ -8,8 +8,8 @@ img=$tree/.output/arch/arm64/boot/Image.gz
 [ -s "$img" ] || { echo "No $img: run scripts/build-kernel first." >&2; exit 1; }
 
 pm() { run "$PMBOOTSTRAP" -p "$PMAPORTS_DIR" "$@"; }
-pm checksum linux-motorola-hanoip
-pm checksum device-motorola-hanoip
+# No `pmbootstrap checksum` here: it writes the hash of whatever was downloaded, so a tampered source would pass the build's own
+# check. The sums are the ones committed in the APKBUILDs (scripts/update-apkbuild-sums for this repo's files).
 # --envkernel packages the kernel already built in $tree/.output (it does not rebuild it).
 # Do NOT activate envkernel's own build: it runs mrproper and wipes .output.
 if [ -n "${DRY_RUN:-}" ]; then echo "+ (cd $tree && $PMBOOTSTRAP -p $PMAPORTS_DIR build --envkernel linux-motorola-hanoip)"; else (cd "$tree" && "$PMBOOTSTRAP" -p "$PMAPORTS_DIR" build --envkernel linux-motorola-hanoip); fi
