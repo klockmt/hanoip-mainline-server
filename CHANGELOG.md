@@ -29,6 +29,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - `push-firmware` takes only plain file names from the collection, and works from any folder.
 - `check-repo` also finds private addresses, tokens and the values of `.env`, in the index and in commits not pushed yet, and no longer prints
   what it found. The addresses it missed are out of the docs and tests; the git history still has them.
+- The dashboard answers only when opened by its address or a tailnet name, and bounds idle connections.
 
 ## [3.0.1] - 2026-12-21
 
