@@ -51,7 +51,7 @@ Everything is scripted. Steps marked **[manual]** need your hands on the phone o
 
 ```sh
 git clone https://github.com/klockmt/hanoip-mainline-server.git && cd hanoip-mainline-server
-cp .env.example .env      # [manual] set HANOIP_USER (the login name you will use) and adjust paths if you like
+install -m 600 .env.example .env      # [manual] set HANOIP_USER (the login name you will use) and adjust paths if you like
 scripts/check-host
 ```
 

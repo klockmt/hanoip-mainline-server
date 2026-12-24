@@ -4,6 +4,7 @@
 The device tree holds the phone's serial and MACs: write it outside the repository.
 Usage: scripts/abl-read-handover RAM.bin [OUT.dtb]    RAM.bin: 4 MiB from 0xaf000000 (kernel/mainline/tools/physmem_dump)
 """
+import os
 import sys
 
 CONSOLE, PMSG, ZONE_HEADER = 0x100000, 0x200000, 12
@@ -40,6 +41,7 @@ def main() -> None:
     print("".join(chr(c) if 32 <= c < 127 or c == 10 else "?" for c in text))
     if len(sys.argv) == 3:
         fdt = find_fdt(ram)
+        os.umask(0o077)  # it holds the serial and the MACs
         with open(sys.argv[2], "wb") as f:
             f.write(fdt)
         print(f"{sys.argv[2]} ({len(fdt)} bytes)")

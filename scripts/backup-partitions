@@ -12,7 +12,9 @@ adb get-state >/dev/null 2>&1 || { echo "No device in adb (enable USB debugging 
 device=$(adb shell getprop ro.product.device | tr -d '\r')
 [ "$device" = hanoip ] || { echo "This is '$device', not hanoip. Aborting." >&2; exit 1; }
 
+umask 077 # the images hold the phone's identity (serial, MACs, IMEI)
 mkdir -p "$out"
+chmod 700 "$out"
 cd "$out"
 for p in $parts; do
 	if [ -s "$p.img" ]; then echo "keep   $p.img (already exists)"; continue; fi

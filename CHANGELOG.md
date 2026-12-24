@@ -22,6 +22,8 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   dashboard are refused over the USB cable.
 - A flood of DNS queries or SSH connections, or a silenced gateway, can no longer keep the phone rebooting: `hanoip-sentinel` reboots
   for a service once a day at most, `hanoip-watchdog` for the network three times.
+- Files with the phone's identity or a password are readable by their owner only: the modem's EFS copies on the phone, `.env`, the
+  partition backups and the device tree of `abl-read-handover`. `collect-device` copies to shared storage only with `DEST=`.
 
 ## [3.0.1] - 2026-12-21
 

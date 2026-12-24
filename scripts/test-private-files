@@ -1,0 +1,46 @@
+#!/bin/sh
+# Files with the phone's identity or with passwords are readable by their owner only: the modem's EFS copies in /run/efs, the
+# partition backups, the collection, the device tree the ABL hands over, and .env. Runs on fixtures, without the phone.
+set -eu
+cd "$(dirname "$0")/.."
+pkg=pmaports/device/testing/device-motorola-hanoip
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+umask 022
+bad=0
+fail() { echo "FAIL: $*" >&2; bad=1; }
+mode() { stat -c %a "$1"; }
+mkdir -p "$dir/bin" "$dir/dev" "$dir/scripts"
+
+# The EFS copies, by the packaged script and by its twin in the root overlay.
+for p in modemst1 modemst2 fsg fsc; do echo "$p" > "$dir/dev/$p"; done
+printf '#!/bin/sh\n' > "$dir/bin/logger"; chmod +x "$dir/bin/logger"
+for script in "$pkg/hanoip-efs" kernel/mainline/root-overlay/usr/bin/hanoip-efs; do
+	rm -rf "$dir/run" "$dir/var"; mkdir "$dir/run"
+	sed "s|/run/efs|$dir/run/efs|g; s|/dev/disk/by-partlabel|$dir/dev|g; s|/var/lib/tqftpserv|$dir/var/tqftpserv|g" "$script" > "$dir/efs"
+	PATH="$dir/bin:$PATH" sh "$dir/efs" || fail "$script failed on the fixture"
+	[ "$(mode "$dir/run/efs")" = 700 ] && [ "$(mode "$dir/run/efs/modem_fs1")" = 600 ] ||
+		fail "$script leaves the EFS copies readable by others ($(mode "$dir/run/efs"), $(mode "$dir/run/efs/modem_fs1"))"
+done
+for script in "$pkg/hanoip-ml-modem.initd" kernel/mainline/root-overlay/etc/init.d/hanoip-ml-modem; do
+	awk '/^\tumask 077/ { on = 1 } /mkdir -p \/run\/efs|dd if=/ && !on { exit 1 }' "$script" || fail "$script copies the EFS before umask 077"
+done
+
+# The partition backups, from a stand-in adb.
+cp scripts/env.sh scripts/backup-partitions "$dir/scripts/"
+printf 'HANOIP_BACKUP_DIR=%s/backup\n' "$dir" > "$dir/.env"; chmod 644 "$dir/.env"
+printf '#!/bin/sh\ncase "$*" in *"id"*) echo "uid=0(root)" ;; *getprop*) echo hanoip ;; *) echo data ;; esac\n' > "$dir/bin/adb"; chmod +x "$dir/bin/adb"
+mkdir "$dir/backup"
+(cd "$dir" && PATH="$dir/bin:$PATH" sh scripts/backup-partitions) > "$dir/out" 2>&1 || fail "backup-partitions failed with the stand-in adb: $(tail -1 "$dir/out")"
+[ "$(mode "$dir/backup")" = 700 ] && [ "$(mode "$dir/backup/persist.img")" = 600 ] || fail "the partition backups are readable by others"
+[ "$(mode "$dir/.env")" = 600 ] || fail "env.sh leaves a .env with passwords readable by others"
+
+# The collection: root only, and in shared storage only when asked.
+c=scripts/collect-device
+awk '/umask 077/ { on = 1 } /collect_identity$/ && !/\(\)/ && !on { exit 1 }' "$c" || fail "$c collects before umask 077"
+grep -q '^: "${DEST=}"$' "$c" || fail "$c copies the collection to shared storage by default"
+
+# The handover's device tree.
+awk '/os.umask\(0o077\)/ { on = 1 } /open\(sys.argv\[2\]/ && !on { exit 1 }' scripts/abl-read-handover || fail "abl-read-handover writes the serial and MACs readable by others"
+[ $bad -eq 0 ] && echo "private-files: all checks pass"
+exit $bad

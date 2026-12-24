@@ -3,9 +3,10 @@
 #   KERNEL_DOWNSTREAM_DIR=/tmp/k scripts/build-kernel
 HANOIP_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 if [ ! -f "$HANOIP_ROOT/.env" ]; then
-	echo "Missing $HANOIP_ROOT/.env (copy .env.example and fill it in)." >&2
+	echo "Missing $HANOIP_ROOT/.env (install -m 600 .env.example .env, then fill it in)." >&2
 	exit 1
 fi
+chmod go= "$HANOIP_ROOT/.env" 2>/dev/null || true # it holds passwords, and a plain cp leaves it readable by other users
 # Never trace this eval: under sh -x it printed every value of .env, passwords included (docs/PITFALLS.md).
 case $- in *x*) set +x; _hanoip_xtrace=1 ;; *) _hanoip_xtrace= ;; esac
 eval "$(sed -n -E 's/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/export \1="${\1:-\2}"/p' "$HANOIP_ROOT/.env")"
