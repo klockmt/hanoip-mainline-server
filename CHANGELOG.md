@@ -32,6 +32,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - The dashboard answers only when opened by its address or a tailnet name, and bounds idle connections.
 - The black box log is readable by root only, and a process name can no longer write a line in it.
 - The DNS warm-up has a limit on memory and time.
+- A message with a broken character can no longer stop the Telegram bot.
 
 ## [3.0.1] - 2026-12-21
 

@@ -178,6 +178,21 @@ impl<'a> Reader<'a> {
         self.i += 4;
         u32::from_str_radix(s, 16).map_err(|_| "bad \\u escape".to_string())
     }
+    // The character of a pair whose first half was just read; None, with nothing consumed, when the second half is not there.
+    fn surrogate_pair(&mut self, high: u32) -> Option<u32> {
+        if high >= 0xDC00 || !self.b[self.i..].starts_with(b"\\u") {
+            return None;
+        }
+        let back = self.i;
+        self.i += 2;
+        match self.hex4() {
+            Ok(low) if (0xDC00..0xE000).contains(&low) => Some(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)),
+            _ => {
+                self.i = back;
+                None
+            }
+        }
+    }
     fn string(&mut self) -> Result<String, String> {
         self.eat(b'"')?;
         let mut out = Vec::new();
@@ -200,18 +215,9 @@ impl<'a> Reader<'a> {
                         b't' => '\t',
                         b'u' => {
                             let mut n = self.hex4()?;
-                            if (0xD800..0xDC00).contains(&n) {
-                                // a high surrogate must be followed by \uDC00-\uDFFF
-                                if self.b.get(self.i) == Some(&b'\\') && self.b.get(self.i + 1) == Some(&b'u') {
-                                    self.i += 2;
-                                    let lo = self.hex4()?;
-                                    if !(0xDC00..0xE000).contains(&lo) {
-                                        return Err("bad surrogate pair".into());
-                                    }
-                                    n = 0x10000 + ((n - 0xD800) << 10) + (lo - 0xDC00);
-                                } else {
-                                    return Err("lone surrogate".into());
-                                }
+                            if (0xD800..0xE000).contains(&n) {
+                                // a half on its own becomes U+FFFD: an error would make the bot ask for this update for ever
+                                n = self.surrogate_pair(n).unwrap_or(0xFFFD);
                             }
                             char::from_u32(n).ok_or("bad code point")?
                         }
@@ -684,9 +690,18 @@ mod tests {
         assert!(nomsg.get("message").is_none());
     }
 
+    // Refusing these would stop the bot at one update for ever: the offset only moves past an answer it can read.
+    #[test]
+    fn json_reader_replaces_half_a_surrogate_pair() {
+        for (half, want) in [(r#""a\ud83d""#, "a\u{FFFD}"), (r#""\ud83dx""#, "\u{FFFD}x"), (r#""\ude00x""#, "\u{FFFD}x"),
+                             (r#""\ud83d\u0041""#, "\u{FFFD}A"), (r#""\ud83d\ud83d\ude00""#, "\u{FFFD}😀")] {
+            assert_eq!(parse_json(half).unwrap(), Json::Str(want.into()), "{half}");
+        }
+    }
+
     #[test]
     fn json_reader_refuses_bad_input() {
-        for bad in ["", "{", "[1,]", "{\"a\"}", "{\"a\":1,}", "[1] x", "nul", "\"abc", "\"\\q\"", "\"\\ud83d\"", "\"\\ud83dx\"", "\"\\u12\"", "-", "{'a':1}"] {
+        for bad in ["", "{", "[1,]", "{\"a\"}", "{\"a\":1,}", "[1] x", "nul", "\"abc", "\"\\q\"", "\"\\u12\"", "\"\\ud83d\\u12\"", "-", "{'a':1}"] {
             assert!(parse_json(bad).is_err(), "{bad:?}");
         }
         let deep = "[".repeat(10_000) + &"]".repeat(10_000);
