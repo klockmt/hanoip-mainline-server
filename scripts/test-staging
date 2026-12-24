@@ -1,0 +1,32 @@
+#!/bin/sh
+# Files that root reads on the phone are staged where no other process can swap them: env.sh's stage_dir gives a private
+# folder in the login user's home, and no script names a fixed path in /tmp or /var/tmp (docs/PITFALLS.md). No phone.
+set -eu
+cd "$(dirname "$0")/.."
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+bad=0
+fail() { echo "FAIL: $*" >&2; bad=1; }
+
+for f in scripts/*; do
+	case $f in scripts/test-*) continue ;; esac
+	hit=$(grep -nE '(^|[^A-Za-z])/(var/)?tmp/[A-Za-z$]' "$f" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
+	[ -z "$hit" ] || fail "$f names a path in a folder shared by every process: $hit"
+done
+
+mkdir -p "$dir/scripts" "$dir/home"
+cp scripts/env.sh "$dir/scripts/"
+: > "$dir/.env"
+printf '. "$(dirname "$0")/env.sh"\nstage_dir\n' > "$dir/scripts/stage"
+# The stand-in phone runs the command with its own HOME; FAKE_STAGE answers something else.
+printf '#!/bin/sh\n[ -z "${FAKE_STAGE:-}" ] || { echo "$FAKE_STAGE"; exit 0; }\nHOME=%s/home sh -c "$1"\n' "$dir" > "$dir/scripts/hanoip-ssh"
+chmod +x "$dir/scripts/hanoip-ssh"
+one=$(sh "$dir/scripts/stage") && two=$(sh "$dir/scripts/stage") || fail "stage_dir fails"
+[ -d "$one" ] && [ "$one" != "$two" ] || fail "stage_dir gives no new folder: '$one' then '$two'"
+[ "$(stat -c %a "$one")" = 700 ] || fail "the staging folder has mode $(stat -c %a "$one"), expected 700"
+for answer in '' / '/tmp/x; reboot' 'Welcome!'; do
+	[ -n "$answer" ] || continue
+	if FAKE_STAGE=$answer sh "$dir/scripts/stage" > /dev/null 2>&1; then fail "stage_dir accepted '$answer'"; fi
+done
+[ $bad -eq 0 ] && echo "staging: all checks pass"
+exit $bad

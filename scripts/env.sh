@@ -16,6 +16,16 @@ run() {
 	if [ -n "${DRY_RUN:-}" ]; then printf '+ %s\n' "$*"; else "$@"; fi
 }
 
+# stage_dir: a new private folder in the login user's home on the phone, for files that root reads afterwards. Never a fixed
+# name in /tmp or /var/tmp: any local process can own that name first and swap the file (docs/PITFALLS.md).
+stage_dir() {
+	_stage=$("$HANOIP_ROOT/scripts/hanoip-ssh" 'mktemp -d "$HOME/.hanoip-stage.XXXXXX"') || return 1
+	case $_stage in
+	/*/.hanoip-stage.??????) echo "$_stage" ;;
+	*) echo "stage_dir: the phone answered '$_stage', expected a path like /home/USER/.hanoip-stage.XXXXXX" >&2; return 1 ;;
+	esac
+}
+
 # confirm "question": ask y/N; ASSUME_YES=1 (or DRY_RUN) skips the question.
 confirm() {
 	[ -n "${ASSUME_YES:-}${DRY_RUN:-}" ] && return 0

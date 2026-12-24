@@ -362,7 +362,14 @@ scripts/duranium-image --image-version=YYMMDDNN                    # the image, 
 
 Then look inside the image before sending it (`dump.erofs --path=/share/... --cat`; the paths are relative to `/usr`), check
 that `pkgrel` reads the new value, compress the `usr` and `usr-verity` files with `zstd`, and copy them and the `.efi` to
-`/var/tmp/hanoip-update/` on the phone. Compare the hashes on both ends, then:
+`/var/tmp/hanoip-update/` on the phone. Make that folder yours first, so that no other process can swap a file after the
+hashes are compared; the command fails when somebody else owns it:
+
+```sh
+scripts/hanoip-ssh 'd=/var/tmp/hanoip-update; mkdir -p $d && [ -O $d ] && [ ! -L $d ] && chmod 755 $d'
+```
+
+Compare the hashes on both ends, then:
 
 ```sh
 scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate update'   # writes the free /usr pair

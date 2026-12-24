@@ -10,6 +10,11 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+### Security
+
+- Files that root reads on the phone are staged in a private folder, no longer under a fixed name in `/tmp` or `/var/tmp`, where a
+  compromised local service could swap them (`slot-update`, `flash-boot-ssh`, `push-modules`, `mainline-make-root`, `backup-server`, `bench-fs-ufs`).
+
 ## [3.0.1] - 2026-12-21
 
 A PC plugged in where the hub was reaches the phone over USB again; in v3.0.0 it could see no phone until a reboot. Tested as image `26122105`

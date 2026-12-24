@@ -521,7 +521,7 @@ Not checked, and it matters:
   nothing during either run.
 
 fio is not in the image. `scripts/bench-fs-ufs push` sends a static aarch64 build (recipe in the script's header) to
-`/var/tmp/fsbench`, which is deleted by hand when the work ends.
+`/var/tmp/fsbench` (`/var/lib/hanoip-fsbench` since 2026-12-24), which is deleted by hand when the work ends.
 
 ## ext4 against f2fs, filled and churned disks, and power loss (2026-12-19, issue #33)
 Same setup as the section above, with smaller jobs (64 MiB, 10 s per timed job) and 3 rounds. `BENCH_AGE="50 80 90"`

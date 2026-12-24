@@ -13,7 +13,7 @@
 # @scheduler sets the I/O scheduler of the real disk (BENCH_SCHED_FILE, sdb) for that arm; the original one is put back
 # after each arm and on any exit.
 set -eu
-dir=${BENCH_DIR:-/var/tmp/fsbench}
+dir=${BENCH_DIR:-/var/lib/hanoip-fsbench}
 mnt=$dir/mnt
 loop=
 sched_file=${BENCH_SCHED_FILE:-/sys/block/sdb/queue/scheduler}
