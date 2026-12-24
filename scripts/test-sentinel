@@ -54,8 +54,8 @@ EOF
 
 run() {  # run <rounds> [VAR=value ...]: one sentinel run with fast timings, fresh logs
 	rounds=$1; shift
-	: > "$dir/calls"; : > "$dir/kmsg"; : > "$dir/sysrq"
-	env HANOIP_SENTINEL_FILE="$dir/alive" HANOIP_SYSRQ="$dir/sysrq" HANOIP_KMSG="$dir/kmsg" \
+	: > "$dir/calls"; : > "$dir/kmsg"; : > "$dir/sysrq"; [ -n "${KEEP_NOTE:-}" ] || rm -f "$dir/rebooted"
+	env HANOIP_SENTINEL_FILE="$dir/alive" HANOIP_SENTINEL_REBOOTED="$dir/rebooted" HANOIP_SYSRQ="$dir/sysrq" HANOIP_KMSG="$dir/kmsg" \
 		HANOIP_SENTINEL_TS_SOCK="$dir/ts.sock" HANOIP_SYSTEMCTL="$dir/log-cmd systemctl" \
 		HANOIP_ALERT_CMD="$dir/log-cmd alert" HANOIP_SENTINEL_STEP=0.05 HANOIP_SENTINEL_GRACE=0 \
 		HANOIP_SENTINEL_STALL=0.5 HANOIP_SENTINEL_GIVEUP=0.6 HANOIP_SENTINEL_DNS_WAIT=0.1 HANOIP_SENTINEL_ROUNDS="$rounds" \
@@ -85,6 +85,16 @@ grep -q '^alert adguardhome parou de responder' "$dir/calls" || fail "the AdGuar
 [ "$(grep -c '^systemctl restart adguardhome$' "$dir/calls")" = 1 ] || fail "AdGuard was restarted more than once before the reboot"
 case $(cat "$dir/sysrq") in wc*) ;; *) fail "the reboot that never came did not crash the kernel (sysrq: '$(cat "$dir/sysrq")')" ;; esac
 grep -q 'tailscaled' "$dir/calls" && fail "tailscaled was touched while it answered"
+
+# The same within a day of that reboot (a flood looks like a hang): restarts and one message, no reboot and no crash.
+[ -e "$dir/rebooted" ] || fail "the reboot was not noted"
+KEEP_NOTE=1 run 40 HANOIP_SENTINEL_DNS_PORT="$hung_port" HANOIP_SENTINEL_SSH_PORT="$free"
+if grep -q 'systemctl reboot' "$dir/calls" || [ -s "$dir/sysrq" ]; then fail "a service that does not answer rebooted the phone twice in a day"; fi
+[ "$(grep -c '^systemctl restart sshd$' "$dir/calls")" -ge 1 ] && [ "$(grep -c '^systemctl restart adguardhome$' "$dir/calls")" -ge 2 ] || fail "the services are not restarted once the reboot is used up"
+[ "$(grep -c 'segue sem responder' "$dir/calls")" = 1 ] || fail "the refused reboot was not told exactly once"
+touch -d '2 days ago' "$dir/rebooted"
+KEEP_NOTE=1 run 40 HANOIP_SENTINEL_DNS_PORT="$hung_port"
+grep -qx 'systemctl reboot' "$dir/calls" || fail "a day later a hung service no longer reboots the phone"
 
 # AdGuard stopped on purpose (nothing on its port, sshd fine): the cable unit's choice, not a hang.
 run 40 HANOIP_SENTINEL_DNS_PORT="$free"

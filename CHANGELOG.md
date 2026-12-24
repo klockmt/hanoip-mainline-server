@@ -20,6 +20,8 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - `scripts/adguard-install` edits AdGuard's configuration as AdGuard's own user, no longer as root.
 - The home LAN can no longer open connections into the tailnet through the phone: only replies pass. The AdGuard page and the
   dashboard are refused over the USB cable.
+- A flood of DNS queries or SSH connections, or a silenced gateway, can no longer keep the phone rebooting: `hanoip-sentinel` reboots
+  for a service once a day at most, `hanoip-watchdog` for the network three times.
 
 ## [3.0.1] - 2026-12-21
 

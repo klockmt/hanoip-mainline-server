@@ -11,7 +11,8 @@
 # - asks AdGuard for a name on 127.0.0.1 (any answer counts: upstreams down still give SERVFAIL; nothing on the port
 #   counts too, since hanoip-adguard-cable stops AdGuard on purpose while eth0 lacks the LAN address), reads sshd's "SSH-"
 #   banner on 127.0.0.1:22 (every third round) and asks tailscaled's local API for its state. After FAILS bad rounds in a row it restarts
-#   that service and says so on Telegram; if AdGuard or sshd are still down GIVEUP s later it reboots (tailscaled
+#   that service and says so on Telegram; if AdGuard or sshd are still down GIVEUP s later it reboots, once a
+#   day at most: a flood of queries or connections also looks like a hang, and must not keep the phone rebooting (tailscaled
 #   only gets restarts: it is also down when the internet is, and hanoip-watchdog covers the network).
 # When a write has been stuck for REPORT s, and again just before the crash, it reads the storage's state (requests in
 # flight on the UFS disk, the loop and the root, the CX power level, the UFS clock, whether it scales, its runtime PM state, its non-zero
@@ -34,6 +35,8 @@ import time
 
 E = os.environ.get
 ALIVE = E("HANOIP_SENTINEL_FILE", "/var/lib/hanoip/sentinel-alive")
+REBOOTED = E("HANOIP_SENTINEL_REBOOTED", "/var/lib/hanoip/sentinel-rebooted")  # when a service last made it reboot
+DAY = 86400
 SYSRQ = E("HANOIP_SYSRQ", "/proc/sysrq-trigger")
 KMSG = E("HANOIP_KMSG", "/dev/kmsg")
 DNS = (E("HANOIP_SENTINEL_DNS_HOST", "127.0.0.1"), int(E("HANOIP_SENTINEL_DNS_PORT", "53")))
@@ -318,6 +321,23 @@ def tailscale_ok():
         return False
 
 
+def may_reboot_now():
+    """True, and noted on the disk, when no service made it reboot in the last day. A clock behind the note counts as recent."""
+    try:
+        if time.time() - os.stat(REBOOTED).st_mtime < DAY:
+            return False
+    except OSError:
+        pass
+    try:
+        with open(REBOOTED, "w") as f:
+            f.write("a service did not answer\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        return False  # with no note there would be no limit
+    return True
+
+
 def background(cmd):
     # Never wait on these: systemctl and the bot live on the disk, and a hung one must not stop the disk check.
     threading.Thread(target=lambda: subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL,
@@ -342,7 +362,7 @@ def main():
     down_since = {}
     start = time.monotonic()
     rounds = 0
-    rebooting = False
+    rebooting = refused = False
     notify("READY=1")
     while True:
         now = time.monotonic()
@@ -376,11 +396,17 @@ def main():
                     kmsg(f"{name} did not answer {FAILS} times in a row, restarting it")
                     background(SYSTEMCTL + ["restart", name])
                     background(ALERT + [f"{name} parou de responder; reiniciado pelo hanoip-sentinel"])
-                elif bad[name] > FAILS and bad[name] % FAILS == 0 and not may_reboot:
+                elif bad[name] > FAILS and bad[name] % FAILS == 0 and (refused or not may_reboot):
                     background(SYSTEMCTL + ["restart", name])
                 if may_reboot and now - down_since[name] >= GIVEUP:
                     if rebooting:  # the clean reboot asked GIVEUP s ago hung: reset without it
                         crash(now - down_since[name])
+                    elif refused or not may_reboot_now():
+                        if not refused:
+                            background(ALERT + [f"{name} segue sem responder; já houve um reinício por isso em 24 h, então só reinicio o serviço"])
+                        refused = True
+                        down_since[name] = now
+                        continue
                     kmsg(f"{name} has not answered for {now - down_since[name]:.0f} s after a restart, rebooting")
                     background(SYSTEMCTL + ["reboot"])
                     rebooting = True
