@@ -20,7 +20,7 @@ import http.server, json, os, socket, struct, sys, threading, time, urllib.parse
 d = sys.argv[1]
 def at(hours):
     return time.strftime("%Y-%m-%dT%H:%M:%S.000000000Z", time.gmtime(time.time() - hours * 3600))
-def e(h, name, qtype, client="192.168.10.50"):
+def e(h, name, qtype, client="192.0.2.50"):
     return {"time": at(h), "question": {"name": name, "type": qtype, "class": "IN"}, "client": client}
 LOG = [e(1, "github.com", "A"), e(2, "self.example", "A", "127.0.0.2"), e(3, "example.org", "HTTPS"),
        e(4, "github.com", "A"), e(5, "1.10.in-addr.arpa", "PTR"), e(6, "github.com", "AAAA"), e(7, "example.org", "HTTPS"),

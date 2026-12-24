@@ -19,8 +19,8 @@ cat > "$bin/ip" <<EOF2
 echo "ip \$*" >> "$calls"
 case "\$*" in
 "-4 -o addr show dev usb0") [ -z "\${FAKE_USB:-}" ] || echo "5: usb0    inet 172.16.42.1/24 scope global usb0" ;;
-"-4 -o addr show dev wlan0") [ -z "\${FAKE_WLAN:-}" ] || echo "3: wlan0    inet 192.168.0.9/24 scope global wlan0" ;;
-"-4 -o addr show dev eth0") [ -z "\${FAKE_ETH:-}" ] || echo "4: eth0    inet 192.168.1.20/24 scope global eth0" ;;
+"-4 -o addr show dev wlan0") [ -z "\${FAKE_WLAN:-}" ] || echo "3: wlan0    inet 192.0.2.9/24 scope global wlan0" ;;
+"-4 -o addr show dev eth0") [ -z "\${FAKE_ETH:-}" ] || echo "4: eth0    inet 192.0.2.20/24 scope global eth0" ;;
 esac
 exit 0
 EOF2
