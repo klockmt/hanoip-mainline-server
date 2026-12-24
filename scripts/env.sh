@@ -11,6 +11,11 @@ case $- in *x*) set +x; _hanoip_xtrace=1 ;; *) _hanoip_xtrace= ;; esac
 eval "$(sed -n -E 's/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/export \1="${\1:-\2}"/p' "$HANOIP_ROOT/.env")"
 [ -z "$_hanoip_xtrace" ] || set -x
 
+# hide_secrets: call it before the first line that expands a password, or `sh -x` prints it.
+hide_secrets() {
+	case $- in *x*) set +x; echo "tracing is off from here on: a password follows" >&2 ;; esac
+}
+
 # run CMD...: execute, or only print it when DRY_RUN is set.
 run() {
 	if [ -n "${DRY_RUN:-}" ]; then printf '+ %s\n' "$*"; else "$@"; fi

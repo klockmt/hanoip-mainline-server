@@ -39,7 +39,7 @@ WALL = time.time
 # The sampler: one step every SAMPLE_S (NIC ring, energy, above-limit time); the daily files at most every PERSIST_S;
 # a gap longer than GAP_S between two steps is not integrated; the NIC ring keeps RING_S seconds.
 SAMPLE_S, PERSIST_S, GAP_S, RING_S = 10, 60, 30, 360
-ADGUARD_URL = "http://127.0.0.1:3000/control/stats"  # AdGuard Home's API on this host (loopback, read-only)
+ADGUARD_URL = "http://127.0.0.1:880/control/stats"  # AdGuard Home's API on this host (loopback, read-only)
 DNS_PROBE = "kernel.org"  # the public name the DNS probe resolves (HANOIP_DNS_PROBE overrides it); one lookup per slow cycle
 
 

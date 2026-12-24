@@ -179,8 +179,14 @@ only with the cable in.
   a reconnect. The router is set by hand in its web UI; this repo does not change it.
 - **Admin page on the tailnet only.** `hanoip-adguard-admin.socket` listens on `$HANOIP_TAILNET_IP:3000` (the address is
   in a drop-in written by the installer). It starts `hanoip-adguard-admin.service`, which passes each connection to
-  AdGuard's own admin page on `127.0.0.1:3000`. The dashboard reads that page on loopback. The LAN address
+  AdGuard's own admin page on `127.0.0.1:880`. The dashboard reads that page on loopback. The LAN address
   and the router get no answer there. An SSH tunnel to it does not work (see PITFALLS).
+- **Login.** The page and the API ask for a login: user `hanoip`, password `HANOIP_ADGUARD_PASSWORD` from `.env`. Before
+  2026-12-24 there was none, so any tailnet device or local process could change the DNS of the house. The phone keeps it in
+  `/etc/hanoip/adguard-auth` (root only), and the dashboard, `hanoip-dns-guard` and `hanoip-dns-warm` get it as a systemd
+  credential. The API is on port 880 and not 3000: under 1024 no other local process can listen there while AdGuard is
+  stopped and collect the login. To change the password, change `.env` and run `scripts/adguard-install` again. Five wrong
+  logins over the tailnet lock the login out for 15 minutes for the phone's own units too, because they all come from loopback.
 - **Firewall.** `54_hanoip-adguard.nft` opens port 53 (TCP and UDP) on `eth*` and `wlan*`, and nothing else.
 
 **Settings and why** (`/var/lib/adguardhome/AdGuardHome.yaml`)
@@ -189,20 +195,18 @@ only with the cable in.
 - `cache_optimistic` true: a stale answer is served while it refreshes, for at most 12 h.
 - `ratelimit` 0 (was 20 per /24) on the live phone. Every client now asks AdGuard directly, so a limit of 20 queries per
   second per /24 would be shared by the whole house. AdGuard refused a CIDR in `ratelimit_whitelist` (see PITFALLS), so the
-  limit is off. `scripts/adguard-install` does not set it yet (see Install). Port 53 answers only on the LAN and the tailnet.
+  limit is off. Port 53 answers only on the LAN and the tailnet.
 
-**Install (not committed yet)**
+**Install**
 
-`scripts/adguard-install` and the three unit files are in the working tree but not committed, and the units are not in
-the package yet. Their test is kept out of `scripts/` until the installer is fixed, because `scripts/check-repo` runs every
-`scripts/test-*` in the working tree. The live phone runs the same units and settings, written by hand. Do not run
-the installer until step (d) is fixed and tested. The steps it will take, once fixed:
+`scripts/adguard-install` sends one root script per step (`DRY_RUN=1` only prints them) and can run again at any time:
 
-- (a) `/etc/hanoip/adguard.env`: the LAN address and subnet, read by the cable unit.
+- (a) `/etc/hanoip/adguard.env`: the LAN address and subnet, read by the cable unit; `/etc/hanoip/adguard-auth`: the login.
 - (b) The three units from the package, the tailnet drop-in `10-tailnet.conf` for the admin socket, then `daemon-reload`.
 - (c) The NetworkManager profile `hanoip-ethernet` on `eth0`: static address, the router as gateway and DNS. It is
   created, not brought up.
-- (d) Three keys of `AdGuardHome.yaml`: `cache_size`, `cache_optimistic` and `ratelimit` (set to 0). It stops the cable unit
+- (d) Keys of `AdGuardHome.yaml`: the cache, `ratelimit` (set to 0), the query log, the login and the API's address. Done as the
+  `adguardhome` user, never as root. It stops the cable unit
   and AdGuard first, keeps the old file as `AdGuardHome.yaml.before-install`, and puts that back if AdGuard does not start.
 - (e) `adguardhome.service` is disabled at boot; the cable unit starts it.
 - (f) Enables the cable unit and the admin socket.
@@ -245,14 +249,13 @@ already set, and a reboot with the cable brought AdGuard back by itself.
   from the other. `hanoip-dns-guard` moves AdGuard to plain 1.1.1.2 and 9.9.9.9 after two minutes with the encrypted
   pair failing and plain answering, and back after five good minutes; AdGuard's `fallback_dns` (the same plain pair)
   covers single queries until then, but only after `upstream_timeout` (3 s since the installer sets it; it was 10 s). A list other than those two pairs is
-  treated as a manual choice and left alone; `scripts/adguard-install` (step g) sets the encrypted pair. Both units need
-  AdGuard's API to answer on loopback without a login: with a login set, the guard's unit fails (it shows among the
-  failed units). Not tested on the phone with port 853 really blocked yet.
+  treated as a manual choice and left alone; `scripts/adguard-install` (step g) sets the encrypted pair. With a wrong
+  login the guard's unit fails (it shows among the failed units). Not tested on the phone with port 853 really blocked yet.
 - **The cache is in memory.** AdGuard cannot keep it across a restart. `hanoip-dns-warm` refills it from the query
   log (on disk) after each start: ~500 different name/type pairs a day here (2026-12-05), so it takes seconds. The
   32 MB cache is far from full; a bigger one would change nothing.
 - **Restore resets it.** `scripts/restore-server` puts back the 4.14's YAML: loopback only, the old cache and rate limit.
-  Re-apply the settings (and the upstreams above) by hand after every restore until the installer is committed.
+  It also has no login and its API on port 3000: run `scripts/adguard-install` after every restore.
 - **The tailnet subnet route reaches port 53 too.** A tailnet client that uses the route can query AdGuard.
 
 **Not verified yet**

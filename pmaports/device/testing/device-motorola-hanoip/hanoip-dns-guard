@@ -4,11 +4,12 @@
 # UP_AFTER runs in a row it switches back. Each switch is told on Telegram. If nothing answers, the internet is down:
 # no switch, no message. The mode is read from AdGuard's live upstream list: a list that is neither ENC nor PLAIN is a
 # manual choice and is left alone. AdGuard not running (cable out, boot): nothing to do.
-# Run every minute by hanoip-dns-guard.timer, as root (the bot's token is root-only). AdGuard's API needs no login on
-# loopback; an HTTP error (a login set later, a crash) fails the unit, so it shows among the dashboard's failed units
+# Run every minute by hanoip-dns-guard.timer, as root (the bot's token is root-only). The login of
+# AdGuard's API is the unit's credential; an HTTP error (a wrong login, a crash) fails the unit, so it shows among the dashboard's failed units
 # instead of guarding nothing in silence. The streak lives in RUN (tmpfs), so a reboot starts it over.
 # DRY_RUN=1 decides as usual but only prints the change and the message (the streak is still kept).
 # The HANOIP_* variables point it at a fake API, state dir and alert command, for tests (scripts/test-dns-guard).
+import base64
 import json
 import os
 import shlex
@@ -18,16 +19,26 @@ import urllib.request
 
 ENC = ["tls://security.cloudflare-dns.com", "tls://dns.quad9.net"]
 PLAIN = ["1.1.1.2", "9.9.9.9"]
-API = os.environ.get("HANOIP_ADGUARD_API", "http://127.0.0.1:3000")
+API = os.environ.get("HANOIP_ADGUARD_API", "http://127.0.0.1:880")
 RUN = os.environ.get("HANOIP_DNS_GUARD_RUN", "/run/hanoip-dns-guard")
 ALERT = os.environ.get("HANOIP_ALERT_CMD", "timeout 20 /usr/bin/hanoip-bot --alert")
 DOWN_AFTER = 2  # runs in a row with encrypted failing and plain answering
 UP_AFTER = 5  # runs in a row with encrypted answering, so a block that comes and goes does not bounce the setting
 
 
+def login():
+    """The Authorization header from the systemd credential adguard-auth ("user:password"); empty without a login."""
+    try:
+        with open(os.path.join(os.environ.get("CREDENTIALS_DIRECTORY", ""), "adguard-auth")) as f:
+            raw = f.readline().strip()
+    except OSError:
+        return {}
+    return {"Authorization": "Basic " + base64.b64encode(raw.encode()).decode()} if raw else {}
+
+
 def api(path, body=None):
     data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(API + path, data=data, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(API + path, data=data, headers={"Content-Type": "application/json", **login()})
     with urllib.request.urlopen(req, timeout=60) as r:
         raw = r.read()
     return json.loads(raw) if raw.strip() else None

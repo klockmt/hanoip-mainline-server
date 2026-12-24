@@ -15,6 +15,9 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - Files that root reads on the phone are staged in a private folder, no longer under a fixed name in `/tmp` or `/var/tmp`, where a
   compromised local service could swap them (`slot-update`, `flash-boot-ssh`, `push-modules`, `mainline-make-root`, `backup-server`, `bench-fs-ufs`).
 - `hanoip-slot-install` refuses images in a folder that another user can write to or swap.
+- AdGuard Home's admin page and API ask for a login (`HANOIP_ADGUARD_PASSWORD` in `.env`). Any tailnet device could change the DNS of the
+  whole house. **After the update, set the password and run `scripts/adguard-install`**: until then the dashboard shows no AdGuard figures.
+- `scripts/adguard-install` edits AdGuard's configuration as AdGuard's own user, no longer as root.
 
 ## [3.0.1] - 2026-12-21
 

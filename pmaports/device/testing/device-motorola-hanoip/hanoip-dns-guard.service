@@ -6,5 +6,8 @@ Description=Drop AdGuard Home to plain DNS while its encrypted upstreams are blo
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /etc/hanoip/hanoip-dns-guard
+# The login of AdGuard's API (scripts/adguard-install). Without the file the credential is empty and the unit still starts.
+LoadCredential=adguard-auth:/etc/hanoip/adguard-auth
+SetCredential=adguard-auth:
 RuntimeDirectory=hanoip-dns-guard
 RuntimeDirectoryPreserve=yes
