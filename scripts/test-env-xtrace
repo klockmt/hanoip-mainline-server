@@ -16,4 +16,17 @@ case $out in *loaded*) ;; *) echo "FAIL: the traced script did not run to the en
 case $out in *"$canary"*) echo "FAIL: sh -x prints the values of .env" >&2; exit 1 ;; esac
 # The trace must come back on after the values are loaded.
 case $out in *"+ echo loaded"*) ;; *) echo "FAIL: tracing stays off after env.sh" >&2; exit 1 ;; esac
+
+# The scripts that expand a password themselves: no trace of it either. The stand-in ssh swallows what they send.
+cp scripts/hanoip-sudo scripts/restore-server "$dir/scripts/"
+printf 'HANOIP_USER=u\nHANOIP_SUDO_PASSWORD=%s\n' "$canary" >> "$dir/.env"
+printf '#!/bin/sh\ncat > /dev/null\n' > "$dir/scripts/hanoip-ssh"; chmod +x "$dir/scripts/hanoip-ssh"
+for run in 'hanoip-sudo true' 'restore-server password'; do
+	# shellcheck disable=SC2086
+	out=$(cd "$dir" && sh -x scripts/$run 2>&1) || { echo "FAIL: $run failed under sh -x" >&2; exit 1; }
+	case $out in *"$canary"*) echo "FAIL: sh -x scripts/$run prints the password" >&2; exit 1 ;; esac
+done
+# duranium-write-userdata needs a phone to get that far: tracing must go off before its first line with the password.
+awk '/^hide_secrets$/ { off = 1 } /^[^#]*HANOIP_SUDO_PASSWORD/ && !off { exit 1 }' scripts/duranium-write-userdata ||
+	{ echo "FAIL: duranium-write-userdata expands the password with tracing on" >&2; exit 1; }
 echo "ok    test-env-xtrace"

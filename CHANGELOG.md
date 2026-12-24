@@ -24,6 +24,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   for a service once a day at most, `hanoip-watchdog` for the network three times.
 - Files with the phone's identity or a password are readable by their owner only: the modem's EFS copies on the phone, `.env`, the
   partition backups and the device tree of `abl-read-handover`. `collect-device` copies to shared storage only with `DEST=`.
+- `sh -x` no longer prints the phone's sudo password in any script.
 
 ## [3.0.1] - 2026-12-21
 
