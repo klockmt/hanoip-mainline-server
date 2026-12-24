@@ -18,6 +18,8 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - AdGuard Home's admin page and API ask for a login (`HANOIP_ADGUARD_PASSWORD` in `.env`). Any tailnet device could change the DNS of the
   whole house. **After the update, set the password and run `scripts/adguard-install`**: until then the dashboard shows no AdGuard figures.
 - `scripts/adguard-install` edits AdGuard's configuration as AdGuard's own user, no longer as root.
+- The home LAN can no longer open connections into the tailnet through the phone: only replies pass. The AdGuard page and the
+  dashboard are refused over the USB cable.
 
 ## [3.0.1] - 2026-12-21
 

@@ -274,14 +274,14 @@ chain has policy `drop`, with SSH accepted only on `usb*` and `tailscale0` and d
 | File | From | Does |
 |---|---|---|
 | `01_wwan.nft` | pmOS | Drops everything on `wwan*` and `qmapmux*` |
-| `02_hanoip-ssh.nft` | this repo | SSH only over `usb*` and `tailscale0` |
+| `02_hanoip-ssh.nft` | this repo | SSH only over `usb*` and `tailscale0`; the AdGuard page (3000) and the dashboard (8080) refused over `usb*` |
 | `10_dhcp.nft` | pmOS | DHCP on `usb*` and `wlan*` |
 | `50_ausweisapp2.nft`, `50_localsend.nft` | pmOS | Ports of those apps |
 | `50_sshd.nft` | pmOS | Accepts port 22 from everywhere; the file above wins first |
 | `51_hotspot.nft` | pmOS | Hotspot rules (accepts 53 on `wlan*`, used by AdGuard) |
 | `54_hanoip-adguard.nft` | this repo | DNS (port 53) on `eth*` and `wlan*` for AdGuard Home |
 | `51_usb_inet.nft` | pmOS | Accepts **everything** coming in over `usb*` |
-| `52_hanoip-tailscale.nft` | this repo | Everything on `tailscale0`, forwarding from `tailscale0` to the LAN and its replies (the subnet route), UDP 41641 only on `eth*` and `wlan*` |
+| `52_hanoip-tailscale.nft` | this repo | Everything on `tailscale0`, forwarding from `tailscale0` to the LAN (the subnet route) and back only the replies, UDP 41641 only on `eth*` and `wlan*` |
 
 Do not open a port, weaken a rule, enable password login or add a public-facing service without a decision. To change a
 rule on the running phone without wiping Tailscale's own tables, use `nft insert rule` and `nft replace rule`; a reload of
