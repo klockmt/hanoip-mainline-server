@@ -7,6 +7,9 @@ ExecStart=/usr/bin/hanoip-blackbox
 Restart=always
 RestartSec=5
 LogsDirectory=hanoip
+# Root only: it copies kernel messages that dmesg_restrict keeps from other users.
+LogsDirectoryMode=0700
+UMask=0077
 # Keep running while the rest starves: it is what a hang leaves behind.
 Nice=-10
 OOMScoreAdjust=-900
