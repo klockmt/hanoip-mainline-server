@@ -84,6 +84,8 @@ sed -i /ImportCredential/d "$tmp/units/hanoip-dns-warm.service"
 if sh "$tmp/units.sh" > "$tmp/units.out" 2>&1; then fail "the installer accepts a unit without the login"; fi
 grep -q 'hanoip-dns-warm.*hanoip-etc-opaque --fix' "$tmp/units.out" || fail "the installer does not say how to clear an old unit"
 grep -q 'enable --now hanoip-dns-guard.timer' "$sent/08.sh" || fail "the last step does not enable the guard timer"
+# The dashboard reads the login only when it starts: without a restart it showed no AdGuard figures (2026-12-24).
+grep -qx 'systemctl try-restart hanoip-dashboard.service' "$sent/08.sh" || fail "the installer does not restart the dashboard, which keeps the old login"
 # The login: root-only on the phone, given to curl on stdin, and in no other step in clear.
 grep -q "$(printf 'hanoip:Cor#ct@Horse_9\n' | base64 -w0)' | base64 -d | install -m 0600 /dev/stdin /etc/credstore/adguard-auth" "$sent/01.sh" || fail "the login is not written to /etc/credstore/adguard-auth with mode 0600"
 if grep -l Cor#ct@Horse_9 "$sent"/*.sh; then fail "a step carries the password in clear"; fi

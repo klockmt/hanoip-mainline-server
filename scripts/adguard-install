@@ -190,6 +190,8 @@ s_dns() {
 set -eu
 systemctl enable hanoip-dns-warm.service
 systemctl enable --now hanoip-dns-guard.timer
+# It reads the login only when it starts.
+systemctl try-restart hanoip-dashboard.service
 # warm now if AdGuard already runs (later starts of adguardhome pull it in by themselves)
 if systemctl is-active --quiet adguardhome.service; then systemctl start --no-block hanoip-dns-warm.service; fi
 EOF
@@ -202,5 +204,5 @@ step "(d) AdGuard YAML: cache_size, cache_optimistic, ratelimit, the login, the 
 step "(e) adguardhome is not enabled at boot (the cable unit starts it)" s_disable
 step "(f) enable the cable unit and the admin socket" s_enable
 step "(g) AdGuard API: encrypted upstreams in parallel, fallback 1.1.1.2 and 9.9.9.9, warm-up client 127.0.0.2 (AdGuard must run)" s_api
-step "(h) enable hanoip-dns-guard (timer, every minute) and hanoip-dns-warm (each start of adguardhome)" s_dns
+step "(h) enable hanoip-dns-guard (timer, every minute) and hanoip-dns-warm (each start of adguardhome); restart the dashboard" s_dns
 if [ -n "${DRY_RUN:-}" ]; then echo "DRY_RUN: nothing was sent to the phone"; fi
