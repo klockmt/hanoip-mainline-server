@@ -376,12 +376,15 @@ scripts/hanoip-ssh 'd=/var/tmp/hanoip-update; mkdir -p $d && [ -O $d ] && [ ! -L
 Compare the hashes on both ends, then:
 
 ```sh
-scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate update'   # writes the free /usr pair
+scripts/hanoip-sudo 'systemd-run --unit=hanoip-update-now --collect --wait /usr/lib/systemd/systemd-sysupdate update'   # writes the free /usr pair
+scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate list'     # the new version must be "current", not "partial"
 scripts/slot-update IMAGE.efi BASE.dtb                            # writes the slot that is not running and makes it the next one
 scripts/hanoip-sudo reboot
 ```
 
 - `BASE.dtb` is the device tree inside the U-Boot image (`docs/MAINLINE.md`, section 7i).
+- The update runs as a service of the phone, so a lost SSH connection does not cut it. A version left "partial" needs
+  `systemd-sysupdate vacuum` before the update is tried again.
 - **Do not reboot between the two.** `systemd-sysupdate` replaces the `/usr` of the other slot, so until `slot-update` has written that slot the phone
   has no fallback. After `sysupdate` alone, the phone keeps starting the old version.
 - **To go back a version:** `scripts/hanoip-sudo 'hanoip-slot-install --switch'` and reboot. The other slot starts as it is.
