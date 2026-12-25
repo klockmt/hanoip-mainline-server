@@ -292,7 +292,7 @@ echo "nulls: ok"
 
 # 4. The server. Nothing runs before the first request (no timer).
 rm -f "$dir/runs"
-port=18080
+port=$("$py" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])') # a fixed one broke two runs at once
 env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
 	HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_STATUS_CMD="$bin/hanoip-status" \
 	HANOIP_WATCHDOG_STATE="$dir/no-count" HANOIP_DASHBOARD_BIND=127.0.0.1 HANOIP_DASHBOARD_PORT=$port HANOIP_DASHBOARD_TTL=4 \
