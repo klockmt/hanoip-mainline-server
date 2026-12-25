@@ -62,7 +62,7 @@ change each second (image `26111201`). The owner tested the page on a phone and 
 on the phone was checked by hand; the data and the access were checked by `scripts/test-dashboard` and
 `scripts/test-dashboard-page`.
 
-## edgegauge (prepared for the image; it has not run on the phone)
+## edgegauge (in the image since `26122501`, beside the dashboard until the comparison ends)
 
 edgegauge is the monitoring agent that will replace the dashboard. Its repository is private until its v0.1.0. It runs
 beside the dashboard, which stays as it is: the dashboard on port 8080, edgegauge on 8470, both on the tailnet only.
@@ -147,10 +147,11 @@ last update check.
 ### What it takes
 
 The unit allows 128 MB (throttled from 96 MB), 128 tasks and half of one of the 8 cores. The phone has 3.5 GB with
-2.7 GB free; the dashboard holds 17 MB and has used 0.9 % of a core. edgegauge measured 3 to 9 MB on a PC; on the phone
-it was not measured. The history is appended about 300 times a day, 2.6 MB in all, each with `fdatasync`; a year is
-about 54 MB, the limit 1 GB, and `/var` has 94 GB free. The plugin runs every 10 s. A port that is taken, or a broken
-configuration, makes the service restart every 5 s for as long as it lasts, which fills the journal.
+2.7 GB free. In the first minutes on the phone (2026-12-25) edgegauge held 6 MB (7 at most) and used under 1 % of a core;
+the dashboard, asked at the same times, 58 MB (71 at most) and 1 to 2 %. The history is appended about 300 times a day, 2.6 MB in all, each with `fdatasync`; a year is
+about 54 MB, the limit 1 GB, and `/var` has 94 GB free. The plugin runs every 10 s. A broken configuration
+makes the service restart every 5 s for as long as it lasts, which fills the journal; a port that is taken is tried again
+and does not stop the sampling.
 
 ### The sandbox and the plugin
 

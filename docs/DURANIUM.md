@@ -724,7 +724,7 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
 - **Not checked on the phone:** a hung service or a silent gateway up to the reboot limits, a refused SSH flood, a connection from the LAN to a
   tailnet device (the rule was read, not tried), the pages over the USB cable.
 
-## edgegauge in the image (prepared 2026-12-25, not built, not run on the phone)
+## edgegauge in the image (image `26122501`, 2026-12-25)
 
 - **A package of its own**, `pmaports/device/testing/edgegauge`, with files that are not in git
   (`scripts/edgegauge-source`), so that the public repository carries no file of a private one and no binary. The
@@ -737,6 +737,17 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
   `mkosi.finalize` moves `/etc` into the confext). The phone has no `passwd` of its own in the mutable layer, so the
   image's is the one in use.
 - **Enabled by its own preset** (`20-edgegauge.preset`), so the device package changes only in its firewall file.
-- **To check in the first image** (read the image before sending it): the package is in it, the user is in the confext's
-  `passwd` with no other user's number changed, and the `multi-user.target.wants` link exists (`docs/HOMELAB.md`).
+- **Build.** `scripts/edgegauge-source`, `scripts/setup-pmaports`, `scripts/pmb -o build --force` for the device package and for
+  `edgegauge`, and `scripts/duranium-image` with the options of `26121801`. Offline and with the index files of 2026-12-21, as for
+  `26122403`. pmbootstrap wanted `crossdirect`, which an offline build does not have: the package says `!pmb:crossdirect`.
+- **Checked inside the image** against `26122403` (erofs extracted in a container): the 8 files of edgegauge and its plugin are the
+  only new ones; one new user (988), every other number the same; `hanoip-health`, `hanoip-ml-charge` and the firewall file as in this
+  repo; and from Alpine iproute2 7.4.0 (7.3.0 before) and mesa r1.
+- **Delivery.** SHA-256 equal on both sides, `systemd-sysupdate update` as a service of the phone (35 s), `veritysetup verify` of the new
+  pair, `scripts/slot-update` (slot b), reboot: 74 s from the reboot command to SSH. `26122403` stays in slot a.
+- **On the phone, the first minutes.** `running`, nothing failed, slot b marked good, `/run/hanoip-slot-good` says `yes`,
+  `hanoip-etc-opaque` clean, DNS answers, the battery at 82 % and not charging. edgegauge waited for the tailnet and listens on its two
+  addresses only; from the LAN 8470 does not answer. It read every figure and the plugin's 13 items, with 5.5 MB of memory.
+- **Not checked:** a charge past the limit (`/run/hanoip-ml-charge.over`), the port over the USB cable, the address filter against a
+  neighbour on the LAN.
 
