@@ -10,6 +10,10 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+### Added
+
+- `hanoip-health` writes `yes` or `no` to `/run/hanoip-slot-good` after marking the boot slot, for readers without root.
+
 ### Security
 
 - Files that root reads on the phone are staged in a private folder, no longer under a fixed name in `/tmp` or `/var/tmp`, where a
