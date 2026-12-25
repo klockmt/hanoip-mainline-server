@@ -292,7 +292,9 @@ echo "nulls: ok"
 
 # 4. The server. Nothing runs before the first request (no timer).
 rm -f "$dir/runs"
-port=$("$py" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])') # a fixed one broke two runs at once
+# A fixed port broke two runs at once.
+free_port() { "$py" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+port=$(free_port)
 env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
 	HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_STATUS_CMD="$bin/hanoip-status" \
 	HANOIP_WATCHDOG_STATE="$dir/no-count" HANOIP_DASHBOARD_BIND=127.0.0.1 HANOIP_DASHBOARD_PORT=$port HANOIP_DASHBOARD_TTL=4 \
@@ -375,7 +377,7 @@ pid=
 slowst=$dir/slow-status
 printf '#!/bin/sh\nsleep 2\necho "Server - 0.9 ms"\n' > "$slowst"
 chmod +x "$slowst"
-port3=18083
+port3=$(free_port)
 env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
 	HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_STATUS_CMD="$slowst" \
 	HANOIP_WATCHDOG_STATE="$dir/no-count" HANOIP_DASHBOARD_BIND=127.0.0.1 HANOIP_DASHBOARD_PORT=$port3 HANOIP_DASHBOARD_TTL=1 \
@@ -399,8 +401,9 @@ pid=
 echo "slow refresh: ok"
 
 # 5. The address: the Tailscale one from `tailscale ip -4`, and no server at all without it.
+port5=$(free_port)
 env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
-	HANOIP_STATUS_CMD="$bin/hanoip-status" HANOIP_DASHBOARD_PORT=$((port + 1)) TEST_TS_IP=127.0.0.1 \
+	HANOIP_STATUS_CMD="$bin/hanoip-status" HANOIP_DASHBOARD_PORT=$port5 TEST_TS_IP=127.0.0.1 \
 	"$py" "$script" 2> "$dir/ts.log" &
 pid=$!
 i=0
@@ -408,12 +411,12 @@ until grep -q 'listening' "$dir/ts.log" 2>/dev/null; do
 	i=$((i + 1)); [ $i -lt 100 ] || fail "no listening line for the Tailscale address"
 	sleep 0.1
 done
-grep -q "listening on 127.0.0.1:$((port + 1))$" "$dir/ts.log" || fail "not bound to the Tailscale address: $(cat "$dir/ts.log")"
+grep -q "listening on 127.0.0.1:$port5$" "$dir/ts.log" || fail "not bound to the Tailscale address: $(cat "$dir/ts.log")"
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 pid=
 if env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_STATUS_CMD="$bin/hanoip-status" \
-	HANOIP_DASHBOARD_PORT=$((port + 2)) TEST_TS_IP= "$py" "$script" 2> "$dir/noaddr.log"; then
+	HANOIP_DASHBOARD_PORT=$port5 TEST_TS_IP= "$py" "$script" 2> "$dir/noaddr.log"; then
 	fail "the server started without a Tailscale address"
 fi
 grep -q 'not serving' "$dir/noaddr.log" || fail "no message without a Tailscale address"
