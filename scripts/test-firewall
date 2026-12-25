@@ -22,6 +22,11 @@ case $last in *drop*) ;; *) fail "the last port 22 rule must drop everything els
 # Anything that accepts port 22 from every interface must come after the drop, never before it.
 if grep -v '^[[:space:]]*#' "$rule" | grep 'tcp dport 22' | grep -v iifname | grep -q accept; then fail "an accept without iifname opens port 22 to all"; fi
 
+# One address cannot fill sshd's logins and lock the owner out.
+for l in 'PerSourceMaxStartups 4' 'LoginGraceTime 30' 'PasswordAuthentication no' 'PermitRootLogin no'; do
+	grep -qx "$l" "$pkg/hanoip-sshd.conf" || fail "hanoip-sshd.conf lost '$l'"
+done
+
 # Tailscale's own file: UDP 41641 (direct connections) only on the local interfaces, never everywhere.
 ts=$pkg/hanoip-tailscale.nft
 if [ ! -f "$ts" ]; then fail "$ts is missing"; else
