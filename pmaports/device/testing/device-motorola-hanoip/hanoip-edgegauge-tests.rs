@@ -115,21 +115,26 @@ fn power_is_the_cables_on_the_cable_and_the_batterys_without_it() {
 }
 
 #[test]
-fn above_the_limit_warns_only_while_charging_and_only_when_it_lasts() {
+fn charging_warns_only_when_the_battery_stays_above_the_limit() {
     let fake = FakePhone::healthy("limit");
     fake.write(&format!("{GAUGE}/capacity"), "82");
     fake.write("run/hanoip-ml-charge.over", "100");
-    assert_eq!(fake.number("charging_percent"), (Some(0.0), State::Ok), "resting above the limit is normal");
+    assert_eq!(fake.flag("charging"), (Some(false), State::Ok), "resting above the limit is normal");
     fake.write(&format!("{GAUGE}/status"), "Charging");
-    assert_eq!(fake.number("charging_percent"), (Some(82.0), State::Attention));
+    assert_eq!(fake.flag("charging"), (Some(true), State::Attention));
     fake.write("run/hanoip-ml-charge.over", "23600"); // 569 s ago
-    assert_eq!(fake.number("charging_percent").1, State::Ok);
+    assert_eq!(fake.flag("charging").1, State::Ok);
     fake.write("run/hanoip-ml-charge.over", "23569"); // 600 s ago
-    assert_eq!(fake.number("charging_percent").1, State::Attention);
+    assert_eq!(fake.flag("charging").1, State::Attention);
     fake.write("run/hanoip-ml-charge.over", "nonsense");
-    assert_eq!(fake.number("charging_percent").1, State::Attention);
+    assert_eq!(fake.flag("charging").1, State::Attention);
+    fake.write(&format!("{GAUGE}/capacity"), "80");
+    assert_eq!(fake.flag("charging").1, State::Ok, "a note left behind at the limit");
+    fake.write(&format!("{GAUGE}/capacity"), "82");
     fake.remove("run/hanoip-ml-charge.over");
-    assert_eq!(fake.number("charging_percent").1, State::Ok);
+    assert_eq!(fake.flag("charging").1, State::Ok);
+    fake.remove(&format!("{GAUGE}/status"));
+    assert_eq!(fake.flag("charging"), (None, State::Attention));
 }
 
 #[test]

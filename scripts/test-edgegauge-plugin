@@ -49,9 +49,11 @@ put run/hanoip-slot-good yes
 
 run() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 HANOIP_ROOT="$1" "$tmp/phone" </dev/null > "$2" || fail "the plugin failed on $1"; }
 run "$r" "$tmp/healthy.json"
+put "$ps/qcom_qg/status" Charging; put run/hanoip-ml-charge.over 100; run "$r" "$tmp/above.json"
+rm "$r/$ps/qcom_qg/status"; run "$r" "$tmp/unknown.json"
 mkdir "$tmp/empty"; run "$tmp/empty" "$tmp/empty.json"
 
-python3 -I - "$tmp/healthy.json" "$tmp/empty.json" <<'PY' || fail "the report does not follow the contract"
+python3 -I - "$tmp/healthy.json" "$tmp/empty.json" "$tmp/above.json" "$tmp/unknown.json" <<'PY' || fail "the report does not follow the contract"
 import json, re, sys
 
 UNITS = {"count", "pct", "bytes", "bytes_per_s", "s", "ms", "c", "mhz", "v", "a", "w", "wh"}
@@ -88,18 +90,25 @@ def check(path):
     items = {i["id"]: i["value"] for i in doc["items"]}
     for s in doc["sums"]:
         keys = {"daily_energy": ["power"], "daily_time_above": ["item", "limit"]}[s["kind"]]
-        assert set(s) == {"kind", "id", "label", *keys}, s
+        only = {"while"} & set(s) if s["kind"] == "daily_time_above" else set()
+        assert set(s) == {"kind", "id", "label", *keys} | only, s
+        assert not only or items[s["while"]] is None or items[s["while"]]["type"] == "boolean", s
         text(s["label"])
         units = {items[s[k]]["unit"] for k in keys if items[s[k]] is not None}
         assert units <= {"w"} if s["kind"] == "daily_energy" else len(units) <= 1, (s, units)
     return {i["id"]: (None if i["value"] is None else i["value"].get(i["value"]["type"]), i["state"]) for i in doc["items"]}
 
-healthy, empty = check(sys.argv[1]), check(sys.argv[2])
-want = {"battery_percent": 82, "charge_limit": 80, "charging": False, "charging_percent": 0, "power": 1.59, "voltage": 4.21,
+healthy, empty, above, unknown = map(check, sys.argv[1:])
+want = {"battery_percent": 82, "charge_limit": 80, "charging": False, "power": 1.59, "voltage": 4.21,
         "temperature": 29, "cycles": 116, "boot_slot": {"en": "a", "pt-BR": "a"}, "slot_marked_good": True,
         "watchdog_active": True, "watchdog_resets": 0}
 assert healthy == {k: (v, "ok") for k, v in want.items()}, healthy
 assert set(empty) == set(want) and all(v is None and s != "ok" for v, s in empty.values()), empty
+assert above["charging"] == (True, "attention") and above["battery_percent"] == (82, "ok"), above
+assert unknown["charging"] == (None, "attention"), unknown
+sums = {s["id"]: {k: v for k, v in s.items() if k not in ("id", "label")} for s in json.load(open(sys.argv[1]))["sums"]}
+assert sums == {"energy_today": {"kind": "daily_energy", "power": "power"}, "above_limit_today": {
+    "kind": "daily_time_above", "item": "battery_percent", "limit": "charge_limit", "while": "charging"}}, sums
 PY
 
 if [ -n "${HANOIP_EDGEGAUGE_DIR:-}" ]; then
@@ -125,7 +134,7 @@ fn main() {
 }
 EOF
 	CARGO_TARGET_DIR=${HANOIP_EDGEGAUGE_TARGET:-$tmp/target} cargo run --quiet --offline --manifest-path "$tmp/parser/Cargo.toml" -- \
-		"$tmp/healthy.json" "$tmp/empty.json" || fail "edgegauge's parser refused a report"
+		"$tmp/healthy.json" "$tmp/empty.json" "$tmp/above.json" "$tmp/unknown.json" || fail "edgegauge's parser refused a report"
 	echo "edgegauge-plugin: edgegauge's own parser accepts the reports"
 fi
 echo "edgegauge-plugin: all checks pass"

@@ -75,8 +75,7 @@ A figure that cannot be read is `null` and its state is `attention`: a broken so
 |---|---|---|---|
 | `battery_percent` | `qcom_qg/capacity` | under 20 % (the dashboard's ring) | |
 | `charge_limit` | `HIGH` in `hanoip-ml-charge` | cannot tell whether `hanoip-charge` runs | `hanoip-charge` does not run |
-| `charging` | `qcom_qg/status` | | |
-| `charging_percent` | the level while charging, else 0 | charging above the limit for 600 s (`/run/hanoip-ml-charge.over`; the dashboard's warning) | |
+| `charging` | `qcom_qg/status` | charging above the limit for 600 s (`/run/hanoip-ml-charge.over`; the dashboard's warning) | |
 | `power` | the whole phone: the charger's input current × voltage on the cable, the battery's without it | | |
 | `voltage` | `qcom_qg/voltage_now` | | |
 | `temperature` | `qcom_qg/temp` | from `hanoip-thermal`'s HOT (40 °C) | from its CAP (45 °C) |
@@ -86,8 +85,9 @@ A figure that cannot be read is `null` and its state is `attention`: a broken so
 | `watchdog_active` | the kernel's watchdog is armed and `hanoip-watchdog` runs | | either is not |
 | `watchdog_resets` | `/var/lib/hanoip/watchdog/count`; no file is 0 | 1 or more | `MAX` (3), when the watchdog stops rebooting |
 
-The agent adds up two figures a day: `energy_today` from `power`, and `above_limit_today`, the time `charging_percent`
-is above `charge_limit`. A battery resting above the limit without charging is not counted, as on the dashboard.
+The agent adds up two figures a day: `energy_today` from `power`, and `above_limit_today`, the time `battery_percent`
+is above `charge_limit` while `charging` is true (the sum's `while`; an agent without it refuses the report). A battery
+resting above the limit without charging is not counted, as on the dashboard.
 `watchdog_resets` counts only the reboots in a row for a network that did not come back, not a hang that the hardware
 watchdog ended. `cycles` is 200 when the PMIC's counters are empty: that is the kernel's estimate (patch 0200).
 

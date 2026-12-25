@@ -131,21 +131,14 @@ impl Phone {
         item("charge_limit", "Charge limit", "Limite de carga", number(self.charge_limit(), "pct"), state)
     }
 
+    /// The limit is not holding when the battery is still charging above it; resting above it is normal.
     fn charging_item(&self) -> Item {
-        let value = self.charging().map(Value::Boolean);
-        item("charging", "Charging", "Carregando", value, State::Ok)
-    }
-
-    /// The level while the charger fills the battery, 0 otherwise: what hanoip-dashboard holds against the
-    /// limit. A battery resting above the limit without charging is normal on this phone.
-    fn charging_level_item(&self) -> Item {
-        let level = match self.charging() {
-            Some(true) => self.capacity(),
-            Some(false) => Some(0.0),
-            None => None,
+        let charging = self.charging();
+        let state = match charging {
+            Some(true) => self.above_limit_state(self.capacity()),
+            _ => State::Ok,
         };
-        let state = self.above_limit_state(level);
-        item("charging_percent", "Level while charging", "Nível em carga", number(level, "pct"), state)
+        item("charging", "Charging", "Carregando", charging.map(Value::Boolean), state)
     }
 
     /// Attention once hanoip-ml-charge has seen the battery charging above the limit for too long.
@@ -293,7 +286,6 @@ impl Phone {
             self.battery_item(),
             self.limit_item(),
             self.charging_item(),
-            self.charging_level_item(),
             self.power_item(),
             self.voltage_item(),
             self.temperature_item(),
@@ -356,7 +348,7 @@ fn sums_json() -> String {
     format!(
         "[{{\"kind\":\"daily_energy\",\"id\":\"energy_today\",\"label\":{energy},\"power\":\"power\"}},\
          {{\"kind\":\"daily_time_above\",\"id\":\"above_limit_today\",\"label\":{above},\
-         \"item\":\"charging_percent\",\"limit\":\"charge_limit\"}}]"
+         \"item\":\"battery_percent\",\"limit\":\"charge_limit\",\"while\":\"charging\"}}]"
     )
 }
 
