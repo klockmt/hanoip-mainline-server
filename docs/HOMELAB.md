@@ -62,12 +62,123 @@ change each second (image `26111201`). The owner tested the page on a phone and 
 on the phone was checked by hand; the data and the access were checked by `scripts/test-dashboard` and
 `scripts/test-dashboard-page`.
 
-## Plugin for edgegauge
+## edgegauge (prepared for the image; it has not run on the phone)
 
-edgegauge is the monitoring agent that will replace the dashboard. The package
-ships only the phone's plugin, `/usr/lib/edgegauge/plugins.d/phone` (`hanoip-edgegauge.rs`); the agent, its service, its
-firewall rule and its configuration are not installed yet. The agent runs the plugin without root, and it prints one
-report, `edgegauge.plugin/v1`. By hand, on the phone: `/usr/lib/edgegauge/plugins.d/phone`.
+edgegauge is the monitoring agent that will replace the dashboard. Its repository is private until its v0.1.0. It runs
+beside the dashboard, which stays as it is: the dashboard on port 8080, edgegauge on 8470, both on the tailnet only.
+
+### How it gets into the image
+
+`pmaports/device/testing/edgegauge` is a package of its own. Its files are not in this repository:
+`scripts/edgegauge-source <edgegauge checkout>` builds the release of the commit the APKBUILD pins, in a clone under
+`$HANOIP_SRC_DIR/edgegauge-build`, and puts the binary and the files beside the APKBUILD (gitignored) once they match
+its sha512sums. The build gives the same bytes from any folder with the same Rust (`_rustc` in the APKBUILD). Another
+commit: `UPDATE=1 EDGEGAUGE_COMMIT=<rev> scripts/edgegauge-source <checkout>`, then commit the APKBUILD.
+`scripts/duranium-image` takes the apk when the files are there, and apk's `install_if` brings it in beside the mainline
+package; without them it says so and builds the image without edgegauge.
+
+| On the phone | Owner, mode | What it is |
+|---|---|---|
+| `/usr/bin/edgegauge` | root, 0755 | the agent (static, ARM64) |
+| `/usr/lib/systemd/system/edgegauge.service` | root, 0644 | the sandboxed service |
+| `/usr/lib/systemd/system-preset/20-edgegauge.preset` | root, 0644 | enables it, before the distribution's `disable *` |
+| `/usr/lib/sysusers.d/zz-edgegauge.conf` | root, 0644 | the user `edgegauge`, made when the image is built |
+| `/usr/lib/tmpfiles.d/edgegauge.conf` | root, 0644 | `/run/edgegauge/metrics.d` at boot |
+| `/etc/edgegauge/config.toml` | root, 0644 | edgegauge's configuration for a phone (the image's confext) |
+| `/usr/lib/edgegauge/plugins.d/phone` | root, 0755 | the phone's plugin, from the device package |
+| `/var/lib/private/edgegauge/` | edgegauge, 0700 | the history, made at the first start; an update keeps it |
+
+The user is in the image's `/etc/passwd`, so it exists before any service starts. Without a named user the D-Bus daemon
+of this musl system would drop the agent's connection, and failed services would look fine. Do not edit
+`config.toml` on the phone: the copy would hide that of every later image (`scripts/hanoip-etc-opaque` reports it).
+
+### Commands, from the build to the way back
+
+Run on the PC, in the main checkout. "You" means the person: it asks for a password, or the step needs the owner's word.
+
+| # | Command | Who, and what it needs |
+|---|---|---|
+| 1 | `scripts/edgegauge-source <edgegauge checkout>` | anyone; Rust with the `aarch64-unknown-linux-musl` target |
+| 2 | `scripts/setup-pmaports` | anyone |
+| 3 | `scripts/pmb build --force device-motorola-hanoip && scripts/pmb build --force edgegauge` | you: `sudo` on the PC |
+| 4 | `scripts/duranium-image --image-version=YYMMDDNN` | anyone (podman) |
+| 5 | look inside the image (below) | anyone |
+| 6 | send it, `systemd-sysupdate`, `scripts/slot-update`, reboot ([Updating the phone](#updating-the-phone)) | the owner's word: it writes `/usr` and the boot partitions of the slot that is not running, and reboots |
+
+Step 5, with `$IMG` the image's `usr` partition file (paths are relative to `/usr`): `dump.erofs
+--path=/bin/edgegauge "$IMG"` shows it as `root`, 0755; `dump.erofs --path=/lib/confexts/duranium-base-config/etc/passwd
+--cat "$IMG"` has a line for `edgegauge`, and the other users keep their numbers (`systemd-timesync` 989,
+`adguardhome` 105); `.../etc/edgegauge/config.toml` and `.../etc/systemd/system/multi-user.target.wants/edgegauge.service`
+exist. If `edgegauge` is missing from the image, stop: `install_if` did not bring it in.
+
+The first ten minutes after the reboot, over SSH (`scripts/hanoip-ssh '<command>'`, no `sudo`):
+
+1. `cat /run/hanoip-slot-good` says `yes` (within 600 s of the boot), and `systemctl --failed` lists nothing new.
+2. `scripts/hanoip-etc-opaque` on the PC is clean (it asks for the phone's `sudo`).
+3. `id edgegauge && systemctl status edgegauge`; `journalctl -b -u edgegauge` has a `listening` line per tailnet address.
+4. `journalctl -b | grep 'configures an IP firewall'` prints nothing (the unit's address filter is applied).
+5. `/usr/lib/edgegauge/plugins.d/phone` prints a report.
+6. `curl -s "http://$(tailscale ip -4):8470/api/v1/status"`: `failed_services` and `time.clock_synchronised` are not
+   `null`, and the plugin `phone` has no `failure`.
+7. From the PC: `DRY_RUN=1 scripts/compare-edgegauge --old http://<phone>:8080/api/status --new http://<phone>:8470/api/v1/status`.
+
+### Seven days side by side
+
+`scripts/compare-edgegauge` asks both at the same moment once a minute, holds each figure to its rule (exact, per
+sample, or the mean of the run, each with its reason) and keeps only counters and a few examples in one small file. It
+runs on the PC, which the phone's tailnet lets in; nothing is written on the phone:
+
+```sh
+systemd-run --user --unit=edgegauge-compare "$PWD/scripts/compare-edgegauge" \
+  --old http://<phone>:8080/api/status --new http://<phone>:8470/api/v1/status
+scripts/compare-edgegauge --report      # at any time; exit 1 while a figure differs or was not compared
+```
+
+Samples are lost while the PC is off or asleep. After a reboot of the PC, run the same command again: it goes on from
+the state file (`~/.local/state/edgegauge-compare.json`). The two daily sums are compared from the first midnight on.
+
+Figures of the dashboard with no counterpart, which leave the page when it goes (`GONE` in the script): the `/status`
+text; the GPU's use and clock; the battery's own power, bypass, health and cycles per day; the cable's voltage, current,
+USB type and PD mode; ping; reboots, OOM kills, the clock's offset, pressure, tainted, inodes, cooling; the boot mode
+and the boot entries; the backup and the flash's wear; Wi-Fi, Ethernet and Tailscale state, DNS time and NIC errors;
+the state of `sshd`, the bot and its heartbeat, containers, AdGuard's figures; the package and image versions and the
+last update check.
+
+### What it takes
+
+The unit allows 128 MB (throttled from 96 MB), 128 tasks and half of one of the 8 cores. The phone has 3.5 GB with
+2.7 GB free; the dashboard holds 17 MB and has used 0.9 % of a core. edgegauge measured 3 to 9 MB on a PC; on the phone
+it was not measured. The history is appended about 300 times a day, 2.6 MB in all, each with `fdatasync`; a year is
+about 54 MB, the limit 1 GB, and `/var` has 94 GB free. The plugin runs every 10 s. A port that is taken, or a broken
+configuration, makes the service restart every 5 s for as long as it lasts, which fills the journal.
+
+### The sandbox and the plugin
+
+The unit leaves readable all that the plugin reads: `/sys` (power supplies, cgroups, watchdog, device tree) is only
+read-only (`ProtectKernelTunables`, `ProtectControlGroups`); `/proc/uptime` and `/proc/cmdline` are whole (no
+`ProcSubset=` or `ProtectProc=`); `/run`, `/var/lib/hanoip` and `/usr/bin` are read-only at most (`ProtectSystem=strict`);
+`PrivateDevices` and `PrivateTmp` hide nothing it uses. `scripts/test-edgegauge-package` refuses a unit that hides any of
+it. This was read from the unit; it has not run on the phone.
+
+### Going back
+
+SSH, DNS, charging, the thermal guard and the watchdog do not depend on edgegauge; it is in no unit's ordering, and
+neither `hanoip-health` (sshd and an address) nor `hanoip-sentinel` (AdGuard, sshd, Tailscale) looks at it. A failing
+edgegauge cannot keep a slot from being marked good.
+
+| Wanted | Command on the phone | Who |
+|---|---|---|
+| Stop it until the next boot | `scripts/hanoip-sudo 'systemctl stop edgegauge'` | you, or the agent on request |
+| Keep it off | `scripts/hanoip-sudo 'systemctl disable --now edgegauge'`; undo with `enable`. This hides the image's link in later images too, and `hanoip-etc-opaque` does not report it | on request |
+| The whole previous image | `scripts/hanoip-sudo 'hanoip-slot-install --switch'`, then `scripts/hanoip-sudo reboot` | the owner's word |
+| Out of the next image | build it from a checkout without the private files | with the next update |
+
+The history stays in `/var`, and an image without edgegauge does not read it.
+
+### The phone's plugin
+
+The agent runs it without root, and it prints one report, `edgegauge.plugin/v1`. By hand, on the phone:
+`/usr/lib/edgegauge/plugins.d/phone`.
 
 A figure that cannot be read is `null` and its state is `attention`: a broken source does not look fine.
 
@@ -90,9 +201,6 @@ is above `charge_limit` while `charging` is true (the sum's `while`; an agent wi
 resting above the limit without charging is not counted, as on the dashboard.
 `watchdog_resets` counts only the reboots in a row for a network that did not come back, not a hang that the hardware
 watchdog ended. `cycles` is 200 when the PMIC's counters are empty: that is the kernel's estimate (patch 0200).
-
-The agent's sandbox must leave `/proc/cmdline`, `/proc/uptime`, `/sys/fs/cgroup` and `/sys` readable (no
-`ProcSubset=pid`), or the figures read from them are `null`.
 
 ## Services
 

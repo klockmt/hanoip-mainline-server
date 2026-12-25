@@ -8,11 +8,14 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# A fake repo root: its own .env, so the test never reads the real one; pmaports is the real tree.
+# A fake repo root: its own .env, so the test never reads the real one; pmaports is a copy of the real tree, without
+# the private files edgegauge-source may have put in it.
 root=$tmp/root
 mkdir -p "$root/scripts" "$tmp/dur/scripts" "$tmp/pmb/packages/edge/aarch64" "$tmp/coll/firmware/vendor/firmware_mnt/image"
 cp scripts/env.sh scripts/duranium-image "$root/scripts/"
-ln -s "$PWD/pmaports" "$root/pmaports"
+cp -r pmaports "$root/pmaports"
+edge=$root/pmaports/device/testing/edgegauge
+rm -f "$edge/edgegauge"
 printf '#!/bin/sh\necho "build-image $*"\n' > "$tmp/dur/scripts/build-image.py"
 chmod +x "$tmp/dur/scripts/build-image.py"
 echo 'ssh-ed25519 AAAATESTPUBLICKEY test@test' > "$tmp/key.pub"
@@ -60,4 +63,18 @@ sk=$tmp/dur/mkosi.images/base/mkosi.skeleton
 [ -d "$sk/usr/bin" ] || fail "the skeleton has no usr/bin for that link to point into"
 out=$(sh "$root/scripts/duranium-image" 2>&1) || fail "a second duranium-image run failed: $out"
 [ "$(readlink "$sk/usr/sbin")" = bin ] || fail "a second run changed usr/sbin"
+
+# edgegauge goes in only when its files are prepared, and then its apk of that version must be there.
+pk=$tmp/dur/mkosi.packages
+ever=$(sed -n 's/^pkgver=//p' "$edge/APKBUILD")-r$(sed -n 's/^pkgrel=//p' "$edge/APKBUILD")
+: > "$tmp/pmb/packages/edge/aarch64/edgegauge-$ever.apk"
+out=$(sh "$root/scripts/duranium-image" 2>&1) || fail "duranium-image without the edgegauge files failed: $out"
+case $out in *"no edgegauge in this image"*) ;; *) fail "it did not say that edgegauge is left out" ;; esac
+[ ! -e "$pk/edgegauge-$ever.apk" ] || fail "an edgegauge apk went in with no prepared files (an old one would)"
+: > "$edge/edgegauge"
+out=$(sh "$root/scripts/duranium-image" 2>&1) || fail "duranium-image with edgegauge failed: $out"
+[ -f "$pk/edgegauge-$ever.apk" ] || fail "the edgegauge apk did not go into mkosi.packages"
+rm "$tmp/pmb/packages/edge/aarch64/edgegauge-$ever.apk"
+if out=$(sh "$root/scripts/duranium-image" 2>&1); then fail "prepared files with no apk built an image without edgegauge"; fi
+case $out in *"edgegauge-$ever.apk is missing"*"scripts/pmb build"*) ;; *) fail "the missing apk is not explained: $out" ;; esac
 echo "ok    test-duranium-image"

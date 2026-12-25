@@ -723,3 +723,20 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
   2026-12-17 and 18. It was 28 to 46 s before.
 - **Not checked on the phone:** a hung service or a silent gateway up to the reboot limits, a refused SSH flood, a connection from the LAN to a
   tailnet device (the rule was read, not tried), the pages over the USB cable.
+
+## edgegauge in the image (prepared 2026-12-25, not built, not run on the phone)
+
+- **A package of its own**, `pmaports/device/testing/edgegauge`, with files that are not in git
+  (`scripts/edgegauge-source`), so that the public repository carries no file of a private one and no binary. The
+  APKBUILD pins the commit and the sha512 of every file; the release build gives the same bytes from any folder.
+- **In through `install_if="device-motorola-hanoip-mainline"`**, not as a dependency and not with a mkosi option: a
+  dependency would stop the image build for anyone without the private checkout, and the device packages go into the
+  `base` image, which a `--package` on the command line does not name. `scripts/duranium-image` copies the apk into
+  `mkosi.packages` when the files are there.
+- **The user is made at build time** from `/usr/lib/sysusers.d/zz-edgegauge.conf` (mkosi runs `systemd-sysusers`, and
+  `mkosi.finalize` moves `/etc` into the confext). The phone has no `passwd` of its own in the mutable layer, so the
+  image's is the one in use.
+- **Enabled by its own preset** (`20-edgegauge.preset`), so the device package changes only in its firewall file.
+- **To check in the first image** (read the image before sending it): the package is in it, the user is in the confext's
+  `passwd` with no other user's number changed, and the `multi-user.target.wants` link exists (`docs/HOMELAB.md`).
+

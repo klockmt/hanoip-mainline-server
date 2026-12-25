@@ -1,0 +1,6 @@
+# Put here by scripts/edgegauge-source from the private edgegauge checkout: never committed.
+/edgegauge
+/edgegauge.service
+/edgegauge.sysusers
+/edgegauge.tmpfiles
+/edgegauge.toml

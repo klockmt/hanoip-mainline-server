@@ -52,7 +52,7 @@ for d, dirs, files in os.walk(upper):
         for n in dup:
             os.remove(os.path.join(d, n))
         os.removexattr(d, attr, follow_symlinks=False)
-for sub in ("systemd/system", "nftables.d", "hanoip"):
+for sub in ("systemd/system", "nftables.d", "hanoip", "edgegauge"):
     here = os.path.join(upper, sub)
     for n in sorted(os.listdir(here)) if os.path.isdir(here) else []:
         u, l = os.path.join(here, n), os.path.join(lower, sub, n)
