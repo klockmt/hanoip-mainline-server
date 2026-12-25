@@ -9,7 +9,7 @@
 # the image's (comment lines aside). --fix deletes those copies and clears the opaque mark; files only the phone has
 # (secrets, sysupdate drop-ins, local rules) stay. The overlay reads the change at the next boot: reboot afterwards.
 # A copy of a unit (systemd/system), script (hanoip) or firewall file (nftables.d) of the image hides every later version too: on 2026-12-24 the
-# files scripts/adguard-install had copied on 2026-12-05 did. --fix deletes it even when it differs: a local change to a unit
+# files scripts/adguard-install had copied on 2026-12-05 did. --fix moves it to /var/lib/hanoip/etc-copies even when it differs: a local change to a unit
 # belongs in a drop-in. A firewall file that no image carries is only reported.
 # Runs on the phone through scripts/hanoip-sudo. HANOIP_ETC_LOCAL=1 runs it here instead, on HANOIP_ETC_UPPER and
 # HANOIP_ETC_LOWER with HANOIP_ETC_ATTR (user.overlay.opaque, which a normal user can set), for scripts/test-etc-opaque.
@@ -20,8 +20,13 @@ case "${1:-}" in --fix) fix=1 ;; "") ;; *) echo "usage: $0 [--fix]" >&2; exit 2 
 [ "${DRY_RUN:-0}" = 1 ] && fix=0
 
 py=$(cat <<'EOF'
-import os, sys
+import os, shutil, sys, time
 upper, lower, attr, fix = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+backup = os.path.join(sys.argv[5], time.strftime("%Y%m%d-%H%M%S"))
+def set_aside(rel):
+    os.umask(0o077)
+    os.makedirs(os.path.join(backup, os.path.dirname(rel)), exist_ok=True)
+    shutil.move(os.path.join(upper, rel), os.path.join(backup, rel))
 def body(p):
     with open(p, "rb") as f:
         return [l for l in f.read().splitlines() if l.strip() and not l.lstrip().startswith(b"#")]
@@ -57,18 +62,20 @@ for sub in ("systemd/system", "nftables.d", "hanoip"):
             found += 1
             print(f"copy /etc/{sub}/{n} hides the image's file ({'same' if same(u, l) else 'different'} content)")
             if fix:
-                os.remove(u)
+                set_aside(f"{sub}/{n}")
         elif sub == "nftables.d":
             print(f"only on the phone: /etc/{sub}/{n}, a firewall file no image carries")
 if not found:
     print("no opaque directory in the /etc overlay, no copy over the image's units, scripts or firewall files")
 elif fix:
+    if os.path.isdir(backup):
+        print(f"the old copies are in {backup}")
     print(f"cleared {found}; reboot so the overlay shows the image's files again")
 EOF
 )
 
 if [ "${HANOIP_ETC_LOCAL:-0}" = 1 ]; then
-	exec python3 -c "$py" "$HANOIP_ETC_UPPER" "$HANOIP_ETC_LOWER" "${HANOIP_ETC_ATTR:-user.overlay.opaque}" "$fix"
+	exec python3 -c "$py" "$HANOIP_ETC_UPPER" "$HANOIP_ETC_LOWER" "${HANOIP_ETC_ATTR:-user.overlay.opaque}" "$fix" "$HANOIP_ETC_BACKUP"
 fi
 b=$(printf '%s' "$py" | base64 -w0)
-scripts/hanoip-sudo "echo $b | base64 -d > /run/hanoip-etc-opaque.py && python3 /run/hanoip-etc-opaque.py /var/lib/extensions.mutable/etc /usr/lib/confexts/duranium-base-config/etc trusted.overlay.opaque $fix; rc=\$?; rm -f /run/hanoip-etc-opaque.py; exit \$rc"
+scripts/hanoip-sudo "echo $b | base64 -d > /run/hanoip-etc-opaque.py && python3 /run/hanoip-etc-opaque.py /var/lib/extensions.mutable/etc /usr/lib/confexts/duranium-base-config/etc trusted.overlay.opaque $fix /var/lib/hanoip/etc-copies; rc=\$?; rm -f /run/hanoip-etc-opaque.py; exit \$rc"

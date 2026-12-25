@@ -32,7 +32,7 @@ if ! setfattr -n user.overlay.opaque -v y $u/systemd/system/timers.target.wants 
 	echo "test-etc-opaque: this filesystem has no user xattrs, skipped"; exit 0
 fi
 python3 -c 'import os,sys; os.setxattr(sys.argv[1], "user.overlay.opaque", b"y")' $u/hanoip
-export HANOIP_ETC_LOCAL=1 HANOIP_ETC_UPPER=$u HANOIP_ETC_LOWER=$l HANOIP_ETC_ATTR=user.overlay.opaque
+export HANOIP_ETC_LOCAL=1 HANOIP_ETC_UPPER=$u HANOIP_ETC_LOWER=$l HANOIP_ETC_ATTR=user.overlay.opaque HANOIP_ETC_BACKUP=$dir/backup
 
 out=$(scripts/hanoip-etc-opaque)
 echo "$out" | grep -q '^opaque /etc/systemd/system/timers.target.wants: hides b.timer; same as the image: a.timer$' || fail "the hidden timer is not reported: $out"
@@ -47,12 +47,15 @@ echo "$out" | grep -q '^only on the phone: /etc/nftables.d/53_hand.nft' || fail 
 echo "$out" | grep -q 'local.conf' && fail "a local change outside the units and the firewall was reported"
 
 DRY_RUN=1 scripts/hanoip-etc-opaque --fix > /dev/null
+[ ! -e $dir/backup ] || fail "DRY_RUN=1 --fix wrote a backup"
 [ -L $u/systemd/system/timers.target.wants/a.timer ] || fail "DRY_RUN=1 --fix deleted a file"
 
 scripts/hanoip-etc-opaque --fix | grep -q '^cleared 6; reboot' || fail "--fix did not say it cleared two directories and four copies"
 [ -e $u/systemd/system/timers.target.wants/a.timer ] && fail "--fix kept a link equal to the image's"
 [ -e $u/hanoip/conf ] && fail "--fix kept a file that differs only in comments"
 [ -e $u/systemd/system/c.service ] || [ -e $u/nftables.d/54_c.nft ] || [ -e $u/hanoip/hanoip-c ] && fail "--fix kept a copy that hides the image's file"
+[ "$(cat $dir/backup/*/systemd/system/c.service)" = old ] && [ "$(cat $dir/backup/*/hanoip/changed)" = mine ] || fail "--fix deleted an old copy without keeping it"
+[ "$(stat -c %a $dir/backup/*)" = 700 ] || fail "others can read the copies --fix keeps"
 [ -f $u/nftables.d/53_hand.nft ] && [ -f $u/ssh/local.conf ] || fail "--fix deleted a local file"
 [ -f $u/hanoip/telegram.env ] || fail "--fix deleted a file only the phone has"
 [ -e $u/hanoip/changed ] && fail "--fix kept an old copy of a file the image carries in /etc/hanoip"
