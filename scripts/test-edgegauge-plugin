@@ -22,6 +22,13 @@ grep -q ':-/run/hanoip-slot-good}' "$d/hanoip-health" || fail "hanoip-health pub
 grep -q ':-/run/hanoip-ml-charge.over}' "$d/hanoip-ml-charge" || fail "hanoip-ml-charge publishes the time above the limit elsewhere"
 for unit in hanoip-charge hanoip-watchdog; do [ -f "$d/$unit.service" ] || fail "$unit.service is gone"; done
 
+# The package builds it and ships it, in the mainline subpackage, as the agent wants a plugin: in plugins.d, mode 755.
+apk=$d/APKBUILD
+grep -qx '	hanoip-edgegauge.rs' "$apk" || fail "hanoip-edgegauge.rs is not in source="
+grep -q '^	rustc .* -o "$srcdir/hanoip-edgegauge" "$srcdir/hanoip-edgegauge.rs"$' "$apk" || fail "build() does not compile the plugin"
+grep -qF 'install -Dm755 "$srcdir/hanoip-edgegauge" "$pkgdir/usr/lib/edgegauge/plugins.d/phone"' "$apk" || fail "package() does not install the plugin, mode 755"
+sed -n '/^mainline()/,/^}/p' "$apk" | grep -qF 'usr/lib/edgegauge/plugins.d/phone' || fail "mainline() does not move the plugin"
+
 r=$tmp/root
 put() { mkdir -p "$r/$(dirname "$1")"; printf '%s\n' "$2" > "$r/$1"; }
 ps=sys/class/power_supply

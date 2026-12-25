@@ -4,7 +4,7 @@
 pkgname=device-motorola-hanoip
 pkgdesc="Motorola Moto G (60)"
 pkgver=0
-pkgrel=95
+pkgrel=96
 _qrtr_rev=29e36ae164389580a0f8ea7a7fdb728140ae978d
 _pdmapper_rev=5ecd2fe926aca7abfe40724177f63b942cff3947
 url="https://postmarketos.org"
@@ -46,6 +46,7 @@ source="
 	hanoip-qbootctl.start
 	hanoip-qgd.rs
 	hanoip-reboot-bootloader.rs
+	hanoip-edgegauge.rs
 	hanoip-qgd.initd
 	hanoip-qrtr-ns.initd
 	hanoip-rmtfs.initd
@@ -164,6 +165,7 @@ build() {
 	rustc --edition 2021 -C opt-level=2 -o "$srcdir/hanoip-qgd" "$srcdir/hanoip-qgd.rs"
 	rustc --edition 2021 -C opt-level=2 -o "$srcdir/hanoip-bot" "$srcdir/hanoip-bot.rs"
 	rustc --edition 2021 -C opt-level=2 -o "$srcdir/hanoip-reboot-bootloader" "$srcdir/hanoip-reboot-bootloader.rs"
+	rustc --edition 2021 -C opt-level=2 -o "$srcdir/hanoip-edgegauge" "$srcdir/hanoip-edgegauge.rs"
 
 	# The modem userspace, static so it does not depend on the libraries of the image. qrtr-ns is the v1.0 daemon
 	# (the current qrtr no longer ships one) on its own v1.0 library; the other two use the current libqrtr/libqmi.
@@ -192,6 +194,8 @@ package() {
 	install -Dm755 "$srcdir/hanoip-tailscale-dns.start" "$pkgdir/etc/local.d/40-hanoip-tailscale-dns.start"
 	install -Dm755 "$srcdir/hanoip-qgd" "$pkgdir/usr/bin/hanoip-qgd"
 	install -Dm755 "$srcdir/hanoip-reboot-bootloader" "$pkgdir/usr/bin/hanoip-reboot-bootloader"
+	# The phone's plugin of edgegauge (the agent itself is not installed yet).
+	install -Dm755 "$srcdir/hanoip-edgegauge" "$pkgdir/usr/lib/edgegauge/plugins.d/phone"
 	install -Dm755 "$srcdir/hanoip-qgd.initd" "$pkgdir/etc/init.d/hanoip-qgd"
 	install -Dm644 "$srcdir/hanoip-ssh.nft" "$pkgdir/etc/nftables.d/02_hanoip-ssh.nft"
 	install -Dm644 "$srcdir/hanoip-adguard.nft" "$pkgdir/etc/nftables.d/54_hanoip-adguard.nft"
@@ -401,6 +405,7 @@ mainline() {
 		usr/bin/hanoip-usb-role etc/systemd/system/hanoip-usb-role.service etc/systemd/system/hanoip-usb-role-watch.service \
 		usr/bin/hanoip-usb-recover etc/systemd/system/hanoip-usb-recover.service \
 		usr/bin/hanoip-health usr/bin/hanoip-slot-install usr/bin/hanoip-slot etc/systemd/system/hanoip-health.service \
+		usr/lib/edgegauge/plugins.d/phone \
 		usr/bin/hanoip-ethernet-wifi etc/systemd/system/hanoip-ethernet-wifi.service usr/lib/systemd/network/10-hanoip-usb-eth.link \
 		usr/lib/systemd/network/10-hanoip-wlan.link \
 		usr/lib/udev/rules.d/90-hanoip-ufs.rules \
@@ -430,6 +435,7 @@ fa014f5e0cdfb6141cbd6b695933d11e20a254fbcc1217797cde52763f30535fc0261e8f2bd78460
 f08301d2d0b6d4e2488fc257d627a99f84c69c6af387f07aa343d64f25e3328c109d8a3a09f2b9a7b4c0d1c9a9914f8a0cf60e6ded8d43ac2b4c772ee009fad2  hanoip-qbootctl.start
 5fec69566c8b93c8d8e63dbea0cb0a1801d77e833f768cb2474bfeb37e12be65c423147a5b61d47feeb19bcf81c2a5fba7b1e0a15e3530c0f1b2c5a761e58690  hanoip-qgd.rs
 1c0bd6b0b6f82d1b69b886bbb1c40b53302f68b593939f5d21f84b968d3a40450e08880f44bdcecd15b3472d2ee986ad5b3377951d16b10c89440f1a63c70681  hanoip-reboot-bootloader.rs
+63228f68eee74d1a6f0b1cc42f5a93a55c5620e40bc3a020661c249ccd6d64ebd47a1fa1f37e3692ce647a974a955abed7548314f1fb36f6d46e1986f9ec2807  hanoip-edgegauge.rs
 088ef67651ebb1673a87184c690f25109e1f4693cf10c9c70d478e7f45c96ccaa6509f1191d9171e085fe6e8a9d74cdddfeb9275c504e3f9df19e1261713d3be  hanoip-qgd.initd
 79896969a29b0fe7f65bf07eb94f78202d3728096c0254e58d8b2e55bc8bbc746dca8c2ac94ed45e3de0726142a4588796ce8cf21ac77cfa58d4a0c0a0ac41ae  hanoip-qrtr-ns.initd
 d053952c44b67385f7adc7153df5bd95e970956a839380192a8c1d2bc4254be479711ac1833a150490b3c47f2ec3fdccf138f4757cf3b7d80a7643b3190e0f4e  hanoip-rmtfs.initd
