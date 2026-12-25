@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lists, and with --fix clears, the opaque directories of the phone's /etc overlay.
+# Lists, and with --fix clears, what in the phone's /etc overlay hides the image's files: opaque directories and old copies.
 # Duranium's /etc is an overlay: the image's confext below, the phone's changes in /var/lib/extensions.mutable/etc on
 # top. A directory created on the phone where the image had none at the time (systemctl enable, scripts/adguard-install,
 # a file put there by hand) is made opaque by overlayfs, and from then on it hides whatever a later image brings into
@@ -8,6 +8,9 @@
 # Without --fix it only reports, per opaque directory, the image's files it hides and the phone's copies that equal
 # the image's (comment lines aside). --fix deletes those copies and clears the opaque mark; files only the phone has
 # (secrets, sysupdate drop-ins, local rules) stay. The overlay reads the change at the next boot: reboot afterwards.
+# A copy of a unit (systemd/system) or firewall file (nftables.d) of the image hides every later version too: on 2026-12-24 the
+# units scripts/adguard-install had copied on 2026-12-05 did. --fix deletes it even when it differs: a local change to a unit
+# belongs in a drop-in. A firewall file that no image carries is only reported.
 # Runs on the phone through scripts/hanoip-sudo. HANOIP_ETC_LOCAL=1 runs it here instead, on HANOIP_ETC_UPPER and
 # HANOIP_ETC_LOWER with HANOIP_ETC_ATTR (user.overlay.opaque, which a normal user can set), for scripts/test-etc-opaque.
 set -eu
@@ -44,8 +47,21 @@ for d, dirs, files in os.walk(upper):
         for n in dup:
             os.remove(os.path.join(d, n))
         os.removexattr(d, attr, follow_symlinks=False)
+for sub in ("systemd/system", "nftables.d"):
+    here = os.path.join(upper, sub)
+    for n in sorted(os.listdir(here)) if os.path.isdir(here) else []:
+        u, l = os.path.join(here, n), os.path.join(lower, sub, n)
+        if os.path.islink(u) or not os.path.isfile(u):
+            continue
+        if os.path.lexists(l):
+            found += 1
+            print(f"copy /etc/{sub}/{n} hides the image's file ({'same' if same(u, l) else 'different'} content)")
+            if fix:
+                os.remove(u)
+        elif sub == "nftables.d":
+            print(f"only on the phone: /etc/{sub}/{n}, a firewall file no image carries")
 if not found:
-    print("no opaque directory in the /etc overlay")
+    print("no opaque directory in the /etc overlay, no copy over the image's units or firewall files")
 elif fix:
     print(f"cleared {found}; reboot so the overlay shows the image's files again")
 EOF

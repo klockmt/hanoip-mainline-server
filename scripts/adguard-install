@@ -1,9 +1,9 @@
 #!/bin/sh
 # Sets AdGuard Home up on the phone (Duranium) through scripts/hanoip-sudo, one root script per step: the env file the
-# cable unit reads, the units from pmaports and the tailnet drop-in of the admin socket, the hanoip-ethernet profile if
-# it is missing, the YAML values (one backup, AdGuardHome.yaml.before-install) with the login of the admin page and API,
+# cable unit reads, the tailnet drop-in of the admin socket, the hanoip-ethernet profile if it is missing, the YAML values (one backup, AdGuardHome.yaml.before-install) with the login of the admin page and API,
 # adguardhome disabled at boot, the enables,
-# then through AdGuard's API the fallback servers and the warm-up client, and the upstream guard and cache warm-up units.
+# then through AdGuard's API the fallback servers and the warm-up client, and the upstream guard and cache warm-up enabled.
+# The units and their scripts come with the image: a copy in /etc would hide every later version of them (2026-12-24).
 # Idempotent. DRY_RUN=1 prints each step and calls nothing. The addresses come from .env. E.g.: scripts/adguard-install
 . "$(dirname "$0")/env.sh"
 set -eu
@@ -49,17 +49,24 @@ step() {
 }
 
 s_env() {
-	printf 'set -eu\ninstall -d -m 0755 /etc/hanoip\ninstall -d -m 0700 /etc/credstore\n'
+	cat <<'EOF'
+set -eu
+old=
+for u in hanoip-dashboard hanoip-dns-guard hanoip-dns-warm; do
+	grep -qx ImportCredential=adguard-auth "/etc/systemd/system/$u.service" || old="$old $u"
+done
+grep -q 127.0.0.1:880 /etc/systemd/system/hanoip-adguard-admin.service || old="$old hanoip-adguard-admin"
+if [ -n "$old" ]; then
+	echo "old units on the phone:$old. Update the image, or run scripts/hanoip-etc-opaque --fix and reboot. Nothing changed" >&2; exit 1
+fi
+EOF
+	printf 'install -d -m 0755 /etc/hanoip\ninstall -d -m 0700 /etc/credstore\n'
 	printf 'HANOIP_DNS_IP=%s\nHANOIP_LAN_SUBNET=%s\n' "$HANOIP_DNS_IP" "$HANOIP_LAN_SUBNET" | put /etc/hanoip/adguard.env
 	printf 'hanoip:%s\n' "$HANOIP_ADGUARD_PASSWORD" | put /etc/credstore/adguard-auth 0600
 }
 
 s_units() {
-	pkg=$HANOIP_ROOT/pmaports/device/testing/device-motorola-hanoip
 	printf 'set -eu\ninstall -d -m 0755 /etc/systemd/system/hanoip-adguard-admin.socket.d\n'
-	for u in hanoip-adguard-cable.service hanoip-adguard-admin.socket hanoip-adguard-admin.service; do
-		put "/etc/systemd/system/$u" < "$pkg/$u"
-	done
 	# A socket's listen address only changes on its drop-in: the package cannot carry the tailnet address.
 	printf '[Socket]\nListenStream=\nListenStream=%s:3000\n' "$HANOIP_TAILNET_IP" |
 		put /etc/systemd/system/hanoip-adguard-admin.socket.d/10-tailnet.conf
@@ -177,16 +184,10 @@ fi
 EOF
 }
 
-# The upstream guard and the cache warm-up: scripts in /etc/hanoip (python3 reads them: /etc is noexec), units, enables.
+# The upstream guard and the cache warm-up, both from the image.
 s_dns() {
-	pkg=$HANOIP_ROOT/pmaports/device/testing/device-motorola-hanoip
-	printf 'set -eu\ninstall -d -m 0755 /etc/hanoip\n'
-	for f in hanoip-dns-guard hanoip-dns-warm; do put "/etc/hanoip/$f" < "$pkg/$f"; done
-	for u in hanoip-dns-guard.service hanoip-dns-guard.timer hanoip-dns-warm.service; do
-		put "/etc/systemd/system/$u" < "$pkg/$u"
-	done
 	cat <<'EOF'
-systemctl daemon-reload
+set -eu
 systemctl enable hanoip-dns-warm.service
 systemctl enable --now hanoip-dns-guard.timer
 # warm now if AdGuard already runs (later starts of adguardhome pull it in by themselves)
@@ -195,11 +196,11 @@ EOF
 }
 
 step "(a) /etc/hanoip/adguard.env: the LAN DNS address and subnet (mode 0644); /etc/credstore/adguard-auth: the login (mode 0600)" s_env
-step "(b) the three units from pmaports and the tailnet drop-in of the admin socket; daemon-reload" s_units
+step "(b) the tailnet drop-in of the admin socket; daemon-reload" s_units
 step "(c) NetworkManager profile hanoip-ethernet, if it is missing (not brought up here)" s_nm
 step "(d) AdGuard YAML: cache_size, cache_optimistic, ratelimit, the login, the API on 127.0.0.1:880 (AdGuard is stopped and restarted)" s_yaml
 step "(e) adguardhome is not enabled at boot (the cable unit starts it)" s_disable
 step "(f) enable the cable unit and the admin socket" s_enable
 step "(g) AdGuard API: encrypted upstreams in parallel, fallback 1.1.1.2 and 9.9.9.9, warm-up client 127.0.0.2 (AdGuard must run)" s_api
-step "(h) hanoip-dns-guard (timer, every minute) and hanoip-dns-warm (each start of adguardhome): scripts, units, enables" s_dns
+step "(h) enable hanoip-dns-guard (timer, every minute) and hanoip-dns-warm (each start of adguardhome)" s_dns
 if [ -n "${DRY_RUN:-}" ]; then echo "DRY_RUN: nothing was sent to the phone"; fi

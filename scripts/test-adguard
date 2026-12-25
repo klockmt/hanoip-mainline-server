@@ -67,15 +67,22 @@ rm -f "$sent"/*
 # The real run: eight root scripts, one per step; the YAML one is the step that writes AdGuardHome.yaml.
 sh "$tmp/scripts/adguard-install" > "$tmp/run.out" 2>&1 || { cat "$tmp/run.out" >&2; fail "the install script failed with the stub"; }
 [ "$(ls "$sent" | wc -l)" = 8 ] || fail "expected eight root scripts, got $(ls "$sent" | wc -l)"
-# The API step sets the fallback servers and the warm-up client; the last one ships both new scripts and units, and
-# the script it writes is the file in pmaports (base64 in the root script).
+# The API step sets the fallback servers and the warm-up client; the last one only enables units.
 grep -q '"fallback_dns":\["1.1.1.2","9.9.9.9"\]' "$sent/07.sh" || fail "the API step does not set the fallback servers"
 grep -q '"upstream_dns":\["tls://security.cloudflare-dns.com","tls://dns.quad9.net"\],"upstream_mode":"parallel"' "$sent/07.sh" || fail "the API step does not set the pair hanoip-dns-guard watches"
 grep -q '"upstream_timeout":3' "$sent/07.sh" || fail "the API step does not cut the upstream timeout to 3 s (it was 10 s)"
 grep -q '"ignore_querylog":true,"ignore_statistics":true' "$sent/07.sh" || fail "the warm-up client is not kept out of the log and stats"
-for f in hanoip-dns-guard hanoip-dns-warm; do
-	grep -q "$(base64 -w0 < $pkg/$f)" "$sent/08.sh" || fail "the last step does not write /etc/hanoip/$f from pmaports"
-done
+# No step writes a file the image carries: the copy in /etc would hide every later version of it (2026-12-24). The first step
+# stops, before it changes anything, on a phone where the units in use are not the ones with the login.
+if grep -hE 'install -m .* /etc/(systemd/system/hanoip-[a-z-]*\.[a-z]+|hanoip/hanoip-[a-z-]*)$' "$sent"/*.sh | grep -oE '/etc/.*'; then
+	fail "the installer copies a file that the image carries"
+fi
+sed "/^install /,\$d; s|/etc/systemd/system|$tmp/units|" "$sent/01.sh" > "$tmp/units.sh"
+mkdir "$tmp/units"; cp "$pkg"/hanoip-dns-guard.service "$pkg"/hanoip-dns-warm.service "$pkg"/hanoip-dashboard.service "$pkg"/hanoip-adguard-admin.service "$tmp/units/"
+sh "$tmp/units.sh" > "$tmp/units.out" 2>&1 || { cat "$tmp/units.out" >&2; fail "the installer refuses the package's own units"; }
+sed -i /ImportCredential/d "$tmp/units/hanoip-dns-warm.service"
+if sh "$tmp/units.sh" > "$tmp/units.out" 2>&1; then fail "the installer accepts a unit without the login"; fi
+grep -q 'hanoip-dns-warm.*hanoip-etc-opaque --fix' "$tmp/units.out" || fail "the installer does not say how to clear an old unit"
 grep -q 'enable --now hanoip-dns-guard.timer' "$sent/08.sh" || fail "the last step does not enable the guard timer"
 # The login: root-only on the phone, given to curl on stdin, and in no other step in clear.
 grep -q "$(printf 'hanoip:Cor#ct@Horse_9\n' | base64 -w0)' | base64 -d | install -m 0600 /dev/stdin /etc/credstore/adguard-auth" "$sent/01.sh" || fail "the login is not written to /etc/credstore/adguard-auth with mode 0600"

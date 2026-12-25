@@ -202,7 +202,8 @@ only with the cable in.
 `scripts/adguard-install` sends one root script per step (`DRY_RUN=1` only prints them) and can run again at any time:
 
 - (a) `/etc/hanoip/adguard.env`: the LAN address and subnet, read by the cable unit; `/etc/credstore/adguard-auth`: the login.
-- (b) The three units from the package, the tailnet drop-in `10-tailnet.conf` for the admin socket, then `daemon-reload`.
+- (b) The tailnet drop-in `10-tailnet.conf` for the admin socket, then `daemon-reload`. The units and their scripts come with the
+  image and are not copied: a copy in `/etc` hides every later version. Step (a) stops, with nothing changed, when it finds old ones.
 - (c) The NetworkManager profile `hanoip-ethernet` on `eth0`: static address, the router as gateway and DNS. It is
   created, not brought up.
 - (d) Keys of `AdGuardHome.yaml`: the cache, `ratelimit` (set to 0), the query log, the login and the API's address. Done as the
@@ -387,9 +388,12 @@ scripts/hanoip-sudo reboot
 - A new version has three tries. If it never becomes reachable the ABL starts the other slot (about 11 minutes when it does not find its `/usr`)
   and `hanoip-health` tells the owner on Telegram.
 
-After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in the /etc overlay". `/etc` is an overlay
+After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in the /etc overlay, no copy over the image's units or
+firewall files", with no "only on the phone" line. `/etc` is an overlay
 (the image's confext below, the phone's changes in `/var/lib/extensions.mutable/etc`); a directory first created on the
-phone where the image had none hides that directory in every later image. `--fix` clears it (then reboot).
+phone where the image had none hides that directory in every later image, and a copy of a unit or firewall file hides the
+image's. `--fix` clears both (then reboot). Package scripts (`post-upgrade`) do not run on an image update, so a file they
+used to delete stays until it is deleted by hand.
 
 - The installed version stays in the slot it runs from, which is never written. `/usr/bin/hanoip-ml-abl-slot` says which one that is.
 - `userdata` is not part of an update. It is written only from the rescue

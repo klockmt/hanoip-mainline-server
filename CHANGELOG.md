@@ -33,6 +33,8 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - The black box log is readable by root only, and a process name can no longer write a line in it.
 - The DNS warm-up has a limit on memory and time.
 - A message with a broken character can no longer stop the Telegram bot.
+- `scripts/adguard-install` no longer copies the image's units to `/etc`, where they hid every later version, fixes included.
+  **After the update, run `scripts/hanoip-etc-opaque --fix` and reboot**: it now finds and clears those copies, and lists firewall files that no image carries.
 
 ## [3.0.1] - 2026-12-21
 
