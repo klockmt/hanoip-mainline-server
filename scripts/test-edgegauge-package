@@ -18,7 +18,7 @@ for f in $private; do
 	[ -z "$(git ls-files "$real/$f")" ] || fail "$f is tracked by git"
 done
 for l in 'arch="aarch64"' 'license="AGPL-3.0-or-later"' 'depends="tzdata"' 'install_if="device-motorola-hanoip-mainline"' \
-	'options="!check !strip !tracedeps"'; do
+	'options="!check !strip !tracedeps !pmb:crossdirect"'; do
 	grep -qx "$l" "$apk" || fail "the APKBUILD lost $l"
 done
 grep -qx '_commit="[0-9a-f]\{40\}"' "$apk" || fail "_commit is not a full commit id"
