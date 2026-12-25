@@ -18,4 +18,7 @@ echo e > "$img/--checkpoint=1 --checkpoint-action=exec=touch\${IFS}pwned x.jsn"
 (cd "$dir" && PATH="$dir/bin:$PATH" sh scripts/push-firmware) || fail "push-firmware failed"
 [ -z "$(find "$dir" -name 'pwned*')" ] || fail "a file name ran a command through tar"
 [ "$(tar -tf "$dir/sent.tar" | sort | tr '\n' ' ')" = "modem.mdt wlanmdsp.mbn " ] || fail "unexpected files sent: $(tar -tf "$dir/sent.tar" | tr '\n' ' ')"
+rm "$img"/modem.mdt "$img"/wlanmdsp.mbn "$dir/sent.tar"
+if (cd "$dir" && PATH="$dir/bin:$PATH" sh scripts/push-firmware) 2> "$dir/err"; then fail "a collection with no firmware was accepted"; fi
+grep -q 'no firmware in' "$dir/err" && [ ! -e "$dir/sent.tar" ] || fail "a collection with no firmware is not reported"
 echo "push-firmware: ok"
