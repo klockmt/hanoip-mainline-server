@@ -78,7 +78,7 @@ for f in hanoip-dns-guard hanoip-dns-warm; do
 done
 grep -q 'enable --now hanoip-dns-guard.timer' "$sent/08.sh" || fail "the last step does not enable the guard timer"
 # The login: root-only on the phone, given to curl on stdin, and in no other step in clear.
-grep -q "$(printf 'hanoip:Cor#ct@Horse_9\n' | base64 -w0)' | base64 -d | install -m 0600 /dev/stdin /etc/hanoip/adguard-auth" "$sent/01.sh" || fail "the login is not written to /etc/hanoip/adguard-auth with mode 0600"
+grep -q "$(printf 'hanoip:Cor#ct@Horse_9\n' | base64 -w0)' | base64 -d | install -m 0600 /dev/stdin /etc/credstore/adguard-auth" "$sent/01.sh" || fail "the login is not written to /etc/credstore/adguard-auth with mode 0600"
 if grep -l Cor#ct@Horse_9 "$sent"/*.sh; then fail "a step carries the password in clear"; fi
 grep -q 'command curl -K - ' "$sent/07.sh" || fail "the API step does not give the login to curl on stdin"
 yaml_step=$(grep -l 'AdGuardHome.yaml' "$sent"/*.sh)
@@ -160,8 +160,8 @@ grep -q '^FreeBind=yes$' "$pkg/hanoip-adguard-admin.socket" || fail "the admin s
 
 # Whoever asks AdGuard's API gets the login as a credential, and starts without one on a fresh image.
 for u in hanoip-dashboard hanoip-dns-guard hanoip-dns-warm; do
-	grep -q '^LoadCredential=adguard-auth:/etc/hanoip/adguard-auth$' "$pkg/$u.service" || fail "$u.service does not get the login"
-	grep -q '^SetCredential=adguard-auth:$' "$pkg/$u.service" || fail "$u.service would not start before the login exists"
+	grep -q '^ImportCredential=adguard-auth$' "$pkg/$u.service" || fail "$u.service does not get the login"
+	if grep -qE '^(Load|Set)Credential=' "$pkg/$u.service"; then fail "$u.service would not start before the login exists"; fi
 	if grep -q '127.0.0.1:3000' "$pkg/$u" "$pkg/hanoip-adguard-admin.service"; then fail "$u or the admin page still asks port 3000, which any process can open"; fi
 done
 

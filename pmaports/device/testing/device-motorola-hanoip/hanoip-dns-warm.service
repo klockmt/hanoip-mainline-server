@@ -15,9 +15,9 @@ DynamicUser=yes
 # the wait for the network (10 min) and the queries; a query log flooded with names must not keep it running
 TimeoutStartSec=30min
 MemoryMax=256M
-# The login of AdGuard's API (scripts/adguard-install). Without the file the credential is empty and the unit still starts.
-LoadCredential=adguard-auth:/etc/hanoip/adguard-auth
-SetCredential=adguard-auth:
+# The login of AdGuard's API (/etc/credstore/adguard-auth, from scripts/adguard-install). Without the file the unit still starts:
+# LoadCredential= would fail, and systemd refuses an empty SetCredential= as its default.
+ImportCredential=adguard-auth
 # a failed warm-up (AdGuard silent) must not mark the system degraded for good: the next start of adguardhome retries
 SuccessExitStatus=1
 

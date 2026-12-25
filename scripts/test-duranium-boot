@@ -506,4 +506,9 @@ grep -qx 'ExecStart=/usr/bin/hanoip-usb-recover watch' "$d/hanoip-usb-recover.se
 echo "$pk" | grep -qF 'ln -sf /dev/null "$pkgdir/etc/systemd/system/serial-getty@ttyMSM0.service"' ||
 	fail "package() does not mask serial-getty@ttyMSM0 (Duranium has no agetty, so the unit fails at every boot)"
 case $cmd in *console=ttyMSM0*) ;; *) fail "the kernel command line lost console=ttyMSM0" ;; esac
+# systemd's own parser reads every unit of the package: on 2026-12-24 a line it refused kept the dashboard down on the phone.
+if command -v systemd-analyze > /dev/null; then
+	refused=$(systemd-analyze verify --man=no $(grep -L 'D-BUS Service' "$d"/*.service) "$d"/*.timer "$d"/*.socket 2>&1 | grep -E '\.(service|timer|socket):[0-9]+:' || true)
+	[ -z "$refused" ] || { echo "$refused" >&2; fail "systemd refuses a line of a unit"; }
+fi
 echo "ok    test-duranium-boot"

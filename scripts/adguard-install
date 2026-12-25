@@ -49,9 +49,9 @@ step() {
 }
 
 s_env() {
-	printf 'set -eu\ninstall -d -m 0755 /etc/hanoip\n'
+	printf 'set -eu\ninstall -d -m 0755 /etc/hanoip\ninstall -d -m 0700 /etc/credstore\n'
 	printf 'HANOIP_DNS_IP=%s\nHANOIP_LAN_SUBNET=%s\n' "$HANOIP_DNS_IP" "$HANOIP_LAN_SUBNET" | put /etc/hanoip/adguard.env
-	printf 'hanoip:%s\n' "$HANOIP_ADGUARD_PASSWORD" | put /etc/hanoip/adguard-auth 0600
+	printf 'hanoip:%s\n' "$HANOIP_ADGUARD_PASSWORD" | put /etc/credstore/adguard-auth 0600
 }
 
 s_units() {
@@ -164,7 +164,7 @@ s_api() {
 set -eu
 api=http://127.0.0.1:880/control
 # The login goes to curl on stdin: an argument would show in the process list.
-curl() { printf 'user = "%s"\n' "$(cat /etc/hanoip/adguard-auth)" | command curl -K - "$@"; }
+curl() { printf 'user = "%s"\n' "$(cat /etc/credstore/adguard-auth)" | command curl -K - "$@"; }
 curl -fsS -o /dev/null "$api/status" || { echo "AdGuard is not running: plug the cable in and run this again" >&2; exit 1; }
 curl -fsS -X POST -H 'Content-Type: application/json' -d '{"upstream_dns":["tls://security.cloudflare-dns.com","tls://dns.quad9.net"],"upstream_mode":"parallel","fallback_dns":["1.1.1.2","9.9.9.9"],"upstream_timeout":3}' "$api/dns_config"
 echo "upstreams: Cloudflare (malware filter) and Quad9 over TLS, in parallel, 3 s timeout; fallback DNS: 1.1.1.2, 9.9.9.9"
@@ -194,7 +194,7 @@ if systemctl is-active --quiet adguardhome.service; then systemctl start --no-bl
 EOF
 }
 
-step "(a) /etc/hanoip/adguard.env: the LAN DNS address and subnet (mode 0644); adguard-auth: the login (mode 0600)" s_env
+step "(a) /etc/hanoip/adguard.env: the LAN DNS address and subnet (mode 0644); /etc/credstore/adguard-auth: the login (mode 0600)" s_env
 step "(b) the three units from pmaports and the tailnet drop-in of the admin socket; daemon-reload" s_units
 step "(c) NetworkManager profile hanoip-ethernet, if it is missing (not brought up here)" s_nm
 step "(d) AdGuard YAML: cache_size, cache_optimistic, ratelimit, the login, the API on 127.0.0.1:880 (AdGuard is stopped and restarted)" s_yaml

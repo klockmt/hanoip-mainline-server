@@ -183,7 +183,7 @@ only with the cable in.
   and the router get no answer there. An SSH tunnel to it does not work (see PITFALLS).
 - **Login.** The page and the API ask for a login: user `hanoip`, password `HANOIP_ADGUARD_PASSWORD` from `.env`. Before
   2026-12-24 there was none, so any tailnet device or local process could change the DNS of the house. The phone keeps it in
-  `/etc/hanoip/adguard-auth` (root only), and the dashboard, `hanoip-dns-guard` and `hanoip-dns-warm` get it as a systemd
+  `/etc/credstore/adguard-auth` (root only), and the dashboard, `hanoip-dns-guard` and `hanoip-dns-warm` get it as a systemd
   credential. The API is on port 880 and not 3000: under 1024 no other local process can listen there while AdGuard is
   stopped and collect the login. To change the password, change `.env` and run `scripts/adguard-install` again. Five wrong
   logins over the tailnet lock the login out for 15 minutes for the phone's own units too, because they all come from loopback.
@@ -201,7 +201,7 @@ only with the cable in.
 
 `scripts/adguard-install` sends one root script per step (`DRY_RUN=1` only prints them) and can run again at any time:
 
-- (a) `/etc/hanoip/adguard.env`: the LAN address and subnet, read by the cable unit; `/etc/hanoip/adguard-auth`: the login.
+- (a) `/etc/hanoip/adguard.env`: the LAN address and subnet, read by the cable unit; `/etc/credstore/adguard-auth`: the login.
 - (b) The three units from the package, the tailnet drop-in `10-tailnet.conf` for the admin socket, then `daemon-reload`.
 - (c) The NetworkManager profile `hanoip-ethernet` on `eth0`: static address, the router as gateway and DNS. It is
   created, not brought up.
