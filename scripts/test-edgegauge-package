@@ -88,8 +88,10 @@ for l in 'DynamicUser=yes' 'StateDirectory=edgegauge' 'IPAddressDeny=any' \
 	'ExecStart=edgegauge serve --address tailnet --config /etc/edgegauge/config.toml'; do
 	grep -qx "$l" "$unit" || fail "the unit lost '$l'"
 done
-# Each of these would hide something hanoip-edgegauge reads: /proc/cmdline and /proc/uptime, or a folder.
-hides=$(grep -E '^(ProcSubset|ProtectProc|InaccessiblePaths|TemporaryFileSystem|RootDirectory|RootImage)=' "$unit" || true)
+# Each of these would hide something hanoip-edgegauge reads: /proc/cmdline and /proc/uptime, or a folder. It reads nothing
+# of tailscaled's.
+hides=$(grep -E '^(ProcSubset|ProtectProc|InaccessiblePaths|TemporaryFileSystem|RootDirectory|RootImage)=' "$unit" |
+	grep -vx 'InaccessiblePaths=-/run/tailscale' || true)
 [ -z "$hides" ] || fail "the unit hides what the plugin reads: $hides"
 grep -q '^u edgegauge ' "$real/edgegauge.sysusers" || fail "the sysusers file makes no user edgegauge"
 for s in sshd tailscaled adguardhome; do grep -q "\"$s.service\"" "$real/edgegauge.toml" || fail "$s is not essential in the configuration"; done
