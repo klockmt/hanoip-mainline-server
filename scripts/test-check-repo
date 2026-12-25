@@ -101,6 +101,23 @@ out=$(cd "$dir/t" && sh scripts/check-repo 2>&1 || true)
 echo "$out" | grep -qF 'untracked source: pmaports/device/testing/y/untracked.patch' ||
 	{ echo "FAIL: a source git does not track is not reported" >&2; bad=1; }
 if echo "$out" | grep -qE '(^|[^a-z])tracked\.patch'; then echo "FAIL: a tracked source is reported" >&2; bad=1; fi
+# A source that the package's own .gitignore declares private (edgegauge's binary) may be absent; present, its sum
+# still counts. A pattern of the root .gitignore does not make a source private.
+p=$dir/p/pmaports/device/testing/z
+rm -rf "$dir/p"; mkdir -p "$dir/p/scripts" "$p"
+cp "$src" "$dir/p/scripts/check-repo"
+printf '/secret\n/absent\n' > "$p/.gitignore"
+printf 'a line\n' > "$p/secret"; printf 'a line\n' > "$p/x.bin"
+printf 'sha512sums="\n%s  secret\n%s  absent\n%s  x.bin\n"\nsource="secret absent x.bin"\n' "$sum" "$sum" "$sum" > "$p/APKBUILD"
+(cd "$dir/p" && git init -q && printf '.env\n*.bin\n' > .gitignore && git add -A)
+out=$(cd "$dir/p" && sh scripts/check-repo 2>&1 || true)
+if echo "$out" | grep -qE '(untracked|missing|stale).*/(secret|absent)'; then echo "FAIL: a private source is reported" >&2; bad=1; fi
+echo "$out" | grep -qF 'untracked source: pmaports/device/testing/z/x.bin' ||
+	{ echo "FAIL: a source ignored by the root .gitignore is not reported" >&2; bad=1; }
+printf 'another line\n' > "$p/secret"
+out=$(cd "$dir/p" && sh scripts/check-repo 2>&1 || true)
+echo "$out" | grep -qF 'stale checksum: pmaports/device/testing/z/secret' ||
+	{ echo "FAIL: a private source with another content is not reported" >&2; bad=1; }
 # The real .gitignore: what must stay out, and what must stay in (.env.example is the template for .env). Git runs
 # without the user's global ignore file, which would hide a missing pattern.
 rm -rf "$dir/g"; mkdir -p "$dir/g"; cp .gitignore "$dir/g/"; (cd "$dir/g" && git init -q)

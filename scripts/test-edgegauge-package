@@ -1,0 +1,98 @@
+#!/bin/sh
+# Checks the edgegauge package and scripts/edgegauge-source without the private checkout: a stand-in repository whose
+# build-release writes a fake binary. With the real files beside the APKBUILD (put there by edgegauge-source), it also
+# checks that the unit's sandbox leaves readable what the phone's plugin reads.
+set -eu
+cd "$(dirname "$0")/.."
+repo=$PWD
+real=$repo/pmaports/device/testing/edgegauge
+apk=$real/APKBUILD
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+private="edgegauge edgegauge.service edgegauge.sysusers edgegauge.tmpfiles edgegauge.toml"
+
+# --- the package ---
+for f in $private; do
+	git check-ignore -q "$real/$f" || fail "$f is not ignored: a file of the private repository could be committed"
+	[ -z "$(git ls-files "$real/$f")" ] || fail "$f is tracked by git"
+done
+for l in 'arch="aarch64"' 'license="AGPL-3.0-or-later"' 'depends="tzdata"' 'install_if="device-motorola-hanoip-mainline"' \
+	'options="!check !strip !tracedeps"'; do
+	grep -qx "$l" "$apk" || fail "the APKBUILD lost $l"
+done
+grep -qx '_commit="[0-9a-f]\{40\}"' "$apk" || fail "_commit is not a full commit id"
+installs() { grep -qF "install -Dm$1 \"\$srcdir/$2\" \"\$pkgdir$3\"" "$apk" || fail "$2 is not installed as $3, mode $1"; }
+installs 755 edgegauge /usr/bin/edgegauge
+installs 644 edgegauge.service /usr/lib/systemd/system/edgegauge.service
+installs 644 edgegauge.sysusers /usr/lib/sysusers.d/zz-edgegauge.conf
+installs 644 edgegauge.tmpfiles /usr/lib/tmpfiles.d/edgegauge.conf
+installs 644 edgegauge.toml /etc/edgegauge/config.toml
+installs 644 edgegauge.preset /usr/lib/systemd/system-preset/20-edgegauge.preset
+grep -qx 'enable edgegauge.service' "$real/edgegauge.preset" || fail "the preset does not enable the service"
+
+# --- scripts/edgegauge-source, against a stand-in checkout ---
+co=$tmp/checkout pk=$tmp/pkg
+mkdir -p "$co/scripts" "$co/packaging/sysusers.d" "$co/packaging/tmpfiles.d" "$co/config" "$pk"
+printf 'version = "1.2.3"\n' > "$co/Cargo.toml"
+cat > "$co/scripts/build-release" <<'EOF'
+#!/bin/sh
+out=$CARGO_TARGET_DIR/aarch64-unknown-linux-musl/release
+mkdir -p "$out"; cp Cargo.toml "$out/edgegauge"
+EOF
+chmod +x "$co/scripts/build-release"
+echo unit > "$co/packaging/edgegauge.service"; echo user > "$co/packaging/sysusers.d/edgegauge.conf"
+echo dirs > "$co/packaging/tmpfiles.d/edgegauge.conf"; echo config > "$co/config/phone.toml"
+git -C "$co" init -q; git -C "$co" add -A
+git -C "$co" -c user.name=t -c user.email=t@t commit -q -m stand-in
+head=$(git -C "$co" rev-parse HEAD)
+cp "$apk" "$real/edgegauge.preset" "$pk/"
+
+source_() { EDGEGAUGE_PACKAGE_DIR=$pk EDGEGAUGE_BUILD_DIR=$tmp/work "$repo/scripts/edgegauge-source" "$@" 2>&1; }
+refused() { # refused <what the message must say> <arguments...>
+	want=$1; shift
+	if out=$(source_ "$@"); then fail "accepted: $*"; fi
+	case $out in *"$want"*) ;; *) fail "for '$*' it said '$out', expected '$want'" ;; esac
+}
+refused 'expected a checkout' "$tmp/nowhere"
+refused 'expected a git checkout' "$tmp/pkg"
+refused "has no commit" "$co" # the pinned commit is not in the stand-in
+out=$(DRY_RUN=1 UPDATE=1 EDGEGAUGE_COMMIT=HEAD source_ "$co") || fail "DRY_RUN failed: $out"
+[ ! -e "$tmp/work" ] && [ ! -e "$pk/edgegauge" ] || fail "DRY_RUN wrote something"
+export EDGEGAUGE_COMMIT=HEAD
+refused 'add UPDATE=1' "$co"
+out=$(UPDATE=1 source_ "$co") || fail "pinning failed: $out"
+for l in "_commit=\"$head\"" 'pkgrel=0'; do grep -qx "$l" "$pk/APKBUILD" || fail "pinning did not write $l"; done
+grep -qx 'pkgver=1\.2\.3_git[0-9]\{8\}' "$pk/APKBUILD" || fail "pinning wrote a wrong pkgver"
+for f in $private edgegauge.preset; do
+	grep -qx "$(sha512sum "$pk/$f" | cut -d' ' -f1)  $f" "$pk/APKBUILD" || fail "pinning wrote no sum for $f"
+done
+[ "$(cat "$pk/edgegauge.toml")" = config ] && [ "$(cat "$pk/edgegauge.sysusers")" = user ] || fail "the wrong files were copied"
+unset EDGEGAUGE_COMMIT
+for f in $private; do rm -f "$pk/$f"; done
+out=$(source_ "$co") || fail "the pinned files were refused: $out"
+for f in $private; do [ -f "$pk/$f" ] || fail "$f was not copied"; rm "$pk/$f"; done
+sed -i "s/^[0-9a-f]*  edgegauge\$/$(printf '%0128d' 0)  edgegauge/" "$pk/APKBUILD"
+refused 'not the files the APKBUILD pins: edgegauge ' "$co"
+for f in $private; do [ ! -e "$pk/$f" ] || fail "a refused build still copied $f"; done
+[ -z "$(git -C "$co" status --porcelain)" ] || fail "the checkout was written to"
+[ -z "$(find "$tmp/work" -maxdepth 1 -name 'src.*' -o -maxdepth 1 -name 'stage.*')" ] || fail "temporary clones were left behind"
+
+# --- the real files, when edgegauge-source put them there ---
+if [ ! -f "$real/edgegauge.service" ]; then
+	echo "edgegauge-package: all checks pass (the unit was not checked: no private files, see scripts/edgegauge-source)"
+	exit 0
+fi
+unit=$real/edgegauge.service
+for l in 'DynamicUser=yes' 'StateDirectory=edgegauge' 'IPAddressDeny=any' \
+	'ExecStart=edgegauge serve --address tailnet --config /etc/edgegauge/config.toml'; do
+	grep -qx "$l" "$unit" || fail "the unit lost '$l'"
+done
+# Each of these would hide something hanoip-edgegauge reads: /proc/cmdline and /proc/uptime, or a folder. It reads nothing
+# of tailscaled's.
+hides=$(grep -E '^(ProcSubset|ProtectProc|InaccessiblePaths|TemporaryFileSystem|RootDirectory|RootImage)=' "$unit" |
+	grep -vx 'InaccessiblePaths=-/run/tailscale' || true)
+[ -z "$hides" ] || fail "the unit hides what the plugin reads: $hides"
+grep -q '^u edgegauge ' "$real/edgegauge.sysusers" || fail "the sysusers file makes no user edgegauge"
+for s in sshd tailscaled adguardhome; do grep -q "\"$s.service\"" "$real/edgegauge.toml" || fail "$s is not essential in the configuration"; done
+echo "edgegauge-package: all checks pass"

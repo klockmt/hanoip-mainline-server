@@ -39,6 +39,10 @@ echo "$out" | grep -q '^opaque /etc/systemd/system/timers.target.wants: hides b.
 echo "$out" | grep -q '^opaque /etc/hanoip: hides nothing yet; same as the image: conf$' || fail "/etc/hanoip is not reported right: $out"
 echo "$out" | grep -q 'plain.d' && fail "a directory that is not opaque was reported"
 [ -L $u/systemd/system/timers.target.wants/a.timer ] || fail "a report without --fix deleted a file"
+# a configuration the image ships for edgegauge, edited on the phone
+mkdir -p $u/edgegauge $l/edgegauge; echo old > $u/edgegauge/config.toml; echo new > $l/edgegauge/config.toml
+out=$(sh scripts/hanoip-etc-opaque 2>&1) || true
+echo "$out" | grep -q "^copy /etc/edgegauge/config.toml hides the image's file (different content)\$" || fail "the old edgegauge configuration is not reported: $out"
 for f in systemd/system/c.service nftables.d/54_c.nft hanoip/hanoip-c; do
 	echo "$out" | grep -q "^copy /etc/$f hides the image's file (different content)\$" || fail "the old copy of $f is not reported: $out"
 	[ -f $u/$f ] || fail "a report without --fix deleted $f"
@@ -50,10 +54,11 @@ DRY_RUN=1 scripts/hanoip-etc-opaque --fix > /dev/null
 [ ! -e $dir/backup ] || fail "DRY_RUN=1 --fix wrote a backup"
 [ -L $u/systemd/system/timers.target.wants/a.timer ] || fail "DRY_RUN=1 --fix deleted a file"
 
-scripts/hanoip-etc-opaque --fix | grep -q '^cleared 6; reboot' || fail "--fix did not say it cleared two directories and four copies"
+scripts/hanoip-etc-opaque --fix | grep -q '^cleared 7; reboot' || fail "--fix did not say it cleared two directories and five copies"
 [ -e $u/systemd/system/timers.target.wants/a.timer ] && fail "--fix kept a link equal to the image's"
 [ -e $u/hanoip/conf ] && fail "--fix kept a file that differs only in comments"
 [ -e $u/systemd/system/c.service ] || [ -e $u/nftables.d/54_c.nft ] || [ -e $u/hanoip/hanoip-c ] && fail "--fix kept a copy that hides the image's file"
+[ "$(cat $dir/backup/*/edgegauge/config.toml)" = old ] || fail "--fix did not keep the edgegauge configuration aside"
 [ "$(cat $dir/backup/*/systemd/system/c.service)" = old ] && [ "$(cat $dir/backup/*/hanoip/changed)" = mine ] || fail "--fix deleted an old copy without keeping it"
 [ "$(stat -c %a $dir/backup/*)" = 700 ] || fail "others can read the copies --fix keeps"
 [ -f $u/nftables.d/53_hand.nft ] && [ -f $u/ssh/local.conf ] || fail "--fix deleted a local file"

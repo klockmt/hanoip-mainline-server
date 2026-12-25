@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Compares the old dashboard (/api/status) with edgegauge (/api/v1/status), both asked at the same moment, for days.
+
+docs/DESIGN.md of edgegauge: every figure kept must match with no unexplained difference before the old one goes. Each
+figure has a rule and the reason for its tolerance (FIGURES); the old figures with no counterpart are in GONE. Only
+counters per figure and a few examples are kept, in one JSON file that does not grow, and a new run goes on from it.
+
+    scripts/compare-edgegauge --old http://PHONE:8080/api/status --new http://PHONE:8470/api/v1/status
+    scripts/compare-edgegauge --report            # what the state file says; exit 1 when a figure differs
+
+DRY_RUN=1 takes one sample, says what it found and writes nothing.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Callable
+
+GIB = 2 ** 30
+EXAMPLES = 3
+# A figure that differs only for a moment (a change that one side had not read yet) is not a difference.
+RUN_LIMIT = 3  # samples in a row
+SHARE_LIMIT = 0.02  # of all samples
+
+
+@dataclass(frozen=True)
+class Figure:
+    name: str  # the old dashboard's path
+    old: Callable[[dict], object]
+    new: Callable[[dict], object]
+    rule: str  # exact, sample (each pair within tol), mean (of the whole run), daily (each pair, after a midnight)
+    tol: float
+    why: str
+    rel: float = 0.0  # mean and daily: the tolerance is the larger of tol and rel x the old value
+
+
+def at(doc: object, path: str) -> object:
+    for key in path.split("."):
+        doc = doc.get(key) if isinstance(doc, dict) else None
+    return doc
+
+
+def path(name: str) -> Callable[[dict], object]:
+    return lambda doc: at(doc, name)
+
+
+def item(name: str) -> Callable[[dict], object]:
+    """The value of an item of the phone's plugin."""
+    def get(doc: dict) -> object:
+        for plugin in doc.get("plugins") or []:
+            for entry in plugin.get("items", []) if plugin.get("id") == "phone" else []:
+                value = entry.get("value")
+                if entry.get("id") == name and value is not None:
+                    text = value.get("text")
+                    return text["en"] if text else value.get(value["type"])
+        return None
+    return get
+
+
+def times(get: Callable[[dict], object], factor: float) -> Callable[[dict], object]:
+    def scaled(doc: dict) -> object:
+        value = get(doc)
+        return None if value is None else value * factor
+    return scaled
+
+
+def named(listing: str, field: str, pick: Callable[[str], bool], key: str = "name") -> Callable[[dict], object]:
+    """The largest `field` among the entries of a list whose name is picked."""
+    def get(doc: dict) -> object:
+        values = [e.get(field) for e in doc.get(listing) or [] if pick(str(e.get(key)))]
+        return max((v for v in values if v is not None), default=None)
+    return get
+
+
+def sensor(*names: str) -> Callable[[dict], object]:
+    """The first of these sensors that reads, as the old dashboard falls back."""
+    def get(doc: dict) -> object:
+        for name in names:
+            value = named("temperatures", "temperature_c", lambda n: n == name)(doc)
+            if value is not None:
+                return value
+        return None
+    return get
+
+
+def interface(field: str) -> Callable[[dict, dict], object]:
+    def get(old: dict, new: dict) -> object:
+        name = at(old, "metrics.net.iface")
+        value = named("network", field, lambda n: n == name)(new)
+        return None if value is None else value * 8 / 1000
+    return get
+
+
+def cores(pick: Callable[[list], object]) -> Callable[[dict], object]:
+    def get(doc: dict) -> object:
+        speeds = [c.get("frequency_mhz") for c in at(doc, "cpu.cores") or []]
+        speeds = [s for s in speeds if s is not None]
+        return pick(speeds) if speeds else None
+    return get
+
+
+def count(doc: dict) -> object:
+    listed = at(doc, "cpu.cores")
+    return None if listed is None else len(listed)
+
+
+def used_pct(doc: dict) -> object:
+    used, total = at(doc, "memory.used_bytes"), at(doc, "memory.total_bytes")
+    return None if used is None or not total else used * 100 / total
+
+
+def above_limit(doc: dict) -> object:
+    charging, pct, limit = (item(n)(doc) for n in ("charging", "battery_percent", "charge_limit"))
+    if charging is False:
+        return False
+    return None if None in (charging, pct, limit) else pct > limit
+
+
+def fed(doc: dict) -> object:
+    ago = at(doc, "watchdog.last_feed_s_ago")
+    return None if ago is None else ago <= 60
+
+
+def resets(doc: dict) -> object:
+    """The old one says null for no reset yet (no count file); the new one says 0."""
+    value = at(doc, "watchdog.resets")
+    return 0 if value is None and isinstance(doc.get("watchdog"), dict) else value
+
+
+def sorted_at(name: str) -> Callable[[dict], object]:
+    def get(doc: dict) -> object:
+        value = at(doc, name)
+        return None if value is None else sorted(value)
+    return get
+
+
+ROOT = lambda field: named("disks", field, lambda n: n == "/", key="mount")  # noqa: E731
+BY_TWO_READS = "each side reads it at its own moment"
+FIGURES = [
+    Figure("at", path("at"), path("time.unix_s"), "sample", 15, "each answers from its last reading (up to 10 s old)"),
+    Figure("system.uptime_s", path("system.uptime_s"), path("machine.uptime_s"), "sample", 15, "as above"),
+    Figure("system.time.ntp_sync", path("system.time.ntp_sync"), path("time.clock_synchronised"), "exact", 0, "same source"),
+    Figure("version.kernel", path("version.kernel"), path("machine.kernel"), "exact", 0, "same file"),
+    Figure("system.load.cores", path("system.load.cores"), count, "exact", 0, "online cores"),
+    Figure("system.load.avg_1", path("system.load.avg_1"), path("cpu.load_1m"), "sample", 0.5,
+           "the kernel recomputes it every 5 s, between the two reads"),
+    Figure("metrics.cpu.used_pct", path("metrics.cpu.used_pct"), path("cpu.usage_pct"), "mean", 5,
+           "each is the use since its own previous reading, and jumps by tens of points"),
+    Figure("metrics.cpu.mhz_min", path("metrics.cpu.mhz_min"), cores(min), "mean", 300,
+           "the governor changes the clocks every few milliseconds"),
+    Figure("metrics.cpu.mhz_max", path("metrics.cpu.mhz_max"), cores(max), "mean", 300, "as above"),
+    Figure("metrics.cpu.temp_c", path("metrics.cpu.temp_c"), path("cpu.temperature_c"), "mean", 3,
+           "hottest sensor, which jumps; edgegauge also counts the cpuss sensors, the old one only cpu0-9"),
+    Figure("metrics.gpu.temp_c", path("metrics.gpu.temp_c"),
+           named("temperatures", "temperature_c", lambda n: n.startswith("gpuss")), "mean", 3, "jumps with the load"),
+    Figure("metrics.ram_temp_c", path("metrics.ram_temp_c"), sensor("ddr-thermal"), "sample", 2, BY_TWO_READS),
+    Figure("metrics.rom.temp_c", path("metrics.rom.temp_c"), sensor("nvm-therm-adc"), "sample", 2, BY_TWO_READS),
+    Figure("metrics.body_temp_c", path("metrics.body_temp_c"), sensor("quiet_therm", "pm6150-thermal"), "sample", 2,
+           BY_TWO_READS),
+    Figure("system.ram.total_gb", path("system.ram.total_gb"), times(path("memory.total_bytes"), 1 / GIB), "sample", 0.01,
+           "rounding to two decimals"),
+    Figure("system.ram.used_gb", path("system.ram.used_gb"), times(path("memory.used_bytes"), 1 / GIB), "sample", 0.15,
+           "the two programs allocate and free while they answer"),
+    Figure("system.ram.used_pct", path("system.ram.used_pct"), used_pct, "sample", 4, "0.15 GiB of 3.5, and rounding"),
+    Figure("system.zram.size_gb", path("system.zram.size_gb"), times(path("memory.swap_total_bytes"), 1 / GIB), "sample",
+           0.01, "the swap is the zram"),
+    Figure("system.zram.used_gb", path("system.zram.used_gb"), times(path("memory.swap_used_bytes"), 1 / GIB), "sample",
+           0.1, "zram counts the data it holds, the swap its pages"),
+    Figure("metrics.rom.total_gb", path("metrics.rom.total_gb"), times(ROOT("total_bytes"), 1 / GIB), "sample", 0.1,
+           "one decimal"),
+    Figure("metrics.rom.used_gb", path("metrics.rom.used_gb"), times(ROOT("used_bytes"), 1 / GIB), "sample", 0.15,
+           "one decimal, and files written between the reads"),
+    Figure("metrics.rom.used_pct", path("metrics.rom.used_pct"), ROOT("used_pct"), "sample", 1, "whole percent, as df"),
+    Figure("metrics.net.rx_kbit", path("metrics.net.rx_kbit"), None, "mean", 50,
+           "bursts, over different intervals; this script's own traffic is in it", rel=0.3),
+    Figure("metrics.net.tx_kbit", path("metrics.net.tx_kbit"), None, "mean", 50, "as above", rel=0.3),
+    Figure("services.failed.names", sorted_at("services.failed.names"), sorted_at("failed_services"), "exact", 0,
+           "edgegauge also lists a service that systemd keeps restarting"),
+    Figure("metrics.battery.pct", path("metrics.battery.pct"), item("battery_percent"), "sample", 1, "whole percent"),
+    Figure("metrics.battery.volts", path("metrics.battery.volts"), item("voltage"), "sample", 0.03,
+           "it follows the load within a second"),
+    Figure("metrics.battery.temp_c", path("metrics.battery.temp_c"), item("temperature"), "sample", 1, BY_TWO_READS),
+    Figure("metrics.battery.cycles", path("metrics.battery.cycles"), item("cycles"), "exact", 0, "same file"),
+    Figure("metrics.battery.charge_limit_pct", path("metrics.battery.charge_limit_pct"), item("charge_limit"), "exact", 0,
+           "same script"),
+    Figure("metrics.battery.charging", path("metrics.battery.charging"), item("charging"), "exact", 0, "same file"),
+    Figure("metrics.battery.above_limit", path("metrics.battery.above_limit"), above_limit, "exact", 0,
+           "derived the same way"),
+    Figure("metrics.power.watts", path("metrics.power.watts"), item("power"), "mean", 0.25,
+           "the charger's current reading is noisy: 0.8 to 2.7 W between samples of an idle phone", rel=0.15),
+    Figure("boot.slot", path("boot.slot"), item("boot_slot"), "exact", 0, "same command line"),
+    Figure("boot.slot_successful", path("boot.slot_successful"), item("slot_marked_good"), "exact", 0,
+           "the old one reads the journal, the plugin hanoip-health's file"),
+    Figure("watchdog.last_feed_s_ago", fed, item("watchdog_active"), "exact", 0,
+           "the old page calls it fed within 60 s; the plugin also asks that hanoip-watchdog runs"),
+    Figure("watchdog.resets", resets, item("watchdog_resets"), "exact", 0, "no count file is null there and 0 here"),
+    Figure("metrics.power.energy_today_wh", path("metrics.power.energy_today_wh"), item("energy_today"), "daily", 1,
+           "noisy power, sampled every 10 s at different moments", rel=0.1),
+    Figure("metrics.battery.above_limit_s_today", path("metrics.battery.above_limit_s_today"), item("above_limit_today"),
+           "daily", 60, "samples every 10 s at different moments"),
+]
+
+# Old figures with nothing in edgegauge: they leave the page when the old dashboard goes.
+GONE = (
+    "slow_at status_text metrics.gpu.used_pct metrics.gpu.mhz metrics.gpu.on metrics.battery.watts "
+    "metrics.battery.bypass metrics.battery.soh_pct metrics.battery.cycles_daily metrics.power.source "
+    "metrics.power.input_v metrics.power.input_a metrics.power.usb_type metrics.power.pd_mode metrics.net.iface "
+    "metrics.ping system.reboots system.oom_kills system.time.offset_ms system.pressure system.load.per_core_1 "
+    "system.tainted system.inodes_used_pct system.cooling boot.mode boot.rollback storage.backup storage.flash "
+    "network.wifi network.ethernet network.tailscale network.dns network.errors services.sshd services.bot "
+    "services.containers services.failed.count services.adguard services.bot_heartbeat version.pkgrel version.image "
+    "version.sysupdate"
+).split()
+INTERFACE = {"metrics.net.rx_kbit": interface("rx_bytes_per_s"), "metrics.net.tx_kbit": interface("tx_bytes_per_s")}
+
+
+def unmapped(old: dict, prefix: str = "") -> list:
+    """Old figures that neither FIGURES nor GONE accounts for: a new field of the old dashboard."""
+    known = {f.name for f in FIGURES} | set(GONE)
+    found = []
+    for key, value in old.items():
+        name = prefix + key
+        if name in known:
+            continue
+        found += unmapped(value, name + ".") if isinstance(value, dict) else [name]
+    return found
+
+
+def close(figure: Figure, old: object, new: object) -> bool:
+    if old is None or new is None:
+        return old is None and new is None
+    if figure.rule == "exact":
+        return old == new
+    return abs(old - new) <= max(figure.tol, figure.rel * abs(old)) + 1e-9
+
+
+def note(entry: dict, figure: Figure, old: object, new: object) -> None:
+    """One pair into the counters of its figure."""
+    entry["samples"] += 1
+    same = close(figure, old, new)
+    if figure.rule == "mean" and None not in (old, new):
+        entry["pairs"] += 1
+        entry["old_sum"] += old
+        entry["new_sum"] += new
+        return
+    entry["run"] = 0 if same else entry["run"] + 1
+    entry["longest"] = max(entry["longest"], entry["run"])
+    if not same:
+        entry["bad"] += 1
+        entry["examples"] = (entry["examples"] + [[int(time.time()), old, new]])[-EXAMPLES:]
+
+
+def blank() -> dict:
+    return {"samples": 0, "bad": 0, "run": 0, "longest": 0, "pairs": 0, "old_sum": 0.0, "new_sum": 0.0, "examples": []}
+
+
+def new_day(state: dict, old: dict) -> bool:
+    """Whether the run has passed a midnight of the phone: the day's energy fell. Until then the two sums started at
+    different moments and are not comparable."""
+    energy = at(old, "metrics.power.energy_today_wh")
+    before = state.get("energy")
+    if energy is not None:
+        state["energy"] = energy
+        state["full_day"] = state.get("full_day", False) or (before is not None and energy < before - 0.5)
+    return state.get("full_day", False)
+
+
+def add(state: dict, old: dict, new: dict) -> None:
+    state["samples"] = state.get("samples", 0) + 1
+    state["unmapped"] = sorted(set(state.get("unmapped", [])) | set(unmapped(old)))
+    whole_day = new_day(state, old)
+    for figure in FIGURES:
+        if figure.rule == "daily" and not whole_day:
+            continue
+        get = INTERFACE.get(figure.name)
+        entry = state.setdefault("figures", {}).setdefault(figure.name, blank())
+        note(entry, figure, figure.old(old), get(old, new) if get else figure.new(new))
+
+
+def verdict(figure: Figure, entry: dict) -> str:
+    if not entry["samples"]:
+        return "not compared"
+    if entry["longest"] >= RUN_LIMIT or entry["bad"] > SHARE_LIMIT * entry["samples"]:
+        return "DIFFERS"
+    if figure.rule == "mean" and entry["pairs"]:
+        old, new = entry["old_sum"] / entry["pairs"], entry["new_sum"] / entry["pairs"]
+        if not close(Figure(figure.name, None, None, "sample", figure.tol, "", figure.rel), old, new):
+            return "DIFFERS"
+    return "matches"
+
+
+def line(figure: Figure, entry: dict) -> str:
+    text = f"{verdict(figure, entry):12} {figure.name}: {entry['samples']} samples, {entry['bad']} off"
+    if entry["pairs"]:
+        text += f", mean {entry['old_sum'] / entry['pairs']:.2f} old, {entry['new_sum'] / entry['pairs']:.2f} new"
+    text += f" (tolerance {figure.tol:g}{f' or {figure.rel:.0%}' if figure.rel else ''}, {figure.rule}: {figure.why})"
+    return text + "".join(f"\n               at {t}: old {a!r}, new {b!r}" for t, a, b in entry["examples"])
+
+
+def report(state: dict) -> int:
+    """Prints the run so far; 1 when a figure differs, was never compared, or the old answer has an unknown one."""
+    figures = state.get("figures", {})
+    print(f"{state.get('samples', 0)} samples, {state.get('failed', 0)} without both answers")
+    for figure in FIGURES:
+        print(line(figure, figures.get(figure.name, blank())))
+    print("No counterpart in edgegauge: " + " ".join(GONE))
+    for name in state.get("unmapped", []):
+        print(f"NOT MAPPED   {name}: the old dashboard has it and this script does not know it")
+    verdicts = [verdict(f, figures.get(f.name, blank())) for f in FIGURES]
+    return int(any(v != "matches" for v in verdicts) or bool(state.get("unmapped")))
+
+
+def fetch(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=20) as answer:
+        return json.load(answer)
+
+
+def sample(old_url: str, new_url: str, state: dict) -> None:
+    with ThreadPoolExecutor(2) as pool:
+        answers = [pool.submit(fetch, url) for url in (old_url, new_url)]
+        try:
+            old, new = (a.result() for a in answers)
+        except (OSError, ValueError) as e:
+            state["failed"] = state.get("failed", 0) + 1
+            print(f"compare-edgegauge: no answer: {e}", file=sys.stderr, flush=True)
+            return
+    add(state, old, new)
+
+
+def load(name: str) -> dict:
+    try:
+        with open(name) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def save(name: str, state: dict) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(name)), exist_ok=True)
+    with open(name + ".tmp", "w") as f:
+        json.dump(state, f)
+    os.replace(name + ".tmp", name)
+
+
+def arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--old", help="URL of the dashboard's /api/status")
+    parser.add_argument("--new", help="URL of edgegauge's /api/v1/status")
+    parser.add_argument("--state", default=os.path.expanduser("~/.local/state/edgegauge-compare.json"),
+                        help="counters of the run (default: %(default)s)")
+    parser.add_argument("--interval", type=float, default=60, help="seconds between samples (default: %(default)s)")
+    parser.add_argument("--days", type=float, default=7, help="how long to run (default: %(default)s)")
+    parser.add_argument("--count", type=int, help="stop after this many samples instead")
+    parser.add_argument("--report", action="store_true", help="only print what the state file says")
+    args = parser.parse_args()
+    if not args.report and not (args.old and args.new):
+        parser.error("--old and --new are needed to sample")
+    return args
+
+
+def main() -> int:
+    args = arguments()
+    state = load(args.state)
+    if args.report:
+        return report(state)
+    if os.environ.get("DRY_RUN"):
+        sample(args.old, args.new, state)
+        report(state)
+        print(f"DRY_RUN: {args.state} was not written")
+        return 0
+    end = time.time() + args.days * 86400
+    taken = 0
+    while taken < args.count if args.count is not None else time.time() < end:
+        started = time.monotonic()
+        sample(args.old, args.new, state)
+        save(args.state, state)
+        taken += 1
+        time.sleep(max(0.0, args.interval - (time.monotonic() - started)))
+    return report(state)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

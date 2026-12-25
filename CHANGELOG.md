@@ -10,6 +10,22 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+### Added
+
+- The image can carry the edgegauge agent beside the dashboard, on port 8470, tailnet only: a package `edgegauge` whose
+  files `scripts/edgegauge-source` builds from a checkout of its private repository (`docs/HOMELAB.md`). Without them the
+  image is built without it. It has not been built into an image or run on the phone.
+- `scripts/compare-edgegauge` compares the dashboard's figures with edgegauge's for days and lists those with no
+  counterpart.
+- A plugin for the edgegauge monitoring agent reports the battery, the power, the boot slot and the watchdog, each with its
+  state (`hanoip-edgegauge.rs`, `docs/HOMELAB.md`). The device package installs it as `/usr/lib/edgegauge/plugins.d/phone`.
+  The day's time above the charge limit counts only while charging, so it needs an
+  edgegauge that knows the sum's `while`.
+- `hanoip-health` writes `yes` or `no` to `/run/hanoip-slot-good` after marking the boot slot, for readers without root.
+- `scripts/hanoip-etc-opaque` also reports a copy of edgegauge's configuration that hides the image's.
+- The firewall refuses edgegauge's port (8470) over the USB cable, as it does the dashboard's.
+- `hanoip-ml-charge` notes in `/run/hanoip-ml-charge.over` since when the battery has been charging above the charge limit.
+
 ### Security
 
 - Files that root reads on the phone are staged in a private folder, no longer under a fixed name in `/tmp` or `/var/tmp`, where a

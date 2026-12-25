@@ -69,7 +69,7 @@ fi
 grep -v '^[[:space:]]*#' "$ts" | grep 'oifname "tailscale0"' | grep -qv 'ct state established,related accept' && fail "a LAN device can open a connection into the tailnet through the phone"
 grep -v '^[[:space:]]*#' "$ts" | grep -q 'iifname "eth\*" oifname "tailscale0" ct state' || fail "the replies from the LAN are not accepted"
 # The tailnet-only pages: refused over USB, in the file that loads before pmOS's 51_usb_inet.nft, which accepts everything.
-for port in 3000 8080; do
+for port in 3000 8080 8470; do
 	grep -q "iifname \"usb\*\" tcp dport $port drop" "$rule" || fail "a computer on the USB cable reaches the tailnet-only port $port"
 done
 

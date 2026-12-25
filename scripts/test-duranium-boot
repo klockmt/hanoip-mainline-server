@@ -207,6 +207,18 @@ printf '#!/bin/sh\necho "hanoip-slot $*" >> "%s"\n' "$calls" > "$bin/hanoip-slot
 FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
 grep -qx 'hanoip-slot good a' "$calls" && ! grep -q '^qbootctl' "$calls" || fail "the running slot was marked successful, so the ABL would never give it up"
 rm "$bin/hanoip-slot"
+# edgegauge's plugin cannot read the journal: the result of the marking is also a file under /run that anyone may read.
+export HANOIP_SLOT_MARK="$tmp/slot-good"
+FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
+[ "$(cat "$HANOIP_SLOT_MARK" 2>/dev/null)" = yes ] || fail "a marked slot was not published for the plugin"
+cp "$bin/qbootctl" "$tmp/qbootctl.ok"; printf '#!/bin/sh\nexit 1\n' > "$bin/qbootctl"
+FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
+cp "$tmp/qbootctl.ok" "$bin/qbootctl"
+[ "$(cat "$HANOIP_SLOT_MARK" 2>/dev/null)" = no ] || fail "a slot that could not be marked was not published as such"
+rm -f "$HANOIP_SLOT_MARK"
+FAKE_SSHD= FAKE_USB=1 health 20
+[ ! -e "$HANOIP_SLOT_MARK" ] || fail "an unreachable phone published a marking it never made"
+unset HANOIP_SLOT_MARK
 # hanoip-slot-install records the slot it expects; the owner hears once when the ABL came up from the other one, and again at
 # the next boot only if the message did not go out.
 printf '#!/bin/sh\necho "alert $*" >> "%s"\n[ -z "${FAKE_OFFLINE:-}" ]\n' "$calls" > "$bin/fake-alert"; chmod +x "$bin/fake-alert"

@@ -17,6 +17,14 @@ krel=$(sed -n 's/^pkgrel=//p' "$HANOIP_ROOT/pmaports/device/testing/linux-motoro
 apks="device-motorola-hanoip-0-r$rel device-motorola-hanoip-kernel-mainline-0-r$rel device-motorola-hanoip-mainline-0-r$rel
 device-motorola-hanoip-modem-0-r$rel linux-motorola-hanoip-mainline-$kver-r$krel"
 
+# edgegauge is another project, private: its files are here only once scripts/edgegauge-source put them. Then its apk of
+# this version goes in too, and its install_if brings it into the image; without them the image has no edgegauge.
+edge=$HANOIP_ROOT/pmaports/device/testing/edgegauge
+if [ -f "$edge/edgegauge" ]; then
+	apks="$apks edgegauge-$(sed -n 's/^pkgver=//p' "$edge/APKBUILD")-r$(sed -n 's/^pkgrel=//p' "$edge/APKBUILD")"
+else
+	echo "duranium-image: no edgegauge in this image (scripts/edgegauge-source prepares it)" >&2
+fi
 # The packages come first: an old apk left in mkosi.packages would be installed in place of the new one.
 for a in $apks; do
 	[ -f "$repo/$a.apk" ] || { echo "$repo/$a.apk is missing: build it with scripts/pmb build --force" >&2; exit 1; }

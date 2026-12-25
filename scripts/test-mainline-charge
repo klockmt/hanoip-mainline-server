@@ -25,4 +25,50 @@ step 60 4310000 300 off 0   # voltage over 4.30 V: never charge
 step 60 4000000 410 off 0   # battery over 40 C: never charge
 step 60 4000000 410 on 0    # ... and stop if it was charging
 grep -q 'trap .*0 > "$ctl"' "$script" || fail "the script does not switch charging off when it stops"
+# Charging above the high mark means the switch did not take: the uptime at which it began is published (edgegauge's
+# plugin warns after 600 s of it), kept while it lasts and removed when it ends.
+export HANOIP_ML_OVER=$dir/over HANOIP_ML_UPTIME=$dir/uptime
+over() { # over <capacity %> <status> <uptime s> <expected file content, empty when the file must not exist>
+	echo "$2" > "$dir/qg/status"; echo "$3.42 1.00" > "$dir/uptime"
+	step "$1" 4200000 300 on 0
+	[ "$(cat "$dir/over" 2>/dev/null)" = "$4" ] || fail "$1 % $2 at $3 s: published '$(cat "$dir/over" 2>/dev/null)', expected '$4'"
+}
+over 80 Charging 100 ""           # at the mark is not above it
+over 81 Charging 200 200          # above it while charging: note when
+over 82 Charging 900 200          # still going: the first time is kept
+over 82 "Not charging" 960 ""     # held above the mark without charging is normal
+over 81 Charging 1000 1000
+grep -q 'trap .*rm -f "$over"' "$script" || fail "the script leaves the note behind when it stops"
+# A full or unwritable /run must change nothing in what reaches the charger's switch. The loop runs over these levels
+# while charging; "sleep" ends a pass by setting the next level, and after the last it stops the script, whose trap writes 0.
+mkdir "$dir/bin"
+printf '#!/bin/sh\n' > "$dir/bin/logger"
+cat > "$dir/bin/sleep" <<'EOF'
+#!/bin/sh
+ulimit -S -f unlimited
+n=$(($(cat "$PASSES.n") + 1)); echo "$n" > "$PASSES.n"
+level=$(sed -n "${n}p" "$PASSES")
+if [ -n "$level" ]; then echo "$level" > "$HANOIP_ML_QG/capacity"; else kill "$PPID"; fi
+EOF
+chmod +x "$dir/bin/logger" "$dir/bin/sleep"
+export PASSES=$dir/passes
+printf '77\n81\n77\n70\n' > "$PASSES"
+# switched <file size limit: unlimited|0> <folder of the state and note files>: what was written to the switch, in order:
+# the five passes and the 0 of the stop (a shell may write it twice: the TERM trap exits, which runs the EXIT one).
+# A limit of 0 is a full filesystem: files are created and no byte gets into them. The switch is a pipe, so it still works.
+switched() {
+	echo 0 > "$PASSES.n"; echo 60 > "$dir/qg/capacity"; echo Charging > "$dir/qg/status"; rm -f "$dir/state" "$dir/over"
+	(
+		unset HANOIP_ML_ONCE
+		export PATH="$dir/bin:$PATH" HANOIP_ML_CHARGE_CTL=/dev/stdout HANOIP_ML_STATE="$2/state" HANOIP_ML_OVER="$2/over"
+		trap '' XFSZ
+		ulimit -S -f "$1"
+		exec sh "$script" 2>/dev/null
+	) | tr '\n' ' ' | cut -d' ' -f1-6
+}
+want="1 1 0 0 1 0"
+got=$(switched unlimited "$dir"); [ "$got" = "$want" ] || fail "the loop switched '$got', expected '$want'"
+got=$(switched 0 "$dir"); [ "$got" = "$want" ] || fail "with /run full the loop switched '$got', expected '$want'"
+[ ! -s "$dir/state" ] || fail "the full filesystem was not simulated: the state was written"
+got=$(switched unlimited "$dir/absent"); [ "$got" = "$want" ] || fail "with /run unwritable the loop switched '$got', expected '$want'"
 echo "ok    test-mainline-charge"

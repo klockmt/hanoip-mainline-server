@@ -12,7 +12,9 @@ q=${HANOIP_ML_QG:-/sys/class/power_supply/qcom_qg}
 ctl=${HANOIP_ML_CHARGE_CTL:-/sys/kernel/debug/hanoip-charge}
 statef=${HANOIP_ML_STATE:-/run/hanoip-ml-charge.state}
 state=$(cat "$statef" 2>/dev/null || echo off)
-[ -n "${HANOIP_ML_ONCE:-}" ] || trap 'echo 0 > "$ctl"; echo off > "$statef"; exit 0' INT TERM EXIT
+# Charging above HIGH means the switch did not take. Since when (uptime, s), for edgegauge's plugin, which warns when it lasts.
+over=${HANOIP_ML_OVER:-/run/hanoip-ml-charge.over}
+[ -n "${HANOIP_ML_ONCE:-}" ] || trap 'echo 0 > "$ctl"; echo off > "$statef"; rm -f "$over"; exit 0' INT TERM EXIT
 while :; do
 	c=$(cat "$q/capacity" 2>/dev/null); v=$(cat "$q/voltage_now" 2>/dev/null); t=$(cat "$q/temp" 2>/dev/null)
 	if [ -z "$c" ] || [ -z "$v" ] || [ -z "$t" ]; then
@@ -28,6 +30,11 @@ while :; do
 	[ "$want" = "$state" ] || logger -t hanoip-ml-charge "charging $want at $c % $v uV $t (0.1 C)"
 	state=$want
 	echo "$state" > "$statef"
+	if [ "$(cat "$q/status" 2>/dev/null)" = Charging ] && [ "${c:-0}" -gt "$HIGH" ]; then
+		[ -e "$over" ] || cut -d. -f1 "${HANOIP_ML_UPTIME:-/proc/uptime}" > "$over"
+	else
+		rm -f "$over"
+	fi
 	[ -z "${HANOIP_ML_ONCE:-}" ] || exit 0
 	sleep 60
 done

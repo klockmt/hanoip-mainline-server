@@ -35,7 +35,15 @@ while :; do
 		# The slot the ABL started, not qbootctl's "current": that one is read from the image's command line, always _a.
 		slot=$(hanoip-ml-abl-slot 2>/dev/null)
 		# hanoip-slot good keeps the ABL counting; qbootctl -m, which stops it, only when that fails.
-		{ hanoip-slot good "${slot#_}" || qbootctl -m ${slot#_}; } && logger -t hanoip-health "slot marked successful" || logger -t hanoip-health "the slot could not be marked"
+		if hanoip-slot good "${slot#_}" || qbootctl -m ${slot#_}; then
+			marked=yes
+			logger -t hanoip-health "slot marked successful"
+		else
+			marked=no
+			logger -t hanoip-health "the slot could not be marked"
+		fi
+		# The same answer for edgegauge's plugin, which runs without root and cannot read the journal.
+		echo "$marked" > "${HANOIP_SLOT_MARK:-/run/hanoip-slot-good}"
 		touch "${HANOIP_UP:-/run/hanoip-up}"
 		tell_fallback "${slot#_}"
 		exit 0

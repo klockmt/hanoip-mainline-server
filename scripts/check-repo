@@ -20,7 +20,9 @@ trap 'rm -f "$sums"' EXIT
 # 2. every APKBUILD source exists, is in git and its checksum matches (tarballs are skipped: they are downloaded).
 # A source that is only in the working tree builds here and fails on a clean clone, which happened to the mainline
 # subpackage's thirteen copies.
-# Also guard: every local source= entry (not a URL, not name::url) must be tracked by git.
+# Also guard: every local source= entry (not a URL, not name::url) must be tracked by git. The exception is a file that
+# the package's own .gitignore names: a private one (edgegauge's binary), which a script puts there and may be absent.
+private_source() { [ "$(git check-ignore -v "$1" 2>/dev/null | cut -d: -f1)" = "${1%/*}/.gitignore" ]; }
 for d in pmaports/device/*/*/; do
 	[ -f "$d/APKBUILD" ] || continue
 	# Check git-tracked for all local source= entries
@@ -31,15 +33,15 @@ for d in pmaports/device/*/*/; do
 			*::*) ;;                           # skip name::url
 			*)
 				f="${s##*/}"
-				git ls-files --error-unmatch "$d$f" >/dev/null 2>&1 || echo "untracked source: $d$f"
+				git ls-files --error-unmatch "$d$f" >/dev/null 2>&1 || private_source "$d$f" || echo "untracked source: $d$f"
 				;;
 		esac
 	done
 	# Check checksums
 	grep -E '^[0-9a-f]{128}  ' "$d/APKBUILD" | while read -r sum name; do
 		case $name in *.tar.gz|*.tar.xz) continue;; esac
-		[ -f "$d/$name" ] || { echo "missing source: $d$name"; continue; }
-		git ls-files --error-unmatch "$d$name" >/dev/null 2>&1 || { echo "untracked source: $d$name"; continue; }
+		[ -f "$d/$name" ] || { private_source "$d$name" || echo "missing source: $d$name"; continue; }
+		git ls-files --error-unmatch "$d$name" >/dev/null 2>&1 || private_source "$d$name" || { echo "untracked source: $d$name"; continue; }
 		[ "$(sha512sum "$d/$name" | cut -d' ' -f1)" = "$sum" ] || echo "stale checksum: $d$name"
 	done
 done > "$sums"
