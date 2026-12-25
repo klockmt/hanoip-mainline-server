@@ -401,7 +401,7 @@ def main():
                 if may_reboot and now - down_since[name] >= GIVEUP:
                     if rebooting:  # the clean reboot asked GIVEUP s ago hung: reset without it
                         crash(now - down_since[name])
-                    elif refused or not may_reboot_now():
+                    elif not may_reboot_now():  # asked every time: the day may have passed since the last refusal
                         if not refused:
                             background(ALERT + [f"{name} segue sem responder; já houve um reinício por isso em 24 h, então só reinicio o serviço"])
                         refused = True

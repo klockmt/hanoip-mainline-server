@@ -95,6 +95,12 @@ if grep -q 'systemctl reboot' "$dir/calls" || [ -s "$dir/sysrq" ]; then fail "a 
 touch -d '2 days ago' "$dir/rebooted"
 KEEP_NOTE=1 run 40 HANOIP_SENTINEL_DNS_PORT="$hung_port"
 grep -qx 'systemctl reboot' "$dir/calls" || fail "a day later a hung service no longer reboots the phone"
+# The same without a new process: one refusal must not end the reboots for good.
+touch "$dir/rebooted"; : > "$dir/calls"
+(for _ in $(seq 100); do grep -q 'segue sem responder' "$dir/calls" && break; sleep 0.1; done; touch -d '2 days ago' "$dir/rebooted") & age=$!
+KEEP_NOTE=1 run 80 HANOIP_SENTINEL_DNS_PORT="$hung_port"
+wait $age
+grep -q 'segue sem responder' "$dir/calls" && grep -qx 'systemctl reboot' "$dir/calls" || fail "after one refused reboot the same process never reboots again"
 
 # AdGuard stopped on purpose (nothing on its port, sshd fine): the cable unit's choice, not a hang.
 run 40 HANOIP_SENTINEL_DNS_PORT="$free"
