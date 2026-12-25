@@ -55,9 +55,11 @@ old=
 for u in hanoip-dashboard hanoip-dns-guard hanoip-dns-warm; do
 	grep -qx ImportCredential=adguard-auth "/etc/systemd/system/$u.service" || old="$old $u"
 done
-grep -q 127.0.0.1:880 /etc/systemd/system/hanoip-adguard-admin.service || old="$old hanoip-adguard-admin"
+for f in /etc/systemd/system/hanoip-adguard-admin.service /etc/hanoip/hanoip-dns-guard /etc/hanoip/hanoip-dns-warm; do
+	grep -q 127.0.0.1:880 "$f" || old="$old ${f##*/}"
+done
 if [ -n "$old" ]; then
-	echo "old units on the phone:$old. Update the image, or run scripts/hanoip-etc-opaque --fix and reboot. Nothing changed" >&2; exit 1
+	echo "old files on the phone:$old. Update the image, or run scripts/hanoip-etc-opaque --fix and reboot. Nothing changed" >&2; exit 1
 fi
 EOF
 	printf 'install -d -m 0755 /etc/hanoip\ninstall -d -m 0700 /etc/credstore\n'

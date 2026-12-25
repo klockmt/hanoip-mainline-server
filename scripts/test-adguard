@@ -83,9 +83,12 @@ grep -q '"ignore_querylog":true,"ignore_statistics":true' "$sent/07.sh" || fail 
 if grep -hE 'install -m .* /etc/(systemd/system/hanoip-[a-z-]*\.[a-z]+|hanoip/hanoip-[a-z-]*)$' "$sent"/*.sh | grep -oE '/etc/.*'; then
 	fail "the installer copies a file that the image carries"
 fi
-sed "/^install /,\$d; s|/etc/systemd/system|$tmp/units|" "$sent/01.sh" > "$tmp/units.sh"
-mkdir "$tmp/units"; cp "$pkg"/hanoip-dns-guard.service "$pkg"/hanoip-dns-warm.service "$pkg"/hanoip-dashboard.service "$pkg"/hanoip-adguard-admin.service "$tmp/units/"
+sed "/^install /,\$d; s|/etc/systemd/system|$tmp/units|; s|/etc/hanoip|$tmp/units|g" "$sent/01.sh" > "$tmp/units.sh"
+mkdir "$tmp/units"; cp "$pkg"/hanoip-dns-guard.service "$pkg"/hanoip-dns-warm.service "$pkg"/hanoip-dashboard.service "$pkg"/hanoip-adguard-admin.service "$pkg"/hanoip-dns-guard "$pkg"/hanoip-dns-warm "$tmp/units/"
 sh "$tmp/units.sh" > "$tmp/units.out" 2>&1 || { cat "$tmp/units.out" >&2; fail "the installer refuses the package's own units"; }
+sed -i.good s/:880/:3000/ "$tmp/units/hanoip-dns-guard"
+if sh "$tmp/units.sh" > "$tmp/units.out" 2>&1; then fail "the installer accepts an old guard script, which asks port 3000 and says nothing"; fi
+mv "$tmp/units/hanoip-dns-guard.good" "$tmp/units/hanoip-dns-guard"
 sed -i /ImportCredential/d "$tmp/units/hanoip-dns-warm.service"
 if sh "$tmp/units.sh" > "$tmp/units.out" 2>&1; then fail "the installer accepts a unit without the login"; fi
 grep -q 'hanoip-dns-warm.*hanoip-etc-opaque --fix' "$tmp/units.out" || fail "the installer does not say how to clear an old unit"

@@ -1,11 +1,11 @@
 #!/bin/sh
 # Checks scripts/hanoip-etc-opaque without the phone, on a fake upper and lower /etc: an opaque directory that hides an
 # image file is reported with it; --fix deletes the phone's copies equal to the image's (a link with the same target,
-# a file that differs only in comments), keeps the files only the phone has and a copy that really differs, and clears
+# a file that differs only in comments), keeps the files only the phone has, and clears
 # the opaque mark; DRY_RUN=1 changes nothing; a directory that is not opaque is left alone (2026-12-06: the image's
-# hanoip-boot-entries.timer never ran behind an opaque timers.target.wants). A phone's copy of an image's unit or firewall
-# file is reported and --fix deletes it, whatever it holds (2026-12-24: units copied on 2026-12-05 hid the image's new ones); a
-# drop-in and a file outside those two folders stay; a firewall file no image carries is reported and kept.
+# hanoip-boot-entries.timer never ran behind an opaque timers.target.wants). A phone's copy of an image's unit, script or
+# firewall file is reported and --fix deletes it, whatever it holds (2026-12-24: units copied on 2026-12-05 hid the image's new ones); a
+# drop-in and a file outside those three folders stay; a firewall file no image carries is reported and kept.
 set -eu
 cd "$(dirname "$0")/.."
 bad=0
@@ -24,6 +24,7 @@ echo mine > $u/hanoip/changed; echo image > $l/hanoip/changed
 echo keep > $u/systemd/system/plain.d/x.conf; echo keep > $l/systemd/system/plain.d/x.conf
 mkdir -p $u/nftables.d $l/nftables.d $u/ssh $l/ssh
 echo old > $u/systemd/system/c.service; echo new > $l/systemd/system/c.service
+echo old > $u/hanoip/hanoip-c; echo new > $l/hanoip/hanoip-c
 echo old > $u/nftables.d/54_c.nft; echo new > $l/nftables.d/54_c.nft
 echo hand > $u/nftables.d/53_hand.nft; echo no > $u/ssh/local.conf; echo yes > $l/ssh/local.conf
 if ! setfattr -n user.overlay.opaque -v y $u/systemd/system/timers.target.wants 2>/dev/null &&
@@ -38,7 +39,7 @@ echo "$out" | grep -q '^opaque /etc/systemd/system/timers.target.wants: hides b.
 echo "$out" | grep -q '^opaque /etc/hanoip: hides nothing yet; same as the image: conf$' || fail "/etc/hanoip is not reported right: $out"
 echo "$out" | grep -q 'plain.d' && fail "a directory that is not opaque was reported"
 [ -L $u/systemd/system/timers.target.wants/a.timer ] || fail "a report without --fix deleted a file"
-for f in systemd/system/c.service nftables.d/54_c.nft; do
+for f in systemd/system/c.service nftables.d/54_c.nft hanoip/hanoip-c; do
 	echo "$out" | grep -q "^copy /etc/$f hides the image's file (different content)\$" || fail "the old copy of $f is not reported: $out"
 	[ -f $u/$f ] || fail "a report without --fix deleted $f"
 done
@@ -48,13 +49,13 @@ echo "$out" | grep -q 'local.conf' && fail "a local change outside the units and
 DRY_RUN=1 scripts/hanoip-etc-opaque --fix > /dev/null
 [ -L $u/systemd/system/timers.target.wants/a.timer ] || fail "DRY_RUN=1 --fix deleted a file"
 
-scripts/hanoip-etc-opaque --fix | grep -q '^cleared 4; reboot' || fail "--fix did not say it cleared two directories and two copies"
+scripts/hanoip-etc-opaque --fix | grep -q '^cleared 6; reboot' || fail "--fix did not say it cleared two directories and four copies"
 [ -e $u/systemd/system/timers.target.wants/a.timer ] && fail "--fix kept a link equal to the image's"
 [ -e $u/hanoip/conf ] && fail "--fix kept a file that differs only in comments"
-[ -e $u/systemd/system/c.service ] || [ -e $u/nftables.d/54_c.nft ] && fail "--fix kept a copy that hides the image's file"
+[ -e $u/systemd/system/c.service ] || [ -e $u/nftables.d/54_c.nft ] || [ -e $u/hanoip/hanoip-c ] && fail "--fix kept a copy that hides the image's file"
 [ -f $u/nftables.d/53_hand.nft ] && [ -f $u/ssh/local.conf ] || fail "--fix deleted a local file"
 [ -f $u/hanoip/telegram.env ] || fail "--fix deleted a file only the phone has"
-[ -f $u/hanoip/changed ] || fail "--fix deleted a copy that really differs from the image's"
+[ -e $u/hanoip/changed ] && fail "--fix kept an old copy of a file the image carries in /etc/hanoip"
 [ -f $u/systemd/system/plain.d/x.conf ] || fail "--fix touched a directory that is not opaque"
 python3 -c 'import os,sys; os.getxattr(sys.argv[1], "user.overlay.opaque")' $u/hanoip 2>/dev/null && fail "--fix left the opaque mark"
 scripts/hanoip-etc-opaque | grep -q '^no opaque directory in the /etc overlay, no copy over the image' || fail "after --fix it still reports opaque directories"

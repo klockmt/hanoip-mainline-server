@@ -391,10 +391,10 @@ scripts/hanoip-sudo reboot
 - A new version has three tries. If it never becomes reachable the ABL starts the other slot (about 11 minutes when it does not find its `/usr`)
   and `hanoip-health` tells the owner on Telegram.
 
-After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in the /etc overlay, no copy over the image's units or
-firewall files", with no "only on the phone" line. `/etc` is an overlay
+After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in the /etc overlay, no copy over the image's units,
+scripts or firewall files", with no "only on the phone" line. `/etc` is an overlay
 (the image's confext below, the phone's changes in `/var/lib/extensions.mutable/etc`); a directory first created on the
-phone where the image had none hides that directory in every later image, and a copy of a unit or firewall file hides the
+phone where the image had none hides that directory in every later image, and a copy of a unit, script or firewall file hides the
 image's. `--fix` clears both (then reboot). Package scripts (`post-upgrade`) do not run on an image update, so a file they
 used to delete stays until it is deleted by hand.
 

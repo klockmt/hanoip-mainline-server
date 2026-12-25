@@ -34,7 +34,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 - The DNS warm-up has a limit on memory and time.
 - A message with a broken character can no longer stop the Telegram bot.
 - `scripts/adguard-install` no longer copies the image's units to `/etc`, where they hid every later version, fixes included.
-  **After the update, run `scripts/hanoip-etc-opaque --fix` and reboot**: it now finds and clears those copies, and lists firewall files that no image carries.
+  **After the update, run `scripts/hanoip-etc-opaque --fix` and reboot**: it now finds those copies, scripts in `/etc/hanoip` included, and moves them away, and lists firewall files that no image carries.
 
 ## [3.0.1] - 2026-12-21
 
