@@ -70,7 +70,7 @@ a boot without them is still a clean boot.
 
 | Service | What it does | Check |
 |---|---|---|
-| `hanoip-charge.service` | Holds the battery at the 75-80 % limit on the cable; the mainline gauge reports the percentage, so `hanoip-qgd` is not needed | `hanoip-status` shows the charge line |
+| `hanoip-charge.service` | Holds the battery at the 75-80 % limit on the cable; the mainline gauge reports the percentage, so `hanoip-qgd` is not needed. While the battery charges above the 80 % mark (the switch did not take), `/run/hanoip-ml-charge.over` holds the uptime at which it began | `hanoip-status` shows the charge line |
 | `hanoip-thermal` | From 40 °C pauses charging, from 45 °C caps the CPU, at 55 °C warns on Telegram and powers off | `docs/BATTERY.md` |
 | `hanoip-bot` | The Telegram bot: `/up`, `/status`, `/status -h`, `/status -t=MIN -g=MIN`, `/stop`, `/notes` (lists them); only the owner's private chat. Its secrets are in `/etc/hanoip/telegram.env`, restored by `scripts/restore-server` | `hanoip-bot --alert TEXT` sends one message |
 | `hanoip-led` | The notification LED | `systemctl status hanoip-led` |
