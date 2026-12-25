@@ -44,7 +44,7 @@ put() {
 step() {
 	printf '== %s\n' "$1"
 	if [ -n "${DRY_RUN:-}" ]; then return 0; fi
-	script=$($2)
+	script=$($2) || { echo "this step could not be prepared: nothing was sent for it" >&2; exit 1; }
 	"$here/hanoip-sudo" "$script"
 }
 
@@ -88,7 +88,8 @@ EOF
 }
 
 s_yaml() {
-	printf "hash='%s'\n" "$(password_hash)"
+	hash=$(password_hash) || exit 1
+	printf "hash='%s'\n" "$hash"
 	cat <<'EOF'
 set -eu
 y=/var/lib/adguardhome/AdGuardHome.yaml

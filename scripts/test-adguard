@@ -44,6 +44,12 @@ exec "$@"
 EOF
 chmod +x "$tmp/bin/systemctl" "$tmp/bin/sleep" "$tmp/bin/sudo"
 
+# No hash, no YAML step: an empty one would lock the owner out.
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/python3"; chmod +x "$tmp/bin/python3"
+if PATH="$tmp/bin:$PATH" sh "$tmp/scripts/adguard-install" > /dev/null 2>&1; then fail "the installer goes on without the password's hash"; fi
+if grep -l AdGuardHome.yaml "$sent"/*.sh; then fail "the YAML step was sent without the password's hash"; fi
+rm -f "$tmp/bin/python3" "$sent"/*
+
 # DRY_RUN prints the steps and calls nothing; a value with a shell character stops the script before any step.
 DRY_RUN=1 sh "$tmp/scripts/adguard-install" > "$tmp/dry.out" 2>&1 || { cat "$tmp/dry.out" >&2; fail "DRY_RUN=1 run failed"; }
 [ -z "$(ls "$sent")" ] || fail "DRY_RUN=1 sent a root script"
