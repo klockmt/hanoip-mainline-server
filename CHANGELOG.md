@@ -14,7 +14,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 - The image can carry the edgegauge agent beside the dashboard, on port 8470, tailnet only: a package `edgegauge` whose
   files `scripts/edgegauge-source` builds from a checkout of its private repository (`docs/HOMELAB.md`). Without them the
-  image is built without it. It has not been built into an image or run on the phone.
+  image is built without it. It runs on the phone since the image `26122501`.
 - `scripts/compare-edgegauge` compares the dashboard's figures with edgegauge's for days and lists those with no
   counterpart.
 - A plugin for the edgegauge monitoring agent reports the battery, the power, the boot slot and the watchdog, each with its

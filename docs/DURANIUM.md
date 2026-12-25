@@ -748,6 +748,12 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
 - **On the phone, the first minutes.** `running`, nothing failed, slot b marked good, `/run/hanoip-slot-good` says `yes`,
   `hanoip-etc-opaque` clean, DNS answers, the battery at 82 % and not charging. edgegauge waited for the tailnet and listens on its two
   addresses only; from the LAN 8470 does not answer. It read every figure and the plugin's 13 items, with 5.5 MB of memory.
+- **Two lines of the comparison say DIFFERS from the first samples, and this is why.** `power.watts`, 1.68 W old and 1.21 W new over 26
+  samples: both read the same two files, but the dashboard reads them while it answers the request, and edgegauge on its own 10 s
+  timer. The energy each one adds up by itself agrees: 1.28 W and 1.35 W on average over the same 9 minutes. The daily energy is the
+  figure to judge. `cpu.mhz_min`, 1180 and 729 MHz: probably the same cause, not proven.
+- **Known:** `http://motorola-hanoip:8470/` answers 403, because the kernel's name is `duranium`; the full `.ts.net` name and the
+  address work. Fixed in edgegauge, not in this image.
 - **Not checked:** a charge past the limit (`/run/hanoip-ml-charge.over`), the port over the USB cable, the address filter against a
   neighbour on the LAN.
 
