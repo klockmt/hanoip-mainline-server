@@ -196,7 +196,7 @@ I want to be clear about what has and has not been run end to end.
 
 ## What is not in this repo
 
-Partition backups, the device collection (serial, MAC and IMEI), and the proprietary firmware from `/vendor`. Take them from your own phone with `scripts/backup-partitions` and `scripts/collect-device`. Only root on the phone can read the collection; copy it to the PC with `adb exec-out su -c 'tar -C /data/local/tmp/hanoip-kernel -cf - .' | tar -xf - -C "$HANOIP_COLLECTION_DIR"` (this command was not run yet).
+Partition backups, the device collection (serial, MAC and IMEI), and the proprietary firmware from `/vendor`. Take them from your own phone with `scripts/backup-partitions` and `scripts/collect-device`. Only root on the phone can read the collection; copy it to the PC with `. ./.env; adb exec-out su -c 'tar -C /data/local/tmp/hanoip-kernel -cf - .' | tar -xf - -C "$HANOIP_COLLECTION_DIR"` (in `sh`, from this folder; this command was not run yet).
 
 ## License
 

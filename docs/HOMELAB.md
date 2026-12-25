@@ -251,7 +251,8 @@ already set, and a reboot with the cable brought AdGuard back by itself.
   pair failing and plain answering, and back after five good minutes; AdGuard's `fallback_dns` (the same plain pair)
   covers single queries until then, but only after `upstream_timeout` (3 s since the installer sets it; it was 10 s). A list other than those two pairs is
   treated as a manual choice and left alone; `scripts/adguard-install` (step g) sets the encrypted pair. With a wrong
-  login the guard's unit fails (it shows among the failed units). Not tested on the phone with port 853 really blocked yet.
+  login the guard's unit fails (it shows among the failed units). While AdGuard's API is not on port 880 (after an update from v3.0.1 or a
+  restore, until `scripts/adguard-install` runs) the guard does nothing and says nothing. Not tested on the phone with port 853 really blocked yet.
 - **The cache is in memory.** AdGuard cannot keep it across a restart. `hanoip-dns-warm` refills it from the query
   log (on disk) after each start: ~500 different name/type pairs a day here (2026-12-05), so it takes seconds. The
   32 MB cache is far from full; a bigger one would change nothing.
@@ -395,7 +396,7 @@ After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in t
 scripts or firewall files", with no "only on the phone" line. `/etc` is an overlay
 (the image's confext below, the phone's changes in `/var/lib/extensions.mutable/etc`); a directory first created on the
 phone where the image had none hides that directory in every later image, and a copy of a unit, script or firewall file hides the
-image's. `--fix` clears both (then reboot). Package scripts (`post-upgrade`) do not run on an image update, so a file they
+image's. `--fix` clears both (then reboot); a copy that hid a file is moved to `/var/lib/hanoip/etc-copies`. Package scripts (`post-upgrade`) do not run on an image update, so a file they
 used to delete stays until it is deleted by hand.
 
 - The installed version stays in the slot it runs from, which is never written. `/usr/bin/hanoip-ml-abl-slot` says which one that is.
