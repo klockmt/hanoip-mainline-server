@@ -19,7 +19,7 @@ HANOIP_DNS_IP=10.20.30.40
 HANOIP_LAN_SUBNET=10.20.30.0/24
 HANOIP_ROUTER_IP=10.20.30.1
 HANOIP_TAILNET_IP=100.64.0.9
-HANOIP_ADGUARD_PASSWORD=Correct-Horse_9
+HANOIP_ADGUARD_PASSWORD=Cor#ct@Horse_9
 EOF
 cat > "$tmp/scripts/hanoip-sudo" <<'EOF'
 #!/bin/sh
@@ -53,12 +53,15 @@ if HANOIP_DNS_IP='10.0.0.1;reboot' DRY_RUN=1 sh "$tmp/scripts/adguard-install" >
 	fail "an address with a shell character was accepted"
 fi
 
-for bad_password in '' short 'has a space in it' "quote'quote-quote"; do
+for bad_password in '' short7c 'has a space in it' "quote'quote-quote" 'double"quote' 'back\slash-x' 'dollar$sign-x' 'brace}brace' 'acentuação'; do
 	if HANOIP_ADGUARD_PASSWORD=$bad_password DRY_RUN=1 sh "$tmp/scripts/adguard-install" > "$tmp/pw.out" 2>&1 && [ -n "$bad_password" ]; then
 		fail "the password '$bad_password' was accepted"
 	fi
 done
-if sh -x "$tmp/scripts/adguard-install" 2>&1 | grep -q Correct-Horse_9; then fail "sh -x prints the AdGuard password"; fi
+cp "$tmp/.env" "$tmp/env.good"; echo 'HANOIP_ADGUARD_PASSWORD=long-enough$HOME' >> "$tmp/.env"; sed -i '/Cor#ct/d' "$tmp/.env"
+if DRY_RUN=1 sh "$tmp/scripts/adguard-install" > /dev/null 2>&1; then fail "a password that the shell changes when it loads .env was accepted"; fi
+mv "$tmp/env.good" "$tmp/.env"
+if sh -x "$tmp/scripts/adguard-install" 2>&1 | grep -q Cor#ct@Horse_9; then fail "sh -x prints the AdGuard password"; fi
 rm -f "$sent"/*
 
 # The real run: eight root scripts, one per step; the YAML one is the step that writes AdGuardHome.yaml.
@@ -75,8 +78,8 @@ for f in hanoip-dns-guard hanoip-dns-warm; do
 done
 grep -q 'enable --now hanoip-dns-guard.timer' "$sent/08.sh" || fail "the last step does not enable the guard timer"
 # The login: root-only on the phone, given to curl on stdin, and in no other step in clear.
-grep -q "$(printf 'hanoip:Correct-Horse_9\n' | base64 -w0)' | base64 -d | install -m 0600 /dev/stdin /etc/hanoip/adguard-auth" "$sent/01.sh" || fail "the login is not written to /etc/hanoip/adguard-auth with mode 0600"
-if grep -l Correct-Horse_9 "$sent"/*.sh; then fail "a step carries the password in clear"; fi
+grep -q "$(printf 'hanoip:Cor#ct@Horse_9\n' | base64 -w0)' | base64 -d | install -m 0600 /dev/stdin /etc/hanoip/adguard-auth" "$sent/01.sh" || fail "the login is not written to /etc/hanoip/adguard-auth with mode 0600"
+if grep -l Cor#ct@Horse_9 "$sent"/*.sh; then fail "a step carries the password in clear"; fi
 grep -q 'command curl -K - ' "$sent/07.sh" || fail "the API step does not give the login to curl on stdin"
 yaml_step=$(grep -l 'AdGuardHome.yaml' "$sent"/*.sh)
 sed "s|/var/lib/adguardhome/AdGuardHome.yaml|$tmp/AdGuardHome.yaml|" "$yaml_step" > "$tmp/yaml.sh"
@@ -127,7 +130,7 @@ import ctypes, re, sys
 stored = re.search(r"^    password: (\S+)$", open(sys.argv[1]).read(), re.M)[1].encode()
 c = ctypes.CDLL("libcrypt.so.2")
 c.crypt.restype = ctypes.c_char_p
-sys.exit(not (stored.startswith(b"$2a$10$") and len(stored) == 60 and c.crypt(b"Correct-Horse_9", stored) == stored))
+sys.exit(not (stored.startswith(b"$2a$10$") and len(stored) == 60 and c.crypt(b"Cor#ct@Horse_9", stored) == stored))
 EOF
 if sed '/password:/d' "$y" | grep -q '/[0-9]'; then fail "the YAML holds a CIDR, which AdGuard refuses in ratelimit_whitelist"; fi
 

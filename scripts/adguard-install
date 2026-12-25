@@ -17,9 +17,11 @@ check HANOIP_ROUTER_IP "${HANOIP_ROUTER_IP:-}"
 check HANOIP_TAILNET_IP "${HANOIP_TAILNET_IP:-}"
 hide_secrets
 HANOIP_ADGUARD_PASSWORD=${HANOIP_ADGUARD_PASSWORD:-}
-case $HANOIP_ADGUARD_PASSWORD in *[!A-Za-z0-9._+=-]*) bad=1 ;; *) bad= ;; esac
-if [ -n "$bad" ] || [ ${#HANOIP_ADGUARD_PASSWORD} -lt 12 ]; then
-	echo "HANOIP_ADGUARD_PASSWORD in .env must have at least 12 characters, only letters, digits and . _ + = -" >&2; exit 1
+# The line of .env is looked at too: env.sh loads it through the shell, which would change these characters without a word.
+line=$(sed -n 's/^HANOIP_ADGUARD_PASSWORD=//p' "$HANOIP_ROOT/.env")
+case $HANOIP_ADGUARD_PASSWORD$line in *[!!-~]* | *[\"\'\`\\\$}]*) bad=1 ;; *) bad= ;; esac
+if [ -n "$bad" ] || [ ${#HANOIP_ADGUARD_PASSWORD} -lt 8 ]; then
+	echo "HANOIP_ADGUARD_PASSWORD in .env must have at least 8 characters, with no space, accent, quote or any of \\ \` \$ }" >&2; exit 1
 fi
 
 # The bcrypt hash AdGuard keeps. The salt comes from the tailnet address, so a second run gives the same hash and changes nothing.
