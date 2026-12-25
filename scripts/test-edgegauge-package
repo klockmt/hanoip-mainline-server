@@ -64,6 +64,9 @@ refused 'add UPDATE=1' "$co"
 out=$(UPDATE=1 source_ "$co") || fail "pinning failed: $out"
 for l in "_commit=\"$head\"" 'pkgrel=0'; do grep -qx "$l" "$pk/APKBUILD" || fail "pinning did not write $l"; done
 grep -qx 'pkgver=1\.2\.3_git[0-9]\{8\}' "$pk/APKBUILD" || fail "pinning wrote a wrong pkgver"
+# A second pin of the same day has the same pkgver: without another pkgrel the image could take the older apk.
+out=$(UPDATE=1 source_ "$co") || fail "pinning again failed: $out"
+grep -qx 'pkgrel=1' "$pk/APKBUILD" || fail "a second pin of the same pkgver did not raise pkgrel"
 for f in $private edgegauge.preset; do
 	grep -qx "$(sha512sum "$pk/$f" | cut -d' ' -f1)  $f" "$pk/APKBUILD" || fail "pinning wrote no sum for $f"
 done
