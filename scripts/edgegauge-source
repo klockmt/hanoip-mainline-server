@@ -47,9 +47,12 @@ rustc=$(rustc --version | awk '{ print $2 }')
 if [ -n "${UPDATE:-}" ]; then
 	version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$src/Cargo.toml" | head -1)
 	date=$(git -C "$src" log -1 --format=%cd --date=format:%Y%m%d)
+	pkgver=${version}_git$date pkgrel=0
+	# The same day again: only another pkgrel tells the new apk from the one already built.
+	if grep -qx "pkgver=$pkgver" "$apk"; then pkgrel=$(($(sed -n 's/^pkgrel=//p' "$apk") + 1)); fi
 	cp "$stage"/* "$pkg/"
 	sed -i -e "s/^_commit=.*/_commit=\"$commit\"/" -e "s/^_rustc=.*/_rustc=\"$rustc\"/" \
-		-e "s/^pkgver=.*/pkgver=${version}_git$date/" -e 's/^pkgrel=.*/pkgrel=0/' "$apk"
+		-e "s/^pkgver=.*/pkgver=$pkgver/" -e "s/^pkgrel=.*/pkgrel=$pkgrel/" "$apk"
 	for f in "$pkg"/edgegauge "$pkg"/edgegauge.*; do
 		sum=$(sha512sum "$f" | cut -d' ' -f1)
 		sed -i "s/^[0-9a-f]\{128\}  ${f##*/}\$/$sum  ${f##*/}/" "$apk"
