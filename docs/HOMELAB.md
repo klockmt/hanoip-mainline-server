@@ -308,7 +308,7 @@ chain has policy `drop`, with SSH accepted only on `usb*` and `tailscale0` and d
 | File | From | Does |
 |---|---|---|
 | `01_wwan.nft` | pmOS | Drops everything on `wwan*` and `qmapmux*` |
-| `02_hanoip-ssh.nft` | this repo | SSH only over `usb*` and `tailscale0`; the AdGuard page (3000) and the dashboard (8080) refused over `usb*` |
+| `02_hanoip-ssh.nft` | this repo | SSH only over `usb*` and `tailscale0`; the AdGuard page (3000), the dashboard (8080) and edgegauge (8470) refused over `usb*` |
 | `10_dhcp.nft` | pmOS | DHCP on `usb*` and `wlan*` |
 | `50_ausweisapp2.nft`, `50_localsend.nft` | pmOS | Ports of those apps |
 | `50_sshd.nft` | pmOS | Accepts port 22 from everywhere; the file above wins first |

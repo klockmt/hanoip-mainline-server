@@ -17,6 +17,7 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
   the agent itself is not installed. The day's time above the charge limit counts only while charging, so it needs an
   edgegauge that knows the sum's `while`.
 - `hanoip-health` writes `yes` or `no` to `/run/hanoip-slot-good` after marking the boot slot, for readers without root.
+- The firewall refuses edgegauge's port (8470) over the USB cable, as it does the dashboard's.
 - `hanoip-ml-charge` notes in `/run/hanoip-ml-charge.over` since when the battery has been charging above the charge limit.
 
 ### Security
