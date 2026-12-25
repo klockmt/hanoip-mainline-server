@@ -15,7 +15,8 @@ depends="tzdata"
 # Comes into an image beside the mainline services when its apk is there; an image without it builds the same.
 install_if="device-motorola-hanoip-mainline"
 # A static release binary, stripped already: keep the bytes that were checked.
-options="!check !strip !tracedeps"
+# Nothing is compiled, so no cross compiler either (an offline build has none in its cache).
+options="!check !strip !tracedeps !pmb:crossdirect"
 
 _commit="ede0cc01735c49d218f8bfa1fc6b668b7bc1dd99"
 _rustc="1.100.1"
