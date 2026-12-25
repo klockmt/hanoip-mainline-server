@@ -10,6 +10,86 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-25
+
+AdGuard Home asks for a login, the home network can no longer reach the tailnet through the phone, and a second monitoring page, edgegauge,
+runs beside the dashboard. Tested as image `26122501` (device package `pkgrel 98`, kernel `pkgrel 5`, unchanged). The version is a major one
+because the update needs steps by hand: without them the AdGuard page does not open.
+
+What changed for the user:
+- **AdGuard Home has a login**, on the page and on the API. Any tailnet device could change the DNS of the whole house before.
+- **The fixes of a security audit** of the whole repository: the firewall, the files that root reads, the reboots a neighbour could cause, the
+  passwords and the files with the phone's identity. The list is under Security.
+- **A second page, edgegauge**, on port 8470 of the tailnet, beside the dashboard on 8080. It is another project, private until its v0.1.0: an image
+  built from this repository alone has no edgegauge and loses nothing else.
+
+From v3.0.1:
+1. Set `HANOIP_ADGUARD_PASSWORD` in `.env`.
+2. Update as usual, `systemd-sysupdate` and then `scripts/slot-update` (`docs/HOMELAB.md`, "Updating the phone").
+3. Run `scripts/adguard-install`. Until then the admin page does not open and the dashboard shows no AdGuard figures.
+4. Run `scripts/hanoip-etc-opaque --fix` and reboot: old copies in `/etc` would hide the new units.
+
+How it was tested: `scripts/check-repo` runs the tests of every script without the phone. On the phone, on 2026-12-24 and 25:
+- four images installed, in both slots, 74 or 75 s from the reboot command to SSH. The first two showed faults that the third corrected;
+- the image of this release after 84 minutes: `running`, nothing failed, the slot marked good, 82 % and not charging, DNS answering;
+- from the home network only port 53 answers (22, 880, 3000, 8080 and 8470 do not), AdGuard's API answers 401 without the login, and both pages
+  refuse a foreign host name;
+- edgegauge beside the dashboard for the first 81 minutes, one sample a minute, both always answering. Every figure compared agrees but two: the
+  dashboard shows more power (1.75 W, 1.25 W) and a higher lowest clock. The energy each one adds up by itself agrees (1.28 W and 1.35 W on
+  average over 9 minutes), so the dashboard seems to measure its own answer. The clock was not explained.
+
+Known issues:
+- Not tried on the phone: a hung service or a silent gateway up to the new reboot limits, a flood of SSH connections, a connection from the home
+  network to a tailnet device (the rule was read), the pages over the USB cable, and a charge past the limit.
+- edgegauge answers 403 to the phone's short tailnet name, because the kernel's host name is another. The full `.ts.net` name and the address
+  work. Fixed in edgegauge, not in this image.
+- edgegauge does not replace the dashboard yet: the comparison runs until 2027-01-01.
+- Filling the DNS cache after a boot takes about 2 minutes, 28 to 46 s before, while the query log still holds the load tests of 2026-12-17 and 18.
+- The known issues of v3.0.1 still hold.
+
+### Added
+
+- The image can carry the edgegauge agent beside the dashboard, on port 8470, tailnet only: a package `edgegauge` whose
+  files `scripts/edgegauge-source` builds from a checkout of its private repository (`docs/HOMELAB.md`). Without them the
+  image is built without it. It runs on the phone since the image `26122501`.
+- `scripts/compare-edgegauge` compares the dashboard's figures with edgegauge's for days and lists those with no
+  counterpart.
+- A plugin for the edgegauge monitoring agent reports the battery, the power, the boot slot and the watchdog, each with its
+  state (`hanoip-edgegauge.rs`, `docs/HOMELAB.md`). The device package installs it as `/usr/lib/edgegauge/plugins.d/phone`.
+  The day's time above the charge limit counts only while charging, so it needs an
+  edgegauge that knows the sum's `while`.
+- `hanoip-health` writes `yes` or `no` to `/run/hanoip-slot-good` after marking the boot slot, for readers without root.
+- `scripts/hanoip-etc-opaque` also reports a copy of edgegauge's configuration that hides the image's.
+- The firewall refuses edgegauge's port (8470) over the USB cable, as it does the dashboard's.
+- `hanoip-ml-charge` notes in `/run/hanoip-ml-charge.over` since when the battery has been charging above the charge limit.
+
+### Security
+
+- Files that root reads on the phone are staged in a private folder, no longer under a fixed name in `/tmp` or `/var/tmp`, where a
+  compromised local service could swap them (`slot-update`, `flash-boot-ssh`, `push-modules`, `mainline-make-root`, `backup-server`, `bench-fs-ufs`).
+- `hanoip-slot-install` refuses images in a folder that another user can write to or swap.
+- AdGuard Home's admin page and API ask for a login (`HANOIP_ADGUARD_PASSWORD` in `.env`). Any tailnet device could change the DNS of the
+  whole house. **After the update, set the password and run `scripts/adguard-install`**: until then the admin page does not open, the dashboard shows no AdGuard figures and
+  `hanoip-dns-guard` does not switch to plain DNS when the encrypted servers are blocked.
+- `scripts/adguard-install` edits AdGuard's configuration as AdGuard's own user, no longer as root.
+- The home LAN can no longer open connections into the tailnet through the phone: only replies pass. The AdGuard page and the
+  dashboard are refused over the USB cable.
+- A flood of DNS queries or SSH connections, or a silenced gateway, can no longer keep the phone rebooting: `hanoip-sentinel` reboots
+  for a service once a day at most, `hanoip-watchdog` for the network three times.
+- Files with the phone's identity or a password are readable by their owner only: the modem's EFS copies on the phone, `.env`, the
+  partition backups and the device tree of `abl-read-handover`. `collect-device` copies to shared storage only with `DEST=`.
+- `sh -x` no longer prints the phone's sudo password in any script.
+- The builds stop at a source whose hash is not the one in this repository (`build-image`, `build-kernel`, `build-mainline-kernel`).
+- `push-firmware` takes only plain file names from the collection, and works from any folder.
+- `check-repo` also finds private addresses, tokens and the values of `.env`, in the index and in commits not pushed yet, and no longer prints
+  what it found. The addresses it missed are out of the docs and tests; the git history still has them.
+- The dashboard answers only when opened by its address or a tailnet name, and bounds idle connections.
+- The black box log is readable by root only, and a process name can no longer write a line in it.
+- The DNS warm-up has a limit on memory and time.
+- A message with a broken character can no longer stop the Telegram bot.
+- `scripts/adguard-install` no longer copies the image's units to `/etc`, where they hid every later version, fixes included.
+  **After the update, run `scripts/hanoip-etc-opaque --fix` and reboot**: it now finds those copies, scripts in `/etc/hanoip` included, and moves them away, and lists firewall files that no image carries.
+
 ## [3.0.1] - 2026-12-21
 
 A PC plugged in where the hub was reaches the phone over USB again; in v3.0.0 it could see no phone until a reboot. Tested as image `26122105`
@@ -671,7 +751,8 @@ The downstream 4.14 server as it runs on the phone, tagged before the mainline w
 ### Added
 - First release: a working phone with boot, screen, kernel and device package only.
 
-[Unreleased]: https://github.com/klockmt/hanoip-mainline-server/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/klockmt/hanoip-mainline-server/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v3.0.1...v4.0.0
 [3.0.1]: https://github.com/klockmt/hanoip-mainline-server/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/klockmt/hanoip-mainline-server/compare/v1.1.0...v2.0.0

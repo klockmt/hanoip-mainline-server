@@ -62,7 +62,7 @@ def kernel(fd):
 
 
 def read(path):
-    with open(os.path.join(PROC, path)) as f:
+    with open(os.path.join(PROC, path), errors="backslashreplace") as f:
         return f.read()
 
 
@@ -93,7 +93,8 @@ def processes():
             continue
         try:
             stat = read(f"{pid}/stat")
-            name = stat[stat.index("(") + 1:stat.rindex(")")]
+            # a process chooses its name: a line break in it must not write a line of this log
+            name = "".join(c if c.isprintable() else "?" for c in stat[stat.index("(") + 1:stat.rindex(")")])
             if stat[stat.rindex(")") + 2] == "D":
                 blocked.append(name)
             rss = int(read(f"{pid}/statm").split()[1]) * page >> 20

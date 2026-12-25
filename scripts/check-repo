@@ -20,7 +20,9 @@ trap 'rm -f "$sums"' EXIT
 # 2. every APKBUILD source exists, is in git and its checksum matches (tarballs are skipped: they are downloaded).
 # A source that is only in the working tree builds here and fails on a clean clone, which happened to the mainline
 # subpackage's thirteen copies.
-# Also guard: every local source= entry (not a URL, not name::url) must be tracked by git.
+# Also guard: every local source= entry (not a URL, not name::url) must be tracked by git. The exception is a file that
+# the package's own .gitignore names: a private one (edgegauge's binary), which a script puts there and may be absent.
+private_source() { [ "$(git check-ignore -v "$1" 2>/dev/null | cut -d: -f1)" = "${1%/*}/.gitignore" ]; }
 for d in pmaports/device/*/*/; do
 	[ -f "$d/APKBUILD" ] || continue
 	# Check git-tracked for all local source= entries
@@ -31,15 +33,15 @@ for d in pmaports/device/*/*/; do
 			*::*) ;;                           # skip name::url
 			*)
 				f="${s##*/}"
-				git ls-files --error-unmatch "$d$f" >/dev/null 2>&1 || echo "untracked source: $d$f"
+				git ls-files --error-unmatch "$d$f" >/dev/null 2>&1 || private_source "$d$f" || echo "untracked source: $d$f"
 				;;
 		esac
 	done
 	# Check checksums
 	grep -E '^[0-9a-f]{128}  ' "$d/APKBUILD" | while read -r sum name; do
 		case $name in *.tar.gz|*.tar.xz) continue;; esac
-		[ -f "$d/$name" ] || { echo "missing source: $d$name"; continue; }
-		git ls-files --error-unmatch "$d$name" >/dev/null 2>&1 || { echo "untracked source: $d$name"; continue; }
+		[ -f "$d/$name" ] || { private_source "$d$name" || echo "missing source: $d$name"; continue; }
+		git ls-files --error-unmatch "$d$name" >/dev/null 2>&1 || private_source "$d$name" || { echo "untracked source: $d$name"; continue; }
 		[ "$(sha512sum "$d/$name" | cut -d' ' -f1)" = "$sum" ] || echo "stale checksum: $d$name"
 	done
 done > "$sums"
@@ -52,36 +54,68 @@ for p in kernel/downstream-patches/*.patch; do
 done
 [ $bad -eq 0 ] && ok "patch copies identical"
 
-# 4. private data. Only files git would commit are scanned (tracked, plus untracked and not ignored).
-files=$(git ls-files; git ls-files -o --exclude-standard)
-# The login user on the phone comes from .env at run time and is never written here. Whole words only, so
-# a longer name that contains it (a GitHub account, say) does not match. Both new patterns report file:line
-# and not the line, so a hit does not copy the value into the output.
-user=$(sed -n 's/^HANOIP_USER=//p' .env 2>/dev/null | head -1 | tr -d "\"'")
-# People who asked not to be named: HANOIP_PRIVATE_NAMES in .env (words, any case). Reported as file:line only.
-names=$(sed -n 's/^HANOIP_PRIVATE_NAMES=//p' .env 2>/dev/null | head -1 | tr -d "\"'")
-hits=$(for f in $files; do [ -f "$f" ] || continue; case $f in *.dtb) continue;; esac
-	grep -InE '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' "$f" | grep -v -e '00:00:00:00:00:00' -e 'AA:BB:CC:DD:EE:FF' | sed "s|^|$f:|"
-	grep -InE 'androidboot\.serialno=[^X"[:space:]]' "$f" | sed "s|^|$f:|"
-	grep -InE 'linux,seriallow *= *<0x0*[1-9a-f]' "$f" | sed "s|^|$f:|"
-	grep -InE 'mmi,battid *= *"[^R]' "$f" | sed "s|^|$f:|"
-	grep -InE '^(battid|pcb-part-no): *[^R ]' "$f" | sed "s|^|$f:|"
-	grep -InE '(^|[[:space:]"'"'"'=:(])/home/[a-z][a-z0-9_-]*/' "$f" | sed "s|^|$f:|"
-	# The upstream patches carry their authors' public e-mails, which are part of the attribution; the kernel package
-	# holds identical copies of them (scripts/test-mainline-kernel-package).
-	case $f in kernel/mainline/patches/*|kernel/mainline/uboot/base/*|pmaports/device/testing/linux-motorola-hanoip-mainline/*.patch) ;; *)
-		grep -InE '[A-Za-z0-9._-]+@[A-Za-z0-9-]+\.(com|org|net|io|dev)' "$f" | grep -v 'noreply@' | sed "s|^|$f:|" ;;
-	esac
-	grep -InE '(^|[^0-9A-Za-z])[0-9]{15}([^0-9A-Za-z]|$)' "$f" | cut -d: -f1 | sed "s|^|$f:|"
-	if [ -n "$user" ]; then grep -InwF -- "$user" "$f" | cut -d: -f1 | sed "s|^|$f:|"; fi
-	for nm in $names; do grep -InwiF -- "$nm" "$f" | cut -d: -f1 | sed "s|^|$f:|"; done
-done)
-if [ -n "$hits" ]; then echo "$hits" | cut -c1-160 | while read -r l; do fail "private-looking data: $l"; done; bad=1; else ok "no private-looking data in committable files"; fi
-# the DTB is binary: check the same fields through fdtget when available
-if command -v fdtget >/dev/null 2>&1; then
-	s=$(fdtget -t x docs/device-info/running.dtb /chosen linux,seriallow 2>/dev/null)
-	[ "${s:-0}" = 0 ] && ok "running.dtb serial zeroed" || fail "running.dtb has a non-zero linux,seriallow"
-fi
+# 4. private data, in what git would commit (the index), in the working copy with its untracked files, and in what the
+# commits that no remote has yet add. A hit is reported as file:line or commit, never with the value.
+tmp=$(mktemp -d)
+trap 'rm -rf "$sums" "$tmp"' EXIT
+git log -p --no-color --format='commit %h%n%B' HEAD --not --remotes 2>/dev/null | awk -v text="$tmp/added" -v from="$tmp/added-by" '
+/^commit [0-9a-f]+$/ { commit = $2; message = 1; next }
+/^diff --git / { message = 0; path = $NF; next }
+message { print > text; print commit > from }
+!message && /^\+/ && !/^\+\+\+ / { print substr($0, 2) > text; print commit " " path > from }'
+touch "$tmp/added" "$tmp/added-by" "$tmp/hits"
+
+# look KIND FLAGS EXCEPT [PATHSPEC...]: the patterns come on stdin, so no value is in an argument list. EXCEPT is an ERE of
+# matches that are fine; the pathspecs leave files out.
+look() {
+	kind=$1 flags=$2 except=$3
+	shift 3
+	cat > "$tmp/patterns"
+	[ -s "$tmp/patterns" ] || return 0
+	for where in --cached --untracked; do
+		# shellcheck disable=SC2086
+		git grep $where -on $flags -f "$tmp/patterns" -- . "$@"
+	done | grep -avE "^[^:]*:[0-9]+:($except)\$" | cut -d: -f1,2 | sort -u | sed "s/\$/ ($kind)/" >> "$tmp/hits"
+	# shellcheck disable=SC2086
+	grep -on $flags -f "$tmp/patterns" "$tmp/added" | grep -avE "^[0-9]+:($except)\$" | cut -d: -f1 | sort -u | while read -r n; do
+		sed -n "${n}p" "$tmp/added-by"
+	done | sort -u | { [ $# -eq 0 ] && cat || grep -vE ' b/.*\.patch$'; } | sed "s/\$/ ($kind, in a commit not pushed yet)/" >> "$tmp/hits"
+}
+# env_value NAME...: the values of these variables of .env, one per line, without the examples of .env.example
+env_value() {
+	for v in "$@"; do sed -n "s/^$v=//p" .env 2>/dev/null | head -1 | tr -d "\"'"; done |
+		grep -vxE '|user|172\.16\.42\.1' | sort -u
+}
+none='$.'
+echo '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' | look MAC -IE '00:00:00:00:00:00|AA:BB:CC:DD:EE:FF'
+echo 'androidboot\.serialno=[^X"[:space:]]' | look serial -IE "$none"
+echo 'linux,seriallow *= *<0x0*[1-9a-f]' | look serial -IE "$none"
+printf '%s\n' 'mmi,battid *= *"[^R]' '^(battid|pcb-part-no): *[^R ]' | look 'battery id' -IE "$none"
+echo '(^|[^0-9A-Za-z])[0-9]{15}([^0-9A-Za-z]|$)' | look IMEI -IE "$none"
+echo '(^|[[:space:]"'"'"'`=:(])/home/[a-z_][a-z0-9_-]*' | look 'home path' -IE "$none"
+printf '%s\n' '192\.168\.[0-9]{1,3}\.[0-9]{1,3}' '100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}' |
+	look 'private address' -wIE '100\.100\.100\.100|100\.64\.0\.[0-9]+' ':!*.patch' # Tailscale's own DNS; the made-up ones of the tests
+printf '%s\n' '[0-9]{8,10}:[A-Za-z0-9_-]{35}' 'tskey-[a-z]+-[A-Za-z0-9]{8,}' | look token -IE "$none"
+# The upstream patches carry their authors' public e-mails, which are part of the attribution.
+echo '[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' |
+	look e-mail -IE '.*(noreply(@.*|\.github\.com)|\.(service|socket|timer|target|mount|path|slice|conf|efi))|git@.*' ':!*.patch'
+# From .env, in binary files too: the login user and the names of people who asked not to be named (whole words, any case, so
+# a longer name that contains one does not match), the addresses of the home network, and the passwords.
+{ env_value HANOIP_USER; env_value HANOIP_PRIVATE_NAMES | tr ' ' '\n' | grep .; } | look name -awiF "$none"
+env_value HANOIP_HOST HANOIP_LAN_SUBNET HANOIP_ROUTER_IP HANOIP_DNS_IP HANOIP_TAILNET_IP | look 'value of .env' -awF "$none"
+env_value HANOIP_SUDO_PASSWORD HANOIP_ROOT_PASSWORD HANOIP_ADGUARD_PASSWORD | look 'value of .env' -aF "$none"
+if [ -s "$tmp/hits" ]; then while read -r l; do fail "private-looking data: $l"; done < "$tmp/hits"; else ok "no private-looking data in the index, the working copy or the commits to push"; fi
+
+# The patterns above do not read a binary file, so each one is known by its hash: look inside a new one for a serial, a MAC or a
+# name (running.dtb: `fdtget -t x FILE /chosen linux,seriallow` must say 0), then write its sha256 here.
+binaries='527ced1108a250e8fd779d598e73ad0e243f24d129a78ee2525e90400ae00525  docs/device-info/running.dtb
+ddb82d8e7539d61b2ff26f044f063701c413839c41867bc8911e6e0786c2707a  docs/images/fastfetch-duranium.png'
+empty=$(git hash-object -t tree /dev/null)
+git diff --cached --numstat "$empty" | sed -n 's/^-	-	//p' > "$tmp/binaries"
+while read -r f; do
+	echo "$binaries" | grep -qx "$(git show ":$f" | sha256sum | cut -d' ' -f1)  $f" || echo "$f"
+done < "$tmp/binaries" > "$tmp/unknown"
+if [ -s "$tmp/unknown" ]; then while read -r f; do fail "binary file not checked for private data: $f"; done < "$tmp/unknown"; else ok "binary files are the checked ones"; fi
 # .env must stay out of git
 git check-ignore -q .env && ok ".env is ignored" || fail ".env is NOT ignored"
 

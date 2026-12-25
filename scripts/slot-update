@@ -8,7 +8,6 @@ set -eu
 . "$(dirname "$0")/env.sh"
 [ $# -eq 2 ] || { echo "usage: $0 IMAGE.efi BASE.dtb" >&2; exit 2; }
 here=$HANOIP_ROOT/scripts
-dir=/var/tmp/hanoip-update/slot
 slot=$("$here/hanoip-ssh" hanoip-ml-abl-slot)
 case $slot in _a) target=b ;; _b) target=a ;; *) echo "the phone runs from slot '$slot': expected _a or _b" >&2; exit 1 ;; esac
 out=$(mktemp -d)
@@ -16,8 +15,10 @@ trap 'rm -rf "$out"' EXIT
 "$here/abl-direct-images" "$1" "$2" "$out" --slot "$target"
 (cd "$out" && sha256sum boot.img vendor_boot.img dtbo.img > SHA256SUMS)
 if [ -n "${DRY_RUN:-}" ]; then
-	echo "+ copy the images to $dir and run hanoip-slot-install for slot $target"
+	echo "+ copy the images to a private folder in the login user's home and run hanoip-slot-install for slot $target"
 	exit 0
 fi
-tar -C "$out" -cf - . | pv | "$here/hanoip-ssh" "mkdir -p $dir && tar -xf - -C $dir" # duranium
-"$here/hanoip-sudo" "hanoip-slot-install $dir && rm -r $dir"
+dir=$(stage_dir)
+trap 'rm -rf "$out"; "$here/hanoip-ssh" "rm -rf $dir"' EXIT
+tar -C "$out" -cf - . | pv | "$here/hanoip-ssh" "tar -xf - -C $dir" # duranium
+"$here/hanoip-sudo" "hanoip-slot-install $dir"

@@ -1,0 +1,51 @@
+# The edgegauge monitoring agent, for the phone's image. Its repository is private and no binary goes into this one:
+# scripts/edgegauge-source <edgegauge checkout> builds the release at _commit and puts the files beside this APKBUILD
+# (gitignored). The build gives the same bytes from any checkout with the same Rust, so the sums below pin them.
+# Then: scripts/setup-pmaports && scripts/pmb build --force edgegauge. scripts/duranium-image takes the apk.
+
+pkgname=edgegauge
+pkgver=0.1.0_git20261225
+pkgrel=0
+pkgdesc="Read-only monitoring agent for edge servers"
+url="https://github.com/klockmt/hanoip-mainline-server"
+license="AGPL-3.0-or-later"
+arch="aarch64"
+# The zone files are for the local day of the daily sums.
+depends="tzdata"
+# Comes into an image beside the mainline services when its apk is there; an image without it builds the same.
+install_if="device-motorola-hanoip-mainline"
+# A static release binary, stripped already: keep the bytes that were checked.
+# Nothing is compiled, so no cross compiler either (an offline build has none in its cache).
+options="!check !strip !tracedeps !pmb:crossdirect"
+
+_commit="ede0cc01735c49d218f8bfa1fc6b668b7bc1dd99"
+_rustc="1.100.1"
+
+source="
+	edgegauge
+	edgegauge.service
+	edgegauge.sysusers
+	edgegauge.tmpfiles
+	edgegauge.toml
+	edgegauge.preset
+	"
+
+package() {
+	install -Dm755 "$srcdir/edgegauge" "$pkgdir/usr/bin/edgegauge"
+	install -Dm644 "$srcdir/edgegauge.service" "$pkgdir/usr/lib/systemd/system/edgegauge.service"
+	# "zz-": users without a fixed number are numbered in the order of these files. Last, the new one moves nobody
+	# else's number, which would change the owner of their files in /var.
+	install -Dm644 "$srcdir/edgegauge.sysusers" "$pkgdir/usr/lib/sysusers.d/zz-edgegauge.conf"
+	install -Dm644 "$srcdir/edgegauge.tmpfiles" "$pkgdir/usr/lib/tmpfiles.d/edgegauge.conf"
+	install -Dm644 "$srcdir/edgegauge.toml" "$pkgdir/etc/edgegauge/config.toml"
+	install -Dm644 "$srcdir/edgegauge.preset" "$pkgdir/usr/lib/systemd/system-preset/20-edgegauge.preset"
+}
+
+sha512sums="
+c049e6b5ecc84baf709dab8e5edd081ba453902da08c7c58f90fd05cb8ad4a0abf519b48df8abcb4def0d8e76c13edd5e3d5800d7bb27c4984bae99363afc968  edgegauge
+55e9d53fba6d05e2efd3ef712f44366cbc73c5a7d2f11a9f80bc6a9bf20addf7755e4385e6fc6acd1b6225a45f3ad2dd66fc3d62032a0ceb331c31a70881baef  edgegauge.service
+be32d317e1c9f4ca30e7475b5865f33482b7f0b4f1a434d883c163cd1888a544947e1ba659f0cb1a6d5572e5ec3aae2b473c47c6454bfc7fc60e5554bfd0e17e  edgegauge.sysusers
+630093abf86f7caeaf1128da0a0bf98defffd6cda87e3d72523f7bb108c6fa45b1ed0acaa2705d6e650697b78ddb13685f9b3bbd18ab79835c86cc23188660cd  edgegauge.tmpfiles
+5cb7d3d664e9267aa4280426ced3eb5ea1ea6c769f9a2732d0cf2dde99b129980951d0389cb6ea466a2bbb884892f0ab3cb5cda32831cd36b01953e68b34863d  edgegauge.toml
+cb24d4868ad1a6284115966759b61e3ab72045e85c30ea6da876bf637dc9ba22879480baa1347c06fda17015c28e65b3b7a95f2027484ccda8d03c4a7b263615  edgegauge.preset
+"

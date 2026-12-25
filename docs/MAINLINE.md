@@ -189,7 +189,7 @@ phone, what a server needs, and `kernel/mainline/root-overlay` holding the rest:
   modem with its recovery off. udev does not load those drivers on its own (`/etc/modprobe.d/hanoip-ml.conf`), nor the
   display, touch, video, camera and Bluetooth ones.
 - **Network:** the server's NetworkManager profiles and its Wi-Fi MAC (ath10k picks a random one), the Tailscale state
-  (the same node, `100.72.42.100`) and the nftables rules. usb0 stays the server's `172.16.42.1` with DHCP for the PC.
+  (the same node, `$HANOIP_TAILNET_IP`) and the nftables rules. usb0 stays the server's `172.16.42.1` with DHCP for the PC.
 - **Clock:** the PMIC RTC does not keep the time (it reads 1974), so `swclock` replaces `hwclock`, and a NetworkManager
   dispatcher script restarts chrony when a connection comes up.
 - **Charge limit:** `hanoip-ml-charge` switches the kernel's opt-in charging (`/sys/kernel/debug/hanoip-charge`, `kernel/mainline/patches`) on

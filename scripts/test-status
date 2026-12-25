@@ -112,7 +112,7 @@ echo "status: all checks pass"
 
 # A resolv.conf that points at Tailscale's MagicDNS is the start of the DNS loop (docs/HOMELAB.md): warn in an 11th line.
 # A normal one adds nothing, so the ten lines -h describes stay ten.
-printf 'nameserver 192.168.10.1\n' > "$dir/resolv.conf"
+printf 'nameserver 192.0.2.1\n' > "$dir/resolv.conf"
 expect "no warning with the router's DNS" "$(HANOIP_RESOLV_CONF=$dir/resolv.conf sh "$script" | wc -l)" "10"
 printf 'nameserver 100.100.100.100\n' > "$dir/resolv.conf"
 w=$(HANOIP_RESOLV_CONF=$dir/resolv.conf sh "$script")

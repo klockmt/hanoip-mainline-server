@@ -9,8 +9,9 @@ if [ -n "${DRY_RUN:-}" ]; then
 	echo "+ hanoip-ssh 'sudo mkdir -p /lib/firmware/wlan/qca_cld && sudo tee /lib/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini' < $HANOIP_COLLECTION_DIR/firmware/vendor/etc/wifi/WCNSS_qcom_cfg.ini"
 	exit 0
 fi
-cd "$img"
-files=$(ls | grep -E '^(modem\.(mdt|b[0-9]+)|wlanmdsp\.mbn|.*\.jsn|mcfg_(hw|sw)\.mbn|mbn_(hw|sw)\.(dig|txt)|qdsp6m\.qdb|regdb\.bin|bdwlan.*|ipa_fws\..*|adsp\..*|cdsp\..*)$')
-tar -cf - $files | pv -L 1m | "$(dirname "$0")/hanoip-ssh" 'sudo tar -xf - -C /lib/firmware'
+# Plain names only: the collection came from a phone, and a name like --checkpoint-action=... would be an option to tar.
+files=$(ls "$img" | grep -E '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' | grep -E '^(modem\.(mdt|b[0-9]+)|wlanmdsp\.mbn|.*\.jsn|mcfg_(hw|sw)\.mbn|mbn_(hw|sw)\.(dig|txt)|qdsp6m\.qdb|regdb\.bin|bdwlan.*|ipa_fws\..*|adsp\..*|cdsp\..*)$' || true)
+[ -n "$files" ] || { echo "no firmware in $img" >&2; exit 1; }
+tar -C "$img" -cf - -- $files | pv -L 1m | "$(dirname "$0")/hanoip-ssh" 'sudo tar -xf - -C /lib/firmware'
 "$(dirname "$0")/hanoip-ssh" 'sudo mkdir -p /lib/firmware/wlan/qca_cld && sudo tee /lib/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini >/dev/null' \
 	< "$HANOIP_COLLECTION_DIR/firmware/vendor/etc/wifi/WCNSS_qcom_cfg.ini" # small: one config file

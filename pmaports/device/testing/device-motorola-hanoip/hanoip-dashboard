@@ -39,7 +39,7 @@ WALL = time.time
 # The sampler: one step every SAMPLE_S (NIC ring, energy, above-limit time); the daily files at most every PERSIST_S;
 # a gap longer than GAP_S between two steps is not integrated; the NIC ring keeps RING_S seconds.
 SAMPLE_S, PERSIST_S, GAP_S, RING_S = 10, 60, 30, 360
-ADGUARD_URL = "http://127.0.0.1:3000/control/stats"  # AdGuard Home's API on this host (loopback, read-only)
+ADGUARD_URL = "http://127.0.0.1:880/control/stats"  # AdGuard Home's API on this host (loopback, read-only)
 DNS_PROBE = "kernel.org"  # the public name the DNS probe resolves (HANOIP_DNS_PROBE overrides it); one lookup per slow cycle
 
 
@@ -152,8 +152,8 @@ def boot_slot():
 
 @safe
 def slot_successful():
-    # hanoip-health logs its result once per boot; the last one of this boot is the answer.
-    out = run("journalctl", "-b", "-t", "hanoip-health", "-o", "cat", "--no-pager")
+    # hanoip-health logs its result once per boot; the last one of this boot is the answer. Root's only: anyone may log with that tag.
+    out = run("journalctl", "-b", "_UID=0", "-t", "hanoip-health", "-o", "cat", "--no-pager")
     if out is None:
         return None
     for line in reversed(out.splitlines()):
@@ -196,23 +196,6 @@ ETH = "eth0"
 
 # The Ethernet device of hanoip-ethernet-wifi. That script reads it from HANOIP_WIFI_DEV; here that name is the Wi-Fi device.
 ETH = "eth0"
-
-
-@safe
-def ethernet_up():
-    """The rule of hanoip-ethernet-wifi's ready(): carrier, a global IPv4 address and a default route, all on eth0.
-    False when a part is missing; None when the answer cannot be read."""
-    if not os.path.isdir(f"{SYS}/class/net"):
-        return None
-    if (text(f"{SYS}/class/net/{ETH}/carrier") or "").strip() != "1":
-        return False
-    addr = run("ip", "-4", "-o", "addr", "show", "dev", ETH, "scope", "global")
-    if addr is None:
-        return None
-    if "inet " not in addr:
-        return False
-    route = run("ip", "-4", "route", "show", "default", "dev", ETH)
-    return None if route is None else bool(route.strip())
 
 
 @safe
@@ -930,8 +913,18 @@ def document():
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "hanoip-dashboard"
     sys_version = ""
+    timeout = 10  # a connection that says nothing goes
+
+    def named_here(self):
+        """False for a host name on the internet: a web page could point its own name at this address and read the answers (DNS
+        rebinding). The address itself, a name with no dot and a tailnet name cannot be anyone else's."""
+        host = self.headers.get("Host", "").rsplit(":", 1)[0].lower().rstrip(".")
+        return host == self.server.server_address[0] or "." not in host or host.endswith(".ts.net")
 
     def do_GET(self):
+        if not self.named_here():
+            self._send(403, "text/plain", b"open this page by its tailnet address or name\n")
+            return
         if self.path == "/api/status":
             self._send(200, "application/json", document())
             return
@@ -958,6 +951,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Server(http.server.ThreadingHTTPServer):
+    """At most CONNECTIONS at a time: each one costs a thread and a descriptor."""
+    CONNECTIONS = 32
+
+    def __init__(self, *args):
+        self.free = threading.BoundedSemaphore(self.CONNECTIONS)
+        super().__init__(*args)
+
+    def process_request(self, request, client_address):
+        if self.free.acquire(blocking=False):
+            super().process_request(request, client_address)
+        else:
+            self.shutdown_request(request)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.free.release()
+
+
 def tailscale_ip():
     out = (run("tailscale", "ip", "-4") or "").split()
     try:
@@ -978,7 +992,7 @@ def main(argv):
         print("hanoip-dashboard: no Tailscale IPv4 address yet, not serving", file=sys.stderr)
         return 1
     port = int(os.environ.get("HANOIP_DASHBOARD_PORT", "8080"))
-    server = http.server.ThreadingHTTPServer((bind, port), Handler)
+    server = Server((bind, port), Handler)
     threading.Thread(target=sampler_loop, name="sampler", daemon=True).start()  # serve mode only; --data starts none
     print(f"hanoip-dashboard: listening on {bind}:{port}", file=sys.stderr, flush=True)
     server.serve_forever()

@@ -9,6 +9,9 @@ ExecStart=/usr/bin/hanoip-dashboard
 # Not root: a dynamic user. It reads the journal through the groups that may (journalctl -b, the hanoip-health lines).
 # The tailscale socket is open to every local user, so `tailscale` works without root.
 DynamicUser=yes
+# The login of AdGuard's API (/etc/credstore/adguard-auth, from scripts/adguard-install). Without the file the unit still starts:
+# LoadCredential= would fail, and systemd refuses an empty SetCredential= as its default.
+ImportCredential=adguard-auth
 SupplementaryGroups=systemd-journal adm
 # /var/lib/hanoip-dashboard: the sampler's daily files (HANOIP_DASHBOARD_STATE); the only writable place under ProtectSystem=strict.
 StateDirectory=hanoip-dashboard

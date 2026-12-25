@@ -22,6 +22,11 @@ case $last in *drop*) ;; *) fail "the last port 22 rule must drop everything els
 # Anything that accepts port 22 from every interface must come after the drop, never before it.
 if grep -v '^[[:space:]]*#' "$rule" | grep 'tcp dport 22' | grep -v iifname | grep -q accept; then fail "an accept without iifname opens port 22 to all"; fi
 
+# One address cannot fill sshd's logins and lock the owner out.
+for l in 'PerSourceMaxStartups 4' 'LoginGraceTime 30' 'PasswordAuthentication no' 'PermitRootLogin no'; do
+	grep -qx "$l" "$pkg/hanoip-sshd.conf" || fail "hanoip-sshd.conf lost '$l'"
+done
+
 # Tailscale's own file: UDP 41641 (direct connections) only on the local interfaces, never everywhere.
 ts=$pkg/hanoip-tailscale.nft
 if [ ! -f "$ts" ]; then fail "$ts is missing"; else
@@ -59,6 +64,14 @@ if [ -f "$ts" ]; then
 			fail "$h does not remove the hand-made 53_hanoip-tailscale-forward.nft"
 	done
 fi
+
+# From the LAN into the tailnet only replies pass.
+grep -v '^[[:space:]]*#' "$ts" | grep 'oifname "tailscale0"' | grep -qv 'ct state established,related accept' && fail "a LAN device can open a connection into the tailnet through the phone"
+grep -v '^[[:space:]]*#' "$ts" | grep -q 'iifname "eth\*" oifname "tailscale0" ct state' || fail "the replies from the LAN are not accepted"
+# The tailnet-only pages: refused over USB, in the file that loads before pmOS's 51_usb_inet.nft, which accepts everything.
+for port in 3000 8080 8470; do
+	grep -q "iifname \"usb\*\" tcp dport $port drop" "$rule" || fail "a computer on the USB cable reaches the tailnet-only port $port"
+done
 
 # tailscaled must start after nftables: nftables.service reloads /etc/nftables.nft, which starts with "flush ruleset",
 # and that wipes the chains Tailscale adds (ts-forward). A tailscaled started before the reload has none of them.

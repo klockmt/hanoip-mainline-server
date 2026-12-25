@@ -25,7 +25,21 @@ check_usr() { # the /usr and its verity of this image, by the partition UUIDs it
 	done
 }
 
+# Root writes what DIR holds, so nobody else may be able to change it or swap a folder above it: each one belongs to root or
+# to who called sudo, and only one above it may be writable by others, when it is sticky (/tmp).
+check_private() {
+	at=$(realpath "$dir")
+	while :; do
+		owner=$(stat -c %u "$at") mode=$(stat -c %a "$at")
+		case $owner in 0 | "${SUDO_UID:-0}" | "$(id -u)") ;; *) die "$at belongs to user $owner: expected root or the user who runs this" ;; esac
+		[ $((0$mode & 022)) -eq 0 ] || { [ $((0$mode & 01000)) -ne 0 ] && [ "$at" != "$(realpath "$dir")" ]; } || die "$at has mode $mode: other users can write there"
+		[ "$at" != / ] || break
+		at=$(dirname "$at")
+	done
+}
+
 check_image() {
+	check_private
 	[ -f "$dir/SHA256SUMS" ] || die "no SHA256SUMS in $dir"
 	for p in boot vendor_boot dtbo; do
 		grep -q " $p\.img\$" "$dir/SHA256SUMS" || die "$p.img is not in $dir/SHA256SUMS"

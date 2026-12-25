@@ -1,0 +1,72 @@
+#!/bin/sh
+# Prepares the sources of the edgegauge package from a checkout of edgegauge (a private repository): builds the release
+# of the commit the APKBUILD pins, in a clone of its own, and puts the binary and the files beside the APKBUILD once
+# they match its sha512sums. The checkout is only read.
+# Usage: scripts/edgegauge-source <edgegauge checkout>
+#   UPDATE=1 EDGEGAUGE_COMMIT=<rev>  pins another commit: writes _commit, _rustc, pkgver, pkgrel and the sums
+#   EDGEGAUGE_BUILD_DIR              where the clone and the build go (default $HANOIP_SRC_DIR/edgegauge-build)
+#   DRY_RUN=1                        only says what it would do
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+pkg=${EDGEGAUGE_PACKAGE_DIR:-$root/pmaports/device/testing/edgegauge}
+apk=$pkg/APKBUILD
+die() { echo "edgegauge-source: $*" >&2; exit 1; }
+
+[ $# -eq 1 ] || die "usage: scripts/edgegauge-source <edgegauge checkout>"
+checkout=$(cd "$1" 2>/dev/null && pwd) || die "$1: no such directory; expected a checkout of edgegauge"
+git -C "$checkout" rev-parse --git-dir >/dev/null 2>&1 || die "$checkout: expected a git checkout of edgegauge"
+rev=$(sed -n 's/^_commit="\(.*\)"$/\1/p' "$apk")
+[ -z "${EDGEGAUGE_COMMIT:-}" ] || [ -n "${UPDATE:-}" ] || die "EDGEGAUGE_COMMIT pins another commit: add UPDATE=1"
+rev=${EDGEGAUGE_COMMIT:-$rev}
+commit=$(git -C "$checkout" rev-parse --verify -q "$rev^{commit}") || die "$checkout has no commit $rev; fetch it there first"
+work=${EDGEGAUGE_BUILD_DIR:-}
+if [ -z "$work" ]; then
+	. "$root/scripts/env.sh"
+	[ -n "${HANOIP_SRC_DIR:-}" ] || die "HANOIP_SRC_DIR is empty in .env; set it or EDGEGAUGE_BUILD_DIR"
+	work=$HANOIP_SRC_DIR/edgegauge-build
+fi
+if [ -n "${DRY_RUN:-}" ]; then
+	echo "+ build $commit of $checkout in $work and put its files in $pkg${UPDATE:+, pinning them in the APKBUILD}"
+	exit 0
+fi
+
+mkdir -p "$work"
+src=$(mktemp -d "$work/src.XXXXXX")
+stage=$(mktemp -d "$work/stage.XXXXXX")
+trap 'rm -rf "$src" "$stage"' EXIT
+git clone -q --no-checkout --no-hardlinks "$checkout" "$src"
+git -C "$src" checkout -q --detach "$commit"
+(cd "$src" && CARGO_TARGET_DIR="$work/target" scripts/build-release) || die "scripts/build-release failed"
+cp "$work/target/aarch64-unknown-linux-musl/release/edgegauge" "$stage/edgegauge"
+cp "$src/packaging/edgegauge.service" "$stage/edgegauge.service"
+cp "$src/packaging/sysusers.d/edgegauge.conf" "$stage/edgegauge.sysusers"
+cp "$src/packaging/tmpfiles.d/edgegauge.conf" "$stage/edgegauge.tmpfiles"
+cp "$src/config/phone.toml" "$stage/edgegauge.toml"
+
+rustc=$(rustc --version | awk '{ print $2 }')
+if [ -n "${UPDATE:-}" ]; then
+	version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$src/Cargo.toml" | head -1)
+	date=$(git -C "$src" log -1 --format=%cd --date=format:%Y%m%d)
+	pkgver=${version}_git$date pkgrel=0
+	# The same day again: only another pkgrel tells the new apk from the one already built.
+	if grep -qx "pkgver=$pkgver" "$apk"; then pkgrel=$(($(sed -n 's/^pkgrel=//p' "$apk") + 1)); fi
+	cp "$stage"/* "$pkg/"
+	sed -i -e "s/^_commit=.*/_commit=\"$commit\"/" -e "s/^_rustc=.*/_rustc=\"$rustc\"/" \
+		-e "s/^pkgver=.*/pkgver=$pkgver/" -e "s/^pkgrel=.*/pkgrel=$pkgrel/" "$apk"
+	for f in "$pkg"/edgegauge "$pkg"/edgegauge.*; do
+		sum=$(sha512sum "$f" | cut -d' ' -f1)
+		sed -i "s/^[0-9a-f]\{128\}  ${f##*/}\$/$sum  ${f##*/}/" "$apk"
+	done
+else
+	bad=
+	for f in "$stage"/*; do
+		sum=$(sha512sum "$f" | cut -d' ' -f1)
+		grep -qx "$sum  ${f##*/}" "$apk" || bad="$bad ${f##*/}"
+	done
+	pinned=$(sed -n 's/^_rustc="\(.*\)"$/\1/p' "$apk")
+	[ -z "$bad" ] || die "not the files the APKBUILD pins:$bad (built with rustc $rustc, pinned with $pinned); \
+nothing was copied. UPDATE=1 pins these instead"
+	cp "$stage"/* "$pkg/"
+fi
+echo "edgegauge-source: $commit is ready in $pkg"
+echo "Next: scripts/setup-pmaports && scripts/pmb build --force edgegauge"

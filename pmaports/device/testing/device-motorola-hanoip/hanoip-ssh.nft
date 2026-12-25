@@ -1,10 +1,15 @@
 # SSH only over USB (the authorized computer) and the tailnet. pmOS's 50_sshd.nft accepts port 22 from every
 # interface, Ethernet and Wi-Fi included; this file loads first (02_), so the drop below wins over that accept.
 # Sessions already open are untouched (the ct state established rule comes before every file in nftables.d).
+# The AdGuard admin page (3000), the dashboard (8080) and edgegauge (8470) listen on the tailnet address, which a computer on the cable can reach
+# with a route; pmOS's 51_usb_inet.nft would accept that.
 table inet filter {
 	chain input {
 		iifname "usb*" tcp dport 22 accept comment "SSH over USB"
 		iifname "tailscale0" tcp dport 22 accept comment "SSH over the tailnet"
 		tcp dport 22 drop comment "SSH from any other interface"
+		iifname "usb*" tcp dport 3000 drop comment "AdGuard admin page: tailnet only"
+		iifname "usb*" tcp dport 8080 drop comment "Dashboard: tailnet only"
+		iifname "usb*" tcp dport 8470 drop comment "edgegauge: tailnet only"
 	}
 }

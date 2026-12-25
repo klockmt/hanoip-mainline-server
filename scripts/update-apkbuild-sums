@@ -14,7 +14,8 @@ for apk in pmaports/device/*/*/APKBUILD; do
 		[0-9a-f]*"  "*)
 			hash=${line%%  *}
 			name=${line#*  }
-			if [ ${#hash} -eq 128 ] && [ -f "$d/$name" ]; then line="$(sha512sum "$d/$name" | cut -d' ' -f1)  $name"; fi ;;
+			# A private source (its package's .gitignore) is pinned by the script that puts it there, not rewritten here.
+			if [ ${#hash} -eq 128 ] && [ -f "$d/$name" ] && ! git check-ignore -q "$d/$name"; then line="$(sha512sum "$d/$name" | cut -d' ' -f1)  $name"; fi ;;
 		esac
 		printf '%s\n' "$line" >> "$tmp"
 	done < "$apk"

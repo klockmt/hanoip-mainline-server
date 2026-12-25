@@ -8,6 +8,7 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 k=${HANOIP_MAINLINE_DIR:-$HANOIP_SRC_DIR/hanoip-mainline-7.3}
+TARBALL=87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953 # sha256 of linux-7.3.tar.xz, checked before git runs in it
 BASE_TREE=30fd2ef82912c26cf3a58ad0ba6afc375fa851ac # git tree of tag v7.3
 TREE=81dacd709383ea48976ad41ed718496769939880      # v7.3 + kernel/mainline/patches (200): 0196-0200 not booted together yet; 195 booted (images 26111302 and 26111303)
 KORG=https://cdn.kernel.org/pub/linux/kernel/v7.x
@@ -21,8 +22,7 @@ MAKE="make -C $k/linux O=$k/obj ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch6
 mkdir -p "$k/dl"
 cd "$k/dl"
 [ -s linux-7.3.tar.xz ] || curl -fL --retry 3 -o linux-7.3.tar.xz "$KORG/linux-7.3.tar.xz"
-[ -s sha256sums.asc ] || curl -fL --retry 3 -o sha256sums.asc "$KORG/sha256sums.asc"
-grep ' linux-7\.3\.tar\.xz$' sha256sums.asc | sha256sum -c -
+echo "$TARBALL  linux-7.3.tar.xz" | sha256sum -c -
 
 [ "$(ls "$ml"/patches/*.patch | wc -l)" -eq 200 ] || { echo "expected 200 patches in $ml/patches" >&2; exit 1; }
 

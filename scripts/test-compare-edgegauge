@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Checks scripts/compare-edgegauge with made-up answers of the dashboard and of edgegauge, read through file:// URLs."""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+SCRIPT = str(pathlib.Path(__file__).resolve().parent / "compare-edgegauge")
+GIB = 2 ** 30
+
+
+def old_answer() -> dict:
+    return {"at": 1798190000, "slow_at": 1798189999, "status_text": "made up", "metrics": {
+        "cpu": {"used_pct": 6, "mhz_min": 600, "mhz_max": 1800, "temp_c": 39.0},
+        "gpu": {"used_pct": None, "mhz": 0, "temp_c": 37.0, "on": False}, "ram_temp_c": 36.5,
+        "rom": {"used_pct": 1, "used_gb": 0.4, "total_gb": 94.1, "temp_c": 33.0},
+        "battery": {"pct": 82, "volts": 4.21, "cycles": 116, "temp_c": 29.0, "watts": 0.0, "charging": False,
+                    "bypass": True, "cycles_daily": [{"day": "2026-12-25", "cycles": 116}], "soh_pct": 100.0,
+                    "charge_limit_pct": 80, "above_limit": False, "above_limit_s_today": 0},
+        "power": {"watts": 1.6, "source": "cable", "input_v": 5.0, "input_a": 0.32, "usb_type": "SDP", "pd_mode": "x",
+                  "energy_today_wh": 11.0},
+        "body_temp_c": 33.0, "net": {"iface": "eth0", "rx_kbit": 80, "tx_kbit": 40}, "ping": {"gateway_ms": 1.0}},
+        "system": {"reboots": 3, "time": {"offset_ms": None, "ntp_sync": True}, "uptime_s": 25000, "oom_kills": 0,
+                   "ram": {"used_pct": 23, "used_gb": 0.8, "total_gb": 3.46}, "zram": {"size_gb": 5.19, "used_gb": 0.0},
+                   "pressure": {}, "load": {"avg_1": 0.3, "cores": 2, "per_core_1": 0.15}, "tainted": {},
+                   "inodes_used_pct": 1, "cooling": {}},
+        "boot": {"slot": "a", "mode": "direct", "slot_successful": True, "rollback": {}},
+        "storage": {"backup": {}, "flash": {}}, "network": {"wifi": {}, "errors": {}},
+        "services": {"sshd": "active", "bot": "active", "containers": None, "failed": {"count": 0, "names": []},
+                     "adguard": {}, "bot_heartbeat": {}},
+        "watchdog": {"last_feed_s_ago": 4, "resets": None},
+        "version": {"kernel": "7.3.0-made-up", "pkgrel": "98", "image": "x", "sysupdate": {}}}
+
+
+def plugin_item(name: str, value: object) -> dict:
+    kind = "boolean" if isinstance(value, bool) else "text" if isinstance(value, str) else "number"
+    shown = {"en": value, "pt-BR": value} if kind == "text" else value
+    return {"id": name, "value": None if value is None else {"type": kind, kind: shown}}
+
+
+def new_answer() -> dict:
+    items = {"battery_percent": 82, "charge_limit": 80, "charging": False, "power": 1.6, "voltage": 4.21,
+             "temperature": 29.0, "cycles": 116, "boot_slot": "a", "slot_marked_good": True, "watchdog_active": True,
+             "watchdog_resets": 0, "energy_today": 11.0, "above_limit_today": 0}
+    return {"time": {"unix_s": 1798190002, "clock_synchronised": True},
+            "machine": {"uptime_s": 25002, "kernel": "7.3.0-made-up"},
+            "cpu": {"usage_pct": 6, "temperature_c": 39.5, "load_1m": 0.3,
+                    "cores": [{"frequency_mhz": 600}, {"frequency_mhz": 1800}]},
+            "memory": {"total_bytes": int(3.46 * GIB), "used_bytes": int(0.8 * GIB),
+                       "swap_total_bytes": int(5.19 * GIB), "swap_used_bytes": 0},
+            "disks": [{"mount": "/", "total_bytes": int(94.1 * GIB), "used_bytes": int(0.4 * GIB), "used_pct": 0.45}],
+            "network": [{"name": "eth0", "rx_bytes_per_s": 10000, "tx_bytes_per_s": 5000}],
+            "temperatures": [{"name": n, "temperature_c": t} for n, t in (
+                ("gpuss0-thermal", 37.0), ("gpuss1-thermal", 36.0), ("ddr-thermal", 36.5), ("nvm-therm-adc", 33.0),
+                ("quiet_therm", 33.0))],
+            "failed_services": [], "plugins": [{"id": "phone", "items": [plugin_item(k, v) for k, v in items.items()]}]}
+
+
+class Run:
+    """One comparison run: its two answers, which a test changes, and its state file."""
+
+    def __init__(self, folder: str) -> None:
+        self.folder = pathlib.Path(folder)
+        self.old, self.new = old_answer(), new_answer()
+        self.state = self.folder / "state.json"
+
+    def take(self, count: int, **env: str) -> subprocess.CompletedProcess:
+        for name, doc in (("old", self.old), ("new", self.new)):
+            (self.folder / f"{name}.json").write_text(json.dumps(doc))
+        urls = [(self.folder / f"{n}.json").as_uri() for n in ("old", "new")]
+        command = [sys.executable, "-I", SCRIPT, "--old", urls[0], "--new", urls[1], "--state", str(self.state),
+                   "--interval", "0", "--count", str(count)]
+        return subprocess.run(command, capture_output=True, text=True, env={**os.environ, "DRY_RUN": "", **env})
+
+    def next_day(self, count: int = 1) -> subprocess.CompletedProcess:
+        """A midnight: both days' sums start again, then `count` samples."""
+        self.old["metrics"]["power"]["energy_today_wh"] = 0.1
+        self.item("energy_today", 0.1)
+        return self.take(count)
+
+    def item(self, name: str, value: object) -> None:
+        items = self.new["plugins"][0]["items"]
+        self.new["plugins"][0]["items"] = [plugin_item(name, value) if i["id"] == name else i for i in items]
+
+
+def said(output: str, figure: str) -> str:
+    """The verdict of one figure in a report."""
+    return next(line.split(f" {figure}:")[0].strip() for line in output.splitlines() if f" {figure}:" in line)
+
+
+def check_matching_run(run: Run) -> None:
+    first = run.take(30)
+    assert first.returncode == 1 and said(first.stdout, "metrics.power.energy_today_wh") == "not compared", first.stdout
+    done = run.next_day(30)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.startswith("60 samples, 0 without both answers"), "the second run did not go on from the first"
+    assert said(done.stdout, "metrics.power.energy_today_wh") == "matches", done.stdout
+    assert "No counterpart in edgegauge: " in done.stdout and "services.adguard" in done.stdout
+
+
+def check_differences(run: Run) -> None:
+    run.take(100)
+    run.item("cycles", 117)
+    one = run.take(1)
+    assert said(one.stdout, "metrics.battery.cycles") == "matches", "a moment's difference is not one"
+    many = run.take(3)
+    assert many.returncode == 1 and said(many.stdout, "metrics.battery.cycles") == "DIFFERS", many.stdout
+    assert "old 116, new 117" in many.stdout, "no example of the difference"
+    run.item("voltage", None)
+    assert said(run.take(3).stdout, "metrics.battery.volts") == "DIFFERS", "a figure one side cannot read matched"
+
+
+def check_noisy_figures(run: Run) -> None:
+    for watts in (0.6, 2.6, 0.6, 2.6) * 3:  # each sample far off, the mean the same
+        run.item("power", watts)
+        out = run.take(1).stdout
+    assert said(out, "metrics.power.watts") == "matches", out
+    run.item("power", 3.6)
+    assert said(run.take(12).stdout, "metrics.power.watts") == "DIFFERS", "a mean that is off matched"
+
+
+def check_state_and_dry_run(run: Run) -> None:
+    dry = run.take(1, DRY_RUN="1")
+    assert "DRY_RUN" in dry.stdout and not run.state.exists(), "DRY_RUN wrote the state"
+    run.item("cycles", 1)
+    run.take(20)
+    small = run.state.stat().st_size
+    run.take(200)
+    assert run.state.stat().st_size < small + 300, "the state file grows with the run"
+    run.old["metrics"]["new_figure"] = 1
+    assert "NOT MAPPED   metrics.new_figure" in run.take(1).stdout, "an unknown figure of the dashboard went unseen"
+
+
+def check_no_answer(run: Run) -> None:
+    run.take(1)
+    gone = (run.folder / "gone.json").as_uri()
+    command = [sys.executable, "-I", SCRIPT, "--old", (run.folder / "old.json").as_uri(), "--new", gone,
+               "--state", str(run.state), "--interval", "0", "--count", "2"]
+    out = subprocess.run(command, capture_output=True, text=True)
+    assert "1 samples, 2 without both answers" in out.stdout and "no answer" in out.stderr, out.stdout + out.stderr
+
+
+def main() -> None:
+    for check in (check_matching_run, check_differences, check_noisy_figures, check_state_and_dry_run, check_no_answer):
+        with tempfile.TemporaryDirectory() as folder:
+            check(Run(folder))
+    print("compare-edgegauge: all checks pass")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Compares filesystems (and mount options) on the phone's UFS by measurement (issue #33). Everything happens inside
-# files in the root's /var/tmp/fsbench, on loop devices: no partition and not userdata is written.
+# files in the root's /var/lib/hanoip-fsbench, on loop devices: no partition and not userdata is written.
 # usage: bench-fs-ufs push                 send fio and the device scripts
 #        bench-fs-ufs run ARM...           start the runs as a systemd unit on the phone (survives the ssh session)
 #        bench-fs-ufs status               is it running, and the last lines of its log
@@ -18,7 +18,7 @@
 set -eu
 here=$(dirname "$0")
 . "$here/env.sh"
-dir=/var/tmp/fsbench
+dir=/var/lib/hanoip-fsbench # root runs the scripts pushed here, so not /var/tmp, where anyone can own the name first
 dev="sh $dir/bench-fs-ufs-device"
 reps=${BENCH_REPS:-5}; size=${BENCH_SIZE_MIB:-256}; rt=${BENCH_RUNTIME_S:-20}
 run() { if [ -n "${DRY_RUN:-}" ]; then printf '+ %s\n' "$*"; else "$@"; fi; }
@@ -30,7 +30,7 @@ push_file() { # push_file LOCAL REMOTE MODE
 push() {
 	[ -n "${HANOIP_FIO_BIN:-}" ] || { echo "HANOIP_FIO_BIN is not set in .env (a static aarch64 fio)" >&2; exit 1; }
 	[ -n "${DRY_RUN:-}" ] || [ -x "$HANOIP_FIO_BIN" ] || { echo "HANOIP_FIO_BIN='$HANOIP_FIO_BIN' is not an executable file" >&2; exit 1; }
-	run "$here/hanoip-ssh" "mkdir -p $dir"
+	run "$here/hanoip-sudo" "install -d -o $HANOIP_USER -m 755 $dir"
 	push_file "$HANOIP_FIO_BIN" "$dir/fio" 755
 	for f in bench-fs-ufs-device bench-fs-ufs-small bench-fs-ufs-age bench-fs-ufs-crash bench-fs-ufs-dns; do
 		push_file "$here/$f" "$dir/$f" 755

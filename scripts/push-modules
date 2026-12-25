@@ -10,8 +10,8 @@ dir=$(dirname "$0")
 stage=$KERNEL_DOWNSTREAM_DIR/.output/modules-staging
 if [ -n "${DRY_RUN:-}" ]; then
 	echo "+ check that $stage/lib/modules/<release> is the release the phone runs (uname -r)"
-	echo "+ tar lib/modules from $stage | pv -L 1m | hanoip-ssh 'cat > /tmp/modules.tar'"
-	echo "+ hanoip-sudo 'tar -xf /tmp/modules.tar -C / && rm -f /tmp/modules.tar'"
+	echo "+ tar lib/modules from $stage | pv -L 1m | hanoip-ssh 'cat > STAGE/modules.tar' (a private folder in the login user's home)"
+	echo "+ hanoip-sudo 'tar -xf STAGE/modules.tar -C /'"
 	exit 0
 fi
 [ -d "$stage/lib/modules" ] || { echo "No module tree at $stage (run scripts/build-kernel)." >&2; exit 1; }
@@ -20,6 +20,8 @@ have=$(ls "$stage/lib/modules")
 [ "$(echo "$have" | wc -l)" -eq 1 ] || { echo "Expected one release in $stage/lib/modules, found: $have" >&2; exit 1; }
 running=$("$dir/hanoip-ssh" 'uname -r')
 [ "$have" = "$running" ] || { echo "The tree is for $have, the phone runs $running. Flash the matching kernel first." >&2; exit 1; }
-tar -C "$stage" -cf - lib/modules | pv -L 1m | "$dir/hanoip-ssh" 'cat > /tmp/modules.tar'
-"$dir/hanoip-sudo" 'tar -xf /tmp/modules.tar -C / && rm -f /tmp/modules.tar'
+there=$(stage_dir)
+trap '"$dir/hanoip-ssh" "rm -rf $there"' EXIT
+tar -C "$stage" -cf - lib/modules | pv -L 1m | "$dir/hanoip-ssh" "cat > $there/modules.tar"
+"$dir/hanoip-sudo" "tar -xf $there/modules.tar -C /"
 echo "Installed /lib/modules/$have on the phone."

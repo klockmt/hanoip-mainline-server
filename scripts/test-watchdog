@@ -62,8 +62,12 @@ run 10
 [ "$(fed)" = 10 ] || fail "past MAX it must keep feeding: fed $(fed)"
 grep -q 'not resetting again' "$dir/alerts" || fail "the stop was not told"
 
-# a healthy spell of 2 checks clears the count
+# a healthy spell of 2 checks clears the count, but only once the last reset is a day old: a neighbour who silences the
+# gateway again and again must not get more than MAX reboots a day
 rm -f "$dir/gw-down"
+run 60 HANOIP_WATCHDOG_INTERVAL=0.05 HANOIP_WATCHDOG_HEALTHY=2
+[ "$(count)" = 2 ] || fail "a healthy spell on the day of the reset cleared the count: $(count), expected 2"
+touch -d '25 hours ago' "$dir/state/count"
 run 60 HANOIP_WATCHDOG_INTERVAL=0.05 HANOIP_WATCHDOG_HEALTHY=2
 [ "$(count)" = 0 ] || fail "count after a healthy spell: $(count), expected 0"
 

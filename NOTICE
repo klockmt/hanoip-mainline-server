@@ -11,6 +11,9 @@ the Linux kernel and are therefore GPL-2.0-only. The packaging files (APKBUILD,
 deviceinfo), the scripts and the documentation are distributed under the same
 license for simplicity.
 
+The exception is pmaports/device/testing/edgegauge: it packages edgegauge, another
+project under AGPL-3.0-or-later, whose files are not part of this repository.
+
 This repository does not contain proprietary firmware, device identifiers or
 partition dumps. Those come from your own device; see README.md.
 

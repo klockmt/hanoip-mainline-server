@@ -19,8 +19,8 @@ cat > "$bin/ip" <<EOF2
 echo "ip \$*" >> "$calls"
 case "\$*" in
 "-4 -o addr show dev usb0") [ -z "\${FAKE_USB:-}" ] || echo "5: usb0    inet 172.16.42.1/24 scope global usb0" ;;
-"-4 -o addr show dev wlan0") [ -z "\${FAKE_WLAN:-}" ] || echo "3: wlan0    inet 192.168.0.9/24 scope global wlan0" ;;
-"-4 -o addr show dev eth0") [ -z "\${FAKE_ETH:-}" ] || echo "4: eth0    inet 192.168.1.20/24 scope global eth0" ;;
+"-4 -o addr show dev wlan0") [ -z "\${FAKE_WLAN:-}" ] || echo "3: wlan0    inet 192.0.2.9/24 scope global wlan0" ;;
+"-4 -o addr show dev eth0") [ -z "\${FAKE_ETH:-}" ] || echo "4: eth0    inet 192.0.2.20/24 scope global eth0" ;;
 esac
 exit 0
 EOF2
@@ -207,6 +207,18 @@ printf '#!/bin/sh\necho "hanoip-slot $*" >> "%s"\n' "$calls" > "$bin/hanoip-slot
 FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
 grep -qx 'hanoip-slot good a' "$calls" && ! grep -q '^qbootctl' "$calls" || fail "the running slot was marked successful, so the ABL would never give it up"
 rm "$bin/hanoip-slot"
+# edgegauge's plugin cannot read the journal: the result of the marking is also a file under /run that anyone may read.
+export HANOIP_SLOT_MARK="$tmp/slot-good"
+FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
+[ "$(cat "$HANOIP_SLOT_MARK" 2>/dev/null)" = yes ] || fail "a marked slot was not published for the plugin"
+cp "$bin/qbootctl" "$tmp/qbootctl.ok"; printf '#!/bin/sh\nexit 1\n' > "$bin/qbootctl"
+FAKE_SLOT=_a FAKE_SSHD=1 FAKE_USB=1 health 20
+cp "$tmp/qbootctl.ok" "$bin/qbootctl"
+[ "$(cat "$HANOIP_SLOT_MARK" 2>/dev/null)" = no ] || fail "a slot that could not be marked was not published as such"
+rm -f "$HANOIP_SLOT_MARK"
+FAKE_SSHD= FAKE_USB=1 health 20
+[ ! -e "$HANOIP_SLOT_MARK" ] || fail "an unreachable phone published a marking it never made"
+unset HANOIP_SLOT_MARK
 # hanoip-slot-install records the slot it expects; the owner hears once when the ABL came up from the other one, and again at
 # the next boot only if the message did not go out.
 printf '#!/bin/sh\necho "alert $*" >> "%s"\n[ -z "${FAKE_OFFLINE:-}" ]\n' "$calls" > "$bin/fake-alert"; chmod +x "$bin/fake-alert"
@@ -506,4 +518,9 @@ grep -qx 'ExecStart=/usr/bin/hanoip-usb-recover watch' "$d/hanoip-usb-recover.se
 echo "$pk" | grep -qF 'ln -sf /dev/null "$pkgdir/etc/systemd/system/serial-getty@ttyMSM0.service"' ||
 	fail "package() does not mask serial-getty@ttyMSM0 (Duranium has no agetty, so the unit fails at every boot)"
 case $cmd in *console=ttyMSM0*) ;; *) fail "the kernel command line lost console=ttyMSM0" ;; esac
+# systemd's own parser reads every unit of the package: on 2026-12-24 a line it refused kept the dashboard down on the phone.
+if command -v systemd-analyze > /dev/null; then
+	refused=$(systemd-analyze verify --man=no $(grep -L 'D-BUS Service' "$d"/*.service) "$d"/*.timer "$d"/*.socket 2>&1 | grep -E '\.(service|timer|socket):[0-9]+:' || true)
+	[ -z "$refused" ] || { echo "$refused" >&2; fail "systemd refuses a line of a unit"; }
+fi
 echo "ok    test-duranium-boot"

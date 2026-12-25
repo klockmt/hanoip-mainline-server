@@ -1,0 +1,140 @@
+#!/bin/sh
+# Checks hanoip-edgegauge (the phone's plugin for edgegauge) without the phone: the unit tests in
+# hanoip-edgegauge-tests.rs (rustc --test), then the binary against a made-up /sys, /proc, /run and /var, with the
+# real scripts that hold the limits, in the clean environment the agent gives a plugin. The report is checked against
+# the edgegauge.plugin/v1 contract. With HANOIP_EDGEGAUGE_DIR set to a checkout of edgegauge, its own parser reads the
+# reports too (cargo, offline; the checkout is not written to).
+set -eu
+cd "$(dirname "$0")/.."
+d=pmaports/device/testing/device-motorola-hanoip
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+rustc --edition 2021 --test -o "$tmp/unit" "$d/hanoip-edgegauge.rs"
+"$tmp/unit" -q >/dev/null
+# The package's build has the source files of source= only: the plugin must compile without its test file.
+mkdir "$tmp/alone"; cp "$d/hanoip-edgegauge.rs" "$tmp/alone/"
+rustc --edition 2021 -o "$tmp/phone" "$tmp/alone/hanoip-edgegauge.rs"
+
+# What the plugin relies on in other files of the package.
+grep -q "gp('g.above', as, gt(600))" "$d/dashboard/index.html" || fail "the dashboard no longer warns at 600 s above the limit: ABOVE_LONG_S"
+grep -q "bp < 20" "$d/dashboard/index.html" || fail "the dashboard no longer warns under 20 %: BATTERY_LOW_PCT"
+grep -q ':-/run/hanoip-slot-good}' "$d/hanoip-health" || fail "hanoip-health publishes the slot mark elsewhere"
+grep -q ':-/run/hanoip-ml-charge.over}' "$d/hanoip-ml-charge" || fail "hanoip-ml-charge publishes the time above the limit elsewhere"
+for unit in hanoip-charge hanoip-watchdog; do [ -f "$d/$unit.service" ] || fail "$unit.service is gone"; done
+
+# The package builds it and ships it, in the mainline subpackage, as the agent wants a plugin: in plugins.d, mode 755.
+apk=$d/APKBUILD
+grep -qx '	hanoip-edgegauge.rs' "$apk" || fail "hanoip-edgegauge.rs is not in source="
+grep -q '^	rustc .* -o "$srcdir/hanoip-edgegauge" "$srcdir/hanoip-edgegauge.rs"$' "$apk" || fail "build() does not compile the plugin"
+grep -qF 'install -Dm755 "$srcdir/hanoip-edgegauge" "$pkgdir/usr/lib/edgegauge/plugins.d/phone"' "$apk" || fail "package() does not install the plugin, mode 755"
+sed -n '/^mainline()/,/^}/p' "$apk" | grep -qF 'usr/lib/edgegauge/plugins.d/phone' || fail "mainline() does not move the plugin"
+
+r=$tmp/root
+put() { mkdir -p "$r/$(dirname "$1")"; printf '%s\n' "$2" > "$r/$1"; }
+ps=sys/class/power_supply
+for f in capacity=82 'status=Not charging' current_now=0 voltage_now=4212528 temp=290 cycle_count=116; do
+	put "$ps/qcom_qg/${f%%=*}" "${f#*=}"
+done
+for f in online=1 current_now=315960 voltage_now=5019024; do put "$ps/hanoip-pm6150-monitor-charger/${f%%=*}" "${f#*=}"; done
+mkdir -p "$r/usr/bin" "$r/var/lib/hanoip/watchdog"
+for s in hanoip-ml-charge hanoip-thermal hanoip-health hanoip-watchdog; do cp "$d/$s" "$r/usr/bin/$s"; done
+put sys/fs/cgroup/system.slice/hanoip-charge.service/cgroup.procs 11
+put sys/fs/cgroup/system.slice/hanoip-watchdog.service/cgroup.procs 12
+put sys/class/watchdog/watchdog0/state active
+put proc/uptime '24169.93 190963.96'
+put proc/cmdline 'console=tty0 androidboot.slot_suffix=_a'
+put run/hanoip-slot-good yes
+
+run() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 HANOIP_ROOT="$1" "$tmp/phone" </dev/null > "$2" || fail "the plugin failed on $1"; }
+run "$r" "$tmp/healthy.json"
+put "$ps/qcom_qg/status" Charging; put run/hanoip-ml-charge.over 100; run "$r" "$tmp/above.json"
+rm "$r/$ps/qcom_qg/status"; run "$r" "$tmp/unknown.json"
+mkdir "$tmp/empty"; run "$tmp/empty" "$tmp/empty.json"
+
+python3 -I - "$tmp/healthy.json" "$tmp/empty.json" "$tmp/above.json" "$tmp/unknown.json" <<'PY' || fail "the report does not follow the contract"
+import json, re, sys
+
+UNITS = {"count", "pct", "bytes", "bytes_per_s", "s", "ms", "c", "mhz", "v", "a", "w", "wh"}
+
+def text(v):
+    assert set(v) == {"en", "pt-BR"} and all(isinstance(s, str) and s for s in v.values()), v
+
+def value(v):
+    if v is None:
+        return
+    key = v["type"]
+    assert set(v) == {"type", key} | ({"unit"} if key == "number" else set()), v
+    if key == "number":
+        assert type(v["number"]) in (int, float) and v["unit"] in UNITS, v
+    elif key == "boolean":
+        assert type(v["boolean"]) is bool, v
+    else:
+        assert key == "text", v
+        text(v["text"])
+
+def check(path):
+    raw = open(path, "rb").read()
+    assert len(raw) <= 65536, "over the agent's output limit"
+    doc = json.loads(raw)
+    assert set(doc) == {"schema", "id", "title", "items", "sums"} and doc["schema"] == "edgegauge.plugin/v1", set(doc)
+    assert re.fullmatch("[a-z0-9_-]{1,64}", doc["id"])
+    text(doc["title"])
+    ids = [i["id"] for i in doc["items"]] + [s["id"] for s in doc["sums"]]
+    assert len(ids) == len(set(ids)) and all(re.fullmatch("[a-z0-9_]{1,64}", i) for i in ids), ids
+    for item in doc["items"]:
+        assert set(item) == {"id", "label", "value", "state"} and item["state"] in ("ok", "attention", "problem"), item
+        text(item["label"])
+        value(item["value"])
+    items = {i["id"]: i["value"] for i in doc["items"]}
+    for s in doc["sums"]:
+        keys = {"daily_energy": ["power"], "daily_time_above": ["item", "limit"]}[s["kind"]]
+        only = {"while"} & set(s) if s["kind"] == "daily_time_above" else set()
+        assert set(s) == {"kind", "id", "label", *keys} | only, s
+        assert not only or items[s["while"]] is None or items[s["while"]]["type"] == "boolean", s
+        text(s["label"])
+        units = {items[s[k]]["unit"] for k in keys if items[s[k]] is not None}
+        assert units <= {"w"} if s["kind"] == "daily_energy" else len(units) <= 1, (s, units)
+    return {i["id"]: (None if i["value"] is None else i["value"].get(i["value"]["type"]), i["state"]) for i in doc["items"]}
+
+healthy, empty, above, unknown = map(check, sys.argv[1:])
+want = {"battery_percent": 82, "charge_limit": 80, "charging": False, "power": 1.59, "voltage": 4.21,
+        "temperature": 29, "cycles": 116, "boot_slot": {"en": "a", "pt-BR": "a"}, "slot_marked_good": True,
+        "watchdog_active": True, "watchdog_resets": 0}
+assert healthy == {k: (v, "ok") for k, v in want.items()}, healthy
+assert set(empty) == set(want) and all(v is None and s != "ok" for v, s in empty.values()), empty
+assert above["charging"] == (True, "attention") and above["battery_percent"] == (82, "ok"), above
+assert unknown["charging"] == (None, "attention"), unknown
+sums = {s["id"]: {k: v for k, v in s.items() if k not in ("id", "label")} for s in json.load(open(sys.argv[1]))["sums"]}
+assert sums == {"energy_today": {"kind": "daily_energy", "power": "power"}, "above_limit_today": {
+    "kind": "daily_time_above", "item": "battery_percent", "limit": "charge_limit", "while": "charging"}}, sums
+PY
+
+if [ -n "${HANOIP_EDGEGAUGE_DIR:-}" ]; then
+	mkdir -p "$tmp/parser/src"
+	cat > "$tmp/parser/Cargo.toml" <<EOF
+[package]
+name = "plugin-check"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+edgegauge = { path = "$HANOIP_EDGEGAUGE_DIR" }
+[workspace]
+EOF
+	cat > "$tmp/parser/src/main.rs" <<'EOF'
+fn main() {
+    for path in std::env::args().skip(1) {
+        let bytes = std::fs::read(&path).expect("a report");
+        if let Err(e) = edgegauge::plugin_format::Report::parse(&bytes) {
+            eprintln!("{path}: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+EOF
+	CARGO_TARGET_DIR=${HANOIP_EDGEGAUGE_TARGET:-$tmp/target} cargo run --quiet --offline --manifest-path "$tmp/parser/Cargo.toml" -- \
+		"$tmp/healthy.json" "$tmp/empty.json" "$tmp/above.json" "$tmp/unknown.json" || fail "edgegauge's parser refused a report"
+	echo "edgegauge-plugin: edgegauge's own parser accepts the reports"
+fi
+echo "edgegauge-plugin: all checks pass"

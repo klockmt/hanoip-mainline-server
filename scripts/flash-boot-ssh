@@ -40,10 +40,11 @@ root_ "dd if=$dev bs=4M 2>/dev/null" | pv -L 1m > "$bk.part"
 mv "$bk.part" "$bk"
 echo "Backup: $bk"
 
-pv -L 1m < "$img" | ssh_ 'cat > /tmp/boot-stage.img'
-got=$(ssh_ 'sha256sum /tmp/boot-stage.img' | cut -d' ' -f1)
+stage=$(stage_dir)
+trap 'ssh_ "rm -rf $stage"' EXIT
+pv -L 1m < "$img" | ssh_ "cat > $stage/boot.img"
+got=$(ssh_ "sha256sum $stage/boot.img" | cut -d' ' -f1)
 [ "$got" = "$want" ] || { echo "Staged copy differs; nothing was written." >&2; exit 1; }
-root_ "dd if=/tmp/boot-stage.img of=$dev bs=4M conv=fsync 2>/dev/null; sync; echo 3 > /proc/sys/vm/drop_caches"
+root_ "dd if=$stage/boot.img of=$dev bs=4M conv=fsync 2>/dev/null; sync; echo 3 > /proc/sys/vm/drop_caches"
 back=$(root_ "head -c $size $dev | sha256sum" | cut -d' ' -f1)
-ssh_ 'rm -f /tmp/boot-stage.img'
 [ "$back" = "$want" ] && echo "$part written and verified. Reboot to use it: scripts/hanoip-sudo reboot" || { echo "MISMATCH after writing $part! Restore: $bk" >&2; exit 1; }

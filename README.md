@@ -9,7 +9,7 @@ Mainline Linux and **Duranium** on the **Motorola Moto G60** (`hanoip`, XT2135-1
 | Area | State |
 | --- | --- |
 | Mainline kernel | **Runs the server.** Linux 7.3 (kernel.org tarball checked against `sha256sums.asc`, plus 195 patches in [`kernel/mainline`](kernel/mainline)), started by the ABL itself from either slot, 8 CPUs with cpufreq, hardware watchdog, UFS, USB host and gadget |
-| Duranium | **Runs the server.** Image `26122105` (device package `pkgrel 82`) in `userdata` and the boot partitions, updated with `systemd-sysupdate` and `scripts/slot-update`, automatic fallback to the other slot tried in both directions, ten reboots in a row on `26111401`, the boot marked good each time. SSH over the USB cable and the tailnet only, keys only, no root login, no port open to the LAN ([`docs/DURANIUM.md`](docs/DURANIUM.md), [`docs/STATUS.md`](docs/STATUS.md)) |
+| Duranium | **Runs the server.** Image `26122501` (device package `pkgrel 98`) in `userdata` and the boot partitions, updated with `systemd-sysupdate` and `scripts/slot-update`, automatic fallback to the other slot tried in both directions, ten reboots in a row on `26111401`, the boot marked good each time. SSH over the USB cable and the tailnet only, keys only, no root login, no port open to the LAN ([`docs/DURANIUM.md`](docs/DURANIUM.md), [`docs/STATUS.md`](docs/STATUS.md)) |
 | Network | Wi-Fi (WCN3990, through the modem), Tailscale, nftables; Ethernet through a USB hub, with Wi-Fi switched off while it carries the server. The hub is plugged in at boot and works at 480 Mbit/s (ten reboots in a row) |
 | Server services | Charge limit (75-80 %), heat protection, Telegram bot, status dashboard (tailnet only), AdGuard Home, power LED, slot health mark: [`docs/HOMELAB.md`](docs/HOMELAB.md). |
 | Stability | The owner reports more than 24 h in service with the dashboard working (2026-11-12 to 13); `scripts/check-uptime` checks a run on the phone |
@@ -51,7 +51,7 @@ Everything is scripted. Steps marked **[manual]** need your hands on the phone o
 
 ```sh
 git clone https://github.com/klockmt/hanoip-mainline-server.git && cd hanoip-mainline-server
-cp .env.example .env      # [manual] set HANOIP_USER (the login name you will use) and adjust paths if you like
+install -m 600 .env.example .env      # [manual] set HANOIP_USER (the login name you will use) and adjust paths if you like
 scripts/check-host
 ```
 
@@ -166,6 +166,7 @@ I want to be clear about what has and has not been run end to end.
 | `hanoip-dashboard` (on the phone) | Run on the author's phone on 2026-11-12. Image `26111103` (`pkgrel 53`): the page and `/api/status` answer from the tailnet, the USB address refuses the connection, the LAN address does not answer; slot `b`, marked successful. Image `26111201` (`pkgrel 54`, the redesigned page and the live figures): answers in 0.25 to 0.4 s through a relayed tailnet link, with the CPU, power and network figures changing each second. The page itself was looked at in a headless browser at 1440, 390 and 360 px, light and dark, against a simulated server. Not seen: the page on a real phone screen or in another browser, and a NAS disk or a scrub result (the disk was not mounted) |
 | `duranium-image` | Run on the author's machine on 2026-11-11 (three times, device package r50 to r52): the image it built was checked with `dump.erofs`, delivered to the phone as an A/B update and is the running system (`docs/DURANIUM.md`). Pass `--image-version=YYMMDDNN` for an update, or the image keeps the old version. Not run on a clean machine |
 | Duranium on the phone (image `26111401`, 2026-11-14) | Built with `scripts/duranium-image`, delivered with `systemd-sysupdate`; ten reboots in a row with the hub on the cable, each checked from the PC (image, every USB device at 480 Mbit/s, `eth0` with a default route, boot marked good, system `running`); both NAS mounts active afterwards with no btrfs error. Not run: a clean machine, or a second person following [`docs/DURANIUM.md`](docs/DURANIUM.md), and Samba or Syncthing from a real client (#27) |
+| `edgegauge-source`, `compare-edgegauge` (2026-12-25) | `edgegauge-source` ran on the author's PC: two builds from two folders gave the same bytes. The image `26122501` was built with it and runs on the author's phone. `compare-edgegauge` runs against the phone since 2026-12-25 |
 | A completely fresh machine, start to finish | **Run to the image (2026-11-02), in a clean KVM virtual machine** (Ubuntu 24.04 cloud image, only apt packages and the README steps, from the `beta` branch): `check-host`, `setup-pmaports`, `build-kernel`, `pmb init`, `configure-pmbootstrap` and `build-image` all ran and produced `boot.img` (header v3), `vendor_boot.img` (command line starting with `console=ttyMSM0,115200n8`) and the 2 GB rootfs. It needed five changes to the README and scripts, all fixed above. **Not run:** the flashing and booting that image on a phone, which erases `userdata`, and a second person following the README. The first attempt in a rootless container stopped at `pmbootstrap init` (no `origin/main`), the second in a privileged one at the partitions (no udev), which is why a VM was used |
 
 ## Layout
@@ -196,7 +197,7 @@ I want to be clear about what has and has not been run end to end.
 
 ## What is not in this repo
 
-Partition backups, the device collection (serial, MAC and IMEI), and the proprietary firmware from `/vendor`. Take them from your own phone with `scripts/backup-partitions` and `scripts/collect-device`.
+Partition backups, the device collection (serial, MAC and IMEI), and the proprietary firmware from `/vendor`. Take them from your own phone with `scripts/backup-partitions` and `scripts/collect-device`. Only root on the phone can read the collection; copy it to the PC with `. ./.env; adb exec-out su -c 'tar -C /data/local/tmp/hanoip-kernel -cf - .' | tar -xf - -C "$HANOIP_COLLECTION_DIR"` (in `sh`, from this folder; this command was not run yet).
 
 ## License
 

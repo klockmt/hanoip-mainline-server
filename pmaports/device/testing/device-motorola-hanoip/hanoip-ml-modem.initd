@@ -13,6 +13,8 @@ depend() {
 
 start() {
 	ebegin "Starting the modem and Wi-Fi"
+	# only root may read the copies, as the partitions themselves (they hold the phone's identity)
+	umask 077
 	mkdir -p /run/efs /var/lib/tqftpserv
 	for p in modemst1:modem_fs1 modemst2:modem_fs2 fsg:modem_fsg fsc:modem_fsc; do
 		src=/dev/disk/by-partlabel/${p%%:*}
@@ -25,6 +27,7 @@ start() {
 			return 1
 		fi
 	done
+	umask 022
 	start-stop-daemon --start --background --make-pidfile --pidfile /run/hanoip-rmtfs.pid \
 		--exec /usr/bin/rmtfs -- -o /run/efs -r
 	start-stop-daemon --start --background --make-pidfile --pidfile /run/hanoip-tqftpserv.pid \

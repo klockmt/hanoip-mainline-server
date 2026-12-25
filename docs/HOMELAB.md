@@ -62,6 +62,147 @@ change each second (image `26111201`). The owner tested the page on a phone and 
 on the phone was checked by hand; the data and the access were checked by `scripts/test-dashboard` and
 `scripts/test-dashboard-page`.
 
+## edgegauge (in the image since `26122501`, beside the dashboard until the comparison ends)
+
+edgegauge is the monitoring agent that will replace the dashboard. Its repository is private until its v0.1.0. It runs
+beside the dashboard, which stays as it is: the dashboard on port 8080, edgegauge on 8470, both on the tailnet only.
+
+### How it gets into the image
+
+`pmaports/device/testing/edgegauge` is a package of its own. Its files are not in this repository:
+`scripts/edgegauge-source <edgegauge checkout>` builds the release of the commit the APKBUILD pins, in a clone under
+`$HANOIP_SRC_DIR/edgegauge-build`, and puts the binary and the files beside the APKBUILD (gitignored) once they match
+its sha512sums. The build gives the same bytes from any folder with the same Rust (`_rustc` in the APKBUILD). Another
+commit: `UPDATE=1 EDGEGAUGE_COMMIT=<rev> scripts/edgegauge-source <checkout>`, then commit the APKBUILD.
+`scripts/duranium-image` takes the apk when the files are there, and apk's `install_if` brings it in beside the mainline
+package; without them it says so and builds the image without edgegauge.
+
+| On the phone | Owner, mode | What it is |
+|---|---|---|
+| `/usr/bin/edgegauge` | root, 0755 | the agent (static, ARM64) |
+| `/usr/lib/systemd/system/edgegauge.service` | root, 0644 | the sandboxed service |
+| `/usr/lib/systemd/system-preset/20-edgegauge.preset` | root, 0644 | enables it, before the distribution's `disable *` |
+| `/usr/lib/sysusers.d/zz-edgegauge.conf` | root, 0644 | the user `edgegauge`, made when the image is built |
+| `/usr/lib/tmpfiles.d/edgegauge.conf` | root, 0644 | `/run/edgegauge/metrics.d` at boot |
+| `/etc/edgegauge/config.toml` | root, 0644 | edgegauge's configuration for a phone (the image's confext) |
+| `/usr/lib/edgegauge/plugins.d/phone` | root, 0755 | the phone's plugin, from the device package |
+| `/var/lib/private/edgegauge/` | edgegauge, 0700 | the history, made at the first start; an update keeps it |
+
+The user is in the image's `/etc/passwd`, so it exists before any service starts. Without a named user the D-Bus daemon
+of this musl system would drop the agent's connection, and failed services would look fine. Do not edit
+`config.toml` on the phone: the copy would hide that of every later image (`scripts/hanoip-etc-opaque` reports it).
+
+### Commands, from the build to the way back
+
+Run on the PC, in the main checkout. "You" means the person: it asks for a password, or the step needs the owner's word.
+
+| # | Command | Who, and what it needs |
+|---|---|---|
+| 1 | `scripts/edgegauge-source <edgegauge checkout>` | anyone; Rust with the `aarch64-unknown-linux-musl` target |
+| 2 | `scripts/setup-pmaports` | anyone |
+| 3 | `scripts/pmb build --force device-motorola-hanoip && scripts/pmb build --force edgegauge` | you: `sudo` on the PC |
+| 4 | `scripts/duranium-image --image-version=YYMMDDNN` | anyone (podman) |
+| 5 | look inside the image (below) | anyone |
+| 6 | send it, `systemd-sysupdate`, `scripts/slot-update`, reboot ([Updating the phone](#updating-the-phone)) | the owner's word: it writes `/usr` and the boot partitions of the slot that is not running, and reboots |
+
+Step 5, with `$IMG` the image's `usr` partition file (paths are relative to `/usr`): `dump.erofs
+--path=/bin/edgegauge "$IMG"` shows it as `root`, 0755; `dump.erofs --path=/lib/confexts/duranium-base-config/etc/passwd
+--cat "$IMG"` has a line for `edgegauge`, and the other users keep their numbers (`systemd-timesync` 989,
+`adguardhome` 105); `.../etc/edgegauge/config.toml` and `.../etc/systemd/system/multi-user.target.wants/edgegauge.service`
+exist. If `edgegauge` is missing from the image, stop: `install_if` did not bring it in.
+
+The first ten minutes after the reboot, over SSH (`scripts/hanoip-ssh '<command>'`, no `sudo`):
+
+1. `cat /run/hanoip-slot-good` says `yes` (within 600 s of the boot), and `systemctl --failed` lists nothing new.
+2. `scripts/hanoip-etc-opaque` on the PC is clean (it asks for the phone's `sudo`).
+3. `id edgegauge && systemctl status edgegauge`; `journalctl -b -u edgegauge` has a `listening` line per tailnet address.
+4. `journalctl -b | grep 'configures an IP firewall'` prints nothing (the unit's address filter is applied).
+5. `/usr/lib/edgegauge/plugins.d/phone` prints a report.
+6. `curl -s "http://$(tailscale ip -4):8470/api/v1/status"`: `failed_services` and `time.clock_synchronised` are not
+   `null`, and the plugin `phone` has no `failure`.
+7. From the PC: `DRY_RUN=1 scripts/compare-edgegauge --old http://<phone>:8080/api/status --new http://<phone>:8470/api/v1/status`.
+
+### Seven days side by side
+
+`scripts/compare-edgegauge` asks both at the same moment once a minute, holds each figure to its rule (exact, per
+sample, or the mean of the run, each with its reason) and keeps only counters and a few examples in one small file. It
+runs on the PC, which the phone's tailnet lets in; nothing is written on the phone:
+
+```sh
+systemd-run --user --unit=edgegauge-compare "$PWD/scripts/compare-edgegauge" \
+  --old http://<phone>:8080/api/status --new http://<phone>:8470/api/v1/status
+scripts/compare-edgegauge --report      # at any time; exit 1 while a figure differs or was not compared
+```
+
+Samples are lost while the PC is off or asleep. After a reboot of the PC, run the same command again: it goes on from
+the state file (`~/.local/state/edgegauge-compare.json`). The two daily sums are compared from the first midnight on.
+
+Figures of the dashboard with no counterpart, which leave the page when it goes (`GONE` in the script): the `/status`
+text; the GPU's use and clock; the battery's own power, bypass, health and cycles per day; the cable's voltage, current,
+USB type and PD mode; ping; reboots, OOM kills, the clock's offset, pressure, tainted, inodes, cooling; the boot mode
+and the boot entries; the backup and the flash's wear; Wi-Fi, Ethernet and Tailscale state, DNS time and NIC errors;
+the state of `sshd`, the bot and its heartbeat, containers, AdGuard's figures; the package and image versions and the
+last update check.
+
+### What it takes
+
+The unit allows 128 MB (throttled from 96 MB), 128 tasks and half of one of the 8 cores. The phone has 3.5 GB with
+2.7 GB free. In the first minutes on the phone (2026-12-25) edgegauge held 6 MB (7 at most) and used under 1 % of a core;
+the dashboard, asked at the same times, 58 MB (71 at most) and 1 to 2 %. The history is appended about 300 times a day, 2.6 MB in all, each with `fdatasync`; a year is
+about 54 MB, the limit 1 GB, and `/var` has 94 GB free. The plugin runs every 10 s. A broken configuration
+makes the service restart every 5 s for as long as it lasts, which fills the journal; a port that is taken is tried again
+and does not stop the sampling.
+
+### The sandbox and the plugin
+
+The unit leaves readable all that the plugin reads: `/sys` (power supplies, cgroups, watchdog, device tree) is only
+read-only (`ProtectKernelTunables`, `ProtectControlGroups`); `/proc/uptime` and `/proc/cmdline` are whole (no
+`ProcSubset=` or `ProtectProc=`); `/run`, `/var/lib/hanoip` and `/usr/bin` are read-only at most (`ProtectSystem=strict`);
+`PrivateDevices` and `PrivateTmp` hide nothing it uses. `scripts/test-edgegauge-package` refuses a unit that hides any of
+it. On the phone (2026-12-25) the plugin gave its 13 items under this unit, without a failure.
+
+### Going back
+
+SSH, DNS, charging, the thermal guard and the watchdog do not depend on edgegauge; it is in no unit's ordering, and
+neither `hanoip-health` (sshd and an address) nor `hanoip-sentinel` (AdGuard, sshd, Tailscale) looks at it. A failing
+edgegauge cannot keep a slot from being marked good.
+
+| Wanted | Command on the phone | Who |
+|---|---|---|
+| Stop it until the next boot | `scripts/hanoip-sudo 'systemctl stop edgegauge'` | you, or the agent on request |
+| Keep it off | `scripts/hanoip-sudo 'systemctl disable --now edgegauge'`; undo with `enable`. This hides the image's link in later images too, and `hanoip-etc-opaque` does not report it | on request |
+| The whole previous image | `scripts/hanoip-sudo 'hanoip-slot-install --switch'`, then `scripts/hanoip-sudo reboot` | the owner's word |
+| Out of the next image | build it from a checkout without the private files | with the next update |
+
+The history stays in `/var`, and an image without edgegauge does not read it.
+
+### The phone's plugin
+
+The agent runs it without root, and it prints one report, `edgegauge.plugin/v1`. By hand, on the phone:
+`/usr/lib/edgegauge/plugins.d/phone`.
+
+A figure that cannot be read is `null` and its state is `attention`: a broken source does not look fine.
+
+| Item | Read from | `attention` | `problem` |
+|---|---|---|---|
+| `battery_percent` | `qcom_qg/capacity` | under 20 % (the dashboard's ring) | |
+| `charge_limit` | `HIGH` in `hanoip-ml-charge` | cannot tell whether `hanoip-charge` runs | `hanoip-charge` does not run |
+| `charging` | `qcom_qg/status` | charging above the limit for 600 s (`/run/hanoip-ml-charge.over`; the dashboard's warning) | |
+| `power` | the whole phone: the charger's input current × voltage on the cable, the battery's without it | | |
+| `voltage` | `qcom_qg/voltage_now` | | |
+| `temperature` | `qcom_qg/temp` | from `hanoip-thermal`'s HOT (40 °C) | from its CAP (45 °C) |
+| `cycles` | `qcom_qg/cycle_count`, the mean of the 8 buckets | | |
+| `boot_slot` | the ABL's command line, as `hanoip-ml-abl-slot` | | |
+| `slot_marked_good` | `/run/hanoip-slot-good`, from `hanoip-health` | no answer after its 600 s deadline | the marking failed |
+| `watchdog_active` | the kernel's watchdog is armed and `hanoip-watchdog` runs | | either is not |
+| `watchdog_resets` | `/var/lib/hanoip/watchdog/count`; no file is 0 | 1 or more | `MAX` (3), when the watchdog stops rebooting |
+
+The agent adds up two figures a day: `energy_today` from `power`, and `above_limit_today`, the time `battery_percent`
+is above `charge_limit` while `charging` is true (the sum's `while`; an agent without it refuses the report). A battery
+resting above the limit without charging is not counted, as on the dashboard.
+`watchdog_resets` counts only the reboots in a row for a network that did not come back, not a hang that the hardware
+watchdog ended. `cycles` is 200 when the PMIC's counters are empty: that is the kernel's estimate (patch 0200).
+
 ## Services
 
 The device package's mainline subpackage (`device-motorola-hanoip-mainline`) installs the units, and its preset
@@ -70,11 +211,11 @@ a boot without them is still a clean boot.
 
 | Service | What it does | Check |
 |---|---|---|
-| `hanoip-charge.service` | Holds the battery at the 75-80 % limit on the cable; the mainline gauge reports the percentage, so `hanoip-qgd` is not needed | `hanoip-status` shows the charge line |
+| `hanoip-charge.service` | Holds the battery at the 75-80 % limit on the cable; the mainline gauge reports the percentage, so `hanoip-qgd` is not needed. While the battery charges above the 80 % mark (the switch did not take), `/run/hanoip-ml-charge.over` holds the uptime at which it began | `hanoip-status` shows the charge line |
 | `hanoip-thermal` | From 40 °C pauses charging, from 45 °C caps the CPU, at 55 °C warns on Telegram and powers off | `docs/BATTERY.md` |
 | `hanoip-bot` | The Telegram bot: `/up`, `/status`, `/status -h`, `/status -t=MIN -g=MIN`, `/stop`, `/notes` (lists them); only the owner's private chat. Its secrets are in `/etc/hanoip/telegram.env`, restored by `scripts/restore-server` | `hanoip-bot --alert TEXT` sends one message |
 | `hanoip-led` | The notification LED | `systemctl status hanoip-led` |
-| `hanoip-health` (a one-shot at boot, not a daemon) | Once sshd runs and the phone has an address (`usb0` 172.16.42.1, or `wlan0` or `eth0`), gives the slot the ABL started its tries back (`hanoip-slot good`). If that has not happened within 600 s of the kernel start, it reboots (`reboot -f`), so the ABL counts a failed boot. The Ethernet-only path is still open (#28) | `journalctl -u hanoip-health`; `fastboot getvar slot-successful:b` |
+| `hanoip-health` (a one-shot at boot, not a daemon) | Once sshd runs and the phone has an address (`usb0` 172.16.42.1, or `wlan0` or `eth0`), gives the slot the ABL started its tries back (`hanoip-slot good`). If that has not happened within 600 s of the kernel start, it reboots (`reboot -f`), so the ABL counts a failed boot. The Ethernet-only path is still open (#28). The result of the marking is also in `/run/hanoip-slot-good` (`yes` or `no`), readable without root | `journalctl -u hanoip-health`; `fastboot getvar slot-successful:b` |
 | `hanoip-usb-gadget` | The USB network (NCM) to the PC | `ip link` shows `usb0` |
 | `hanoip-modem` and its helpers (qrtr, pd-mapper, tqftpserv, rmtfs) | Brings the modem up, which runs the Wi-Fi firmware (subpackage `device-motorola-hanoip-modem`) | `dmesg` shows `icnss: WLAN FW is ready` |
 | `tailscaled` | The tailnet | `tailscale status` |
@@ -179,8 +320,14 @@ only with the cable in.
   a reconnect. The router is set by hand in its web UI; this repo does not change it.
 - **Admin page on the tailnet only.** `hanoip-adguard-admin.socket` listens on `$HANOIP_TAILNET_IP:3000` (the address is
   in a drop-in written by the installer). It starts `hanoip-adguard-admin.service`, which passes each connection to
-  AdGuard's own admin page on `127.0.0.1:3000`. The dashboard reads that page on loopback. The LAN address
+  AdGuard's own admin page on `127.0.0.1:880`. The dashboard reads that page on loopback. The LAN address
   and the router get no answer there. An SSH tunnel to it does not work (see PITFALLS).
+- **Login.** The page and the API ask for a login: user `hanoip`, password `HANOIP_ADGUARD_PASSWORD` from `.env`. Before
+  2026-12-24 there was none, so any tailnet device or local process could change the DNS of the house. The phone keeps it in
+  `/etc/credstore/adguard-auth` (root only), and the dashboard, `hanoip-dns-guard` and `hanoip-dns-warm` get it as a systemd
+  credential. The API is on port 880 and not 3000: under 1024 no other local process can listen there while AdGuard is
+  stopped and collect the login. To change the password, change `.env` and run `scripts/adguard-install` again. Five wrong
+  logins over the tailnet lock the login out for 15 minutes for the phone's own units too, because they all come from loopback.
 - **Firewall.** `54_hanoip-adguard.nft` opens port 53 (TCP and UDP) on `eth*` and `wlan*`, and nothing else.
 
 **Settings and why** (`/var/lib/adguardhome/AdGuardHome.yaml`)
@@ -189,20 +336,19 @@ only with the cable in.
 - `cache_optimistic` true: a stale answer is served while it refreshes, for at most 12 h.
 - `ratelimit` 0 (was 20 per /24) on the live phone. Every client now asks AdGuard directly, so a limit of 20 queries per
   second per /24 would be shared by the whole house. AdGuard refused a CIDR in `ratelimit_whitelist` (see PITFALLS), so the
-  limit is off. `scripts/adguard-install` does not set it yet (see Install). Port 53 answers only on the LAN and the tailnet.
+  limit is off. Port 53 answers only on the LAN and the tailnet.
 
-**Install (not committed yet)**
+**Install**
 
-`scripts/adguard-install` and the three unit files are in the working tree but not committed, and the units are not in
-the package yet. Their test is kept out of `scripts/` until the installer is fixed, because `scripts/check-repo` runs every
-`scripts/test-*` in the working tree. The live phone runs the same units and settings, written by hand. Do not run
-the installer until step (d) is fixed and tested. The steps it will take, once fixed:
+`scripts/adguard-install` sends one root script per step (`DRY_RUN=1` only prints them) and can run again at any time:
 
-- (a) `/etc/hanoip/adguard.env`: the LAN address and subnet, read by the cable unit.
-- (b) The three units from the package, the tailnet drop-in `10-tailnet.conf` for the admin socket, then `daemon-reload`.
+- (a) `/etc/hanoip/adguard.env`: the LAN address and subnet, read by the cable unit; `/etc/credstore/adguard-auth`: the login.
+- (b) The tailnet drop-in `10-tailnet.conf` for the admin socket, then `daemon-reload`. The units and their scripts come with the
+  image and are not copied: a copy in `/etc` hides every later version. Step (a) stops, with nothing changed, when it finds old ones.
 - (c) The NetworkManager profile `hanoip-ethernet` on `eth0`: static address, the router as gateway and DNS. It is
   created, not brought up.
-- (d) Three keys of `AdGuardHome.yaml`: `cache_size`, `cache_optimistic` and `ratelimit` (set to 0). It stops the cable unit
+- (d) Keys of `AdGuardHome.yaml`: the cache, `ratelimit` (set to 0), the query log, the login and the API's address. Done as the
+  `adguardhome` user, never as root. It stops the cable unit
   and AdGuard first, keeps the old file as `AdGuardHome.yaml.before-install`, and puts that back if AdGuard does not start.
 - (e) `adguardhome.service` is disabled at boot; the cable unit starts it.
 - (f) Enables the cable unit and the admin socket.
@@ -245,14 +391,14 @@ already set, and a reboot with the cable brought AdGuard back by itself.
   from the other. `hanoip-dns-guard` moves AdGuard to plain 1.1.1.2 and 9.9.9.9 after two minutes with the encrypted
   pair failing and plain answering, and back after five good minutes; AdGuard's `fallback_dns` (the same plain pair)
   covers single queries until then, but only after `upstream_timeout` (3 s since the installer sets it; it was 10 s). A list other than those two pairs is
-  treated as a manual choice and left alone; `scripts/adguard-install` (step g) sets the encrypted pair. Both units need
-  AdGuard's API to answer on loopback without a login: with a login set, the guard's unit fails (it shows among the
-  failed units). Not tested on the phone with port 853 really blocked yet.
+  treated as a manual choice and left alone; `scripts/adguard-install` (step g) sets the encrypted pair. With a wrong
+  login the guard's unit fails (it shows among the failed units). While AdGuard's API is not on port 880 (after an update from v3.0.1 or a
+  restore, until `scripts/adguard-install` runs) the guard does nothing and says nothing. Not tested on the phone with port 853 really blocked yet.
 - **The cache is in memory.** AdGuard cannot keep it across a restart. `hanoip-dns-warm` refills it from the query
   log (on disk) after each start: ~500 different name/type pairs a day here (2026-12-05), so it takes seconds. The
   32 MB cache is far from full; a bigger one would change nothing.
 - **Restore resets it.** `scripts/restore-server` puts back the 4.14's YAML: loopback only, the old cache and rate limit.
-  Re-apply the settings (and the upstreams above) by hand after every restore until the installer is committed.
+  It also has no login and its API on port 3000: run `scripts/adguard-install` after every restore.
 - **The tailnet subnet route reaches port 53 too.** A tailnet client that uses the route can query AdGuard.
 
 **Not verified yet**
@@ -271,14 +417,14 @@ chain has policy `drop`, with SSH accepted only on `usb*` and `tailscale0` and d
 | File | From | Does |
 |---|---|---|
 | `01_wwan.nft` | pmOS | Drops everything on `wwan*` and `qmapmux*` |
-| `02_hanoip-ssh.nft` | this repo | SSH only over `usb*` and `tailscale0` |
+| `02_hanoip-ssh.nft` | this repo | SSH only over `usb*` and `tailscale0`; the AdGuard page (3000), the dashboard (8080) and edgegauge (8470) refused over `usb*` |
 | `10_dhcp.nft` | pmOS | DHCP on `usb*` and `wlan*` |
 | `50_ausweisapp2.nft`, `50_localsend.nft` | pmOS | Ports of those apps |
 | `50_sshd.nft` | pmOS | Accepts port 22 from everywhere; the file above wins first |
 | `51_hotspot.nft` | pmOS | Hotspot rules (accepts 53 on `wlan*`, used by AdGuard) |
 | `54_hanoip-adguard.nft` | this repo | DNS (port 53) on `eth*` and `wlan*` for AdGuard Home |
 | `51_usb_inet.nft` | pmOS | Accepts **everything** coming in over `usb*` |
-| `52_hanoip-tailscale.nft` | this repo | Everything on `tailscale0`, forwarding from `tailscale0` to the LAN and its replies (the subnet route), UDP 41641 only on `eth*` and `wlan*` |
+| `52_hanoip-tailscale.nft` | this repo | Everything on `tailscale0`, forwarding from `tailscale0` to the LAN (the subnet route) and back only the replies, UDP 41641 only on `eth*` and `wlan*` |
 
 Do not open a port, weaken a rule, enable password login or add a public-facing service without a decision. To change a
 rule on the running phone without wiping Tailscale's own tables, use `nft insert rule` and `nft replace rule`; a reload of
@@ -312,7 +458,7 @@ screen. The kernel log is still written; follow it over SSH.
   `hanoip-watchdog.service` runs the 4.14 script under systemd: it sends `WATCHDOG=1` every 10 s (`WatchdogSec=2min`); a
   stall gets it restarted, a second stall within 30 minutes reboots (`StartLimitAction=reboot-immediate` since pkgrel
   67: `reboot-force` still unmounts and syncs), and a gateway
-  silent for 5 minutes reboots as on the 4.14 (at most 3 in a row, none in the first 15 minutes). A crash is not
+  silent for 5 minutes reboots as on the 4.14 (at most 3, until a day after the last one; none in the first 15 minutes). A crash is not
   restarted, so a broken script shows as a failed unit instead of a reboot loop. That `WATCHDOG=1` reaches systemd from
   the script, and that a silent script is killed, was checked on the phone with transient units (2026-12-06). What a
   hang leaves behind is in **Debugging a hang** below. On 2026-12-06 that was not enough: the disk stopped completing
@@ -362,24 +508,37 @@ scripts/duranium-image --image-version=YYMMDDNN                    # the image, 
 
 Then look inside the image before sending it (`dump.erofs --path=/share/... --cat`; the paths are relative to `/usr`), check
 that `pkgrel` reads the new value, compress the `usr` and `usr-verity` files with `zstd`, and copy them and the `.efi` to
-`/var/tmp/hanoip-update/` on the phone. Compare the hashes on both ends, then:
+`/var/tmp/hanoip-update/` on the phone. Make that folder yours first, so that no other process can swap a file after the
+hashes are compared; the command fails when somebody else owns it:
 
 ```sh
-scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate update'   # writes the free /usr pair
+scripts/hanoip-ssh 'd=/var/tmp/hanoip-update; mkdir -p $d && [ -O $d ] && [ ! -L $d ] && chmod 755 $d'
+```
+
+Compare the hashes on both ends, then:
+
+```sh
+scripts/hanoip-sudo 'systemd-run --unit=hanoip-update-now --collect --wait /usr/lib/systemd/systemd-sysupdate update'   # writes the free /usr pair
+scripts/hanoip-sudo '/usr/lib/systemd/systemd-sysupdate list'     # the new version must be "current", not "partial"
 scripts/slot-update IMAGE.efi BASE.dtb                            # writes the slot that is not running and makes it the next one
 scripts/hanoip-sudo reboot
 ```
 
 - `BASE.dtb` is the device tree inside the U-Boot image (`docs/MAINLINE.md`, section 7i).
+- The update runs as a service of the phone, so a lost SSH connection does not cut it. A version left "partial" needs
+  `systemd-sysupdate vacuum` before the update is tried again.
 - **Do not reboot between the two.** `systemd-sysupdate` replaces the `/usr` of the other slot, so until `slot-update` has written that slot the phone
   has no fallback. After `sysupdate` alone, the phone keeps starting the old version.
 - **To go back a version:** `scripts/hanoip-sudo 'hanoip-slot-install --switch'` and reboot. The other slot starts as it is.
 - A new version has three tries. If it never becomes reachable the ABL starts the other slot (about 11 minutes when it does not find its `/usr`)
   and `hanoip-health` tells the owner on Telegram.
 
-After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in the /etc overlay". `/etc` is an overlay
+After the reboot, `scripts/hanoip-etc-opaque` must say "no opaque directory in the /etc overlay, no copy over the image's units,
+scripts or firewall files", with no "only on the phone" line. `/etc` is an overlay
 (the image's confext below, the phone's changes in `/var/lib/extensions.mutable/etc`); a directory first created on the
-phone where the image had none hides that directory in every later image. `--fix` clears it (then reboot).
+phone where the image had none hides that directory in every later image, and a copy of a unit, script or firewall file hides the
+image's. `--fix` clears both (then reboot); a copy that hid a file is moved to `/var/lib/hanoip/etc-copies`. Package scripts (`post-upgrade`) do not run on an image update, so a file they
+used to delete stays until it is deleted by hand.
 
 - The installed version stays in the slot it runs from, which is never written. `/usr/bin/hanoip-ml-abl-slot` says which one that is.
 - `userdata` is not part of an update. It is written only from the rescue
@@ -409,7 +568,7 @@ phone where the image had none hides that directory in every later image. `--fix
   | Failure | 4.14 server | Duranium (2026-11-12; none of it tested on the phone) |
   |---|---|---|
   | Userspace hang | `hanoip-watchdog` fed `/dev/watchdog`; the phone reset in about a minute | systemd feeds `qcom_wdt` (20 s); a hang of PID 1 stops the feed, so the hardware resets the phone. A stall of `hanoip-watchdog` itself gets it restarted, two reboot. A stalled disk (2026-12-05 and 2026-12-06: PID 1 alive, services hung, `hanoip-watchdog` still fine) is caught by `hanoip-sentinel` since pkgrel 67: kernel crash and reboot after 90 s |
-  | AdGuard, sshd or tailscaled hung or dead | not covered | `hanoip-sentinel` (pkgrel 67) restarts it after three bad checks (30 s; 90 s for sshd) and tells Telegram; AdGuard or sshd still down 3 minutes later reboots |
+  | AdGuard, sshd or tailscaled hung or dead | not covered | `hanoip-sentinel` (pkgrel 67) restarts it after three bad checks (30 s; 90 s for sshd) and tells Telegram; AdGuard or sshd still down 3 minutes later reboots, once a day at most; after that it only restarts the service and says so |
   | Network lost (gateway silent for 5 minutes, no USB link) | the watchdog service stopped feeding on purpose, up to 3 resets in a row, and told Telegram after the reset | `hanoip-watchdog.service` reboots (pkgrel 66), with the same limits and the message after the reset |
   | Kernel hang | no, the Qualcomm watchdog had no device node | `qcom_wdt` is armed and nothing feeds it, so it should reset in about 20 s |
   | sshd down after a boot | not covered | `hanoip-health` reboots after 600 s without sshd and an address; the slot then counts a failed boot. `scripts/test-duranium-boot` covers the script, not the phone |

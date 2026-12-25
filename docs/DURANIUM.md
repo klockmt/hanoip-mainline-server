@@ -700,3 +700,60 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
   tailnet, no restart or reboot asked by the sentinel.
 - **Known and harmless:** the sentinel logs a `socket.gaierror` traceback when it looks up Telegram's address before the
   network is up.
+
+## Images `26122401` to `26122403` (`pkgrel 91` to `93`): the security audit (2026-12-24)
+
+- **Why.** The fixes of the audit (CHANGELOG, "Security"). The first two images were replaced the same evening by what the phone showed.
+- **Build.** `scripts/setup-pmaports`, `scripts/pmb -o build --force device-motorola-hanoip` and `scripts/duranium-image` with the
+  options of `26121801`, all by the agent. `-o` (offline) because that day's Alpine edge index had packages with two `p:` lines, which
+  pmbootstrap 3.12.1 refuses ("Key provides specified twice"): the index files of 2026-12-21 were copied over the new ones in its
+  `cache_apk_aarch64`. The kernel package was not rebuilt.
+- **Checked inside the images.** `26122401` against `26122105`: 14844 files against 14845. `lib/repart.d/00-esp.conf` is gone and the
+  verity partition has a fixed 400 MB, the size the phone already has (duranium-build of 2026-12-22); gcc's libraries and mesa are newer;
+  the changed `hanoip` files are equal to the repo's. Each later image differs from the one before only in the files of its fixes.
+- **Delivery.** SHA-256 equal on both sides, `systemd-sysupdate update`, `scripts/slot-update`, reboot: 74 or 75 s from the reboot command to SSH.
+- **`26122401`, slot a.** The dashboard did not start (a credential line that systemd refuses), and the units copied to `/etc` on
+  2026-12-05 and a hand-made firewall file hid the new ones (PITFALLS).
+- **`26122402`, slot b.** Both fixed. The first `systemd-sysupdate` was cut with its SSH connection and the phone was rebooted
+  before that was noticed: it came back on slot a, with nothing in slot b to fall back to until the update was done again.
+- **`26122403`, slot a, the one running.** `hanoip-sentinel` and `hanoip-slot-install` corrected after a second review. `running`, nothing
+  failed, slot marked successful, `scripts/hanoip-etc-opaque` clean. From the LAN only port 53 answers (22, 880, 3000 and 8080 do not);
+  the dashboard refuses a foreign host name (403) and shows AdGuard's figures; the modem's EFS copies and the black box log are root's.
+- **Warm-up.** 2572 of 2574 names in 126 s, after about 3.5 min reading a log that still holds 1.46 million queries of the load tests of
+  2026-12-17 and 18. It was 28 to 46 s before.
+- **Not checked on the phone:** a hung service or a silent gateway up to the reboot limits, a refused SSH flood, a connection from the LAN to a
+  tailnet device (the rule was read, not tried), the pages over the USB cable.
+
+## edgegauge in the image (image `26122501`, 2026-12-25)
+
+- **A package of its own**, `pmaports/device/testing/edgegauge`, with files that are not in git
+  (`scripts/edgegauge-source`), so that the public repository carries no file of a private one and no binary. The
+  APKBUILD pins the commit and the sha512 of every file; the release build gives the same bytes from any folder.
+- **In through `install_if="device-motorola-hanoip-mainline"`**, not as a dependency and not with a mkosi option: a
+  dependency would stop the image build for anyone without the private checkout, and the device packages go into the
+  `base` image, which a `--package` on the command line does not name. `scripts/duranium-image` copies the apk into
+  `mkosi.packages` when the files are there.
+- **The user is made at build time** from `/usr/lib/sysusers.d/zz-edgegauge.conf` (mkosi runs `systemd-sysusers`, and
+  `mkosi.finalize` moves `/etc` into the confext). The phone has no `passwd` of its own in the mutable layer, so the
+  image's is the one in use.
+- **Enabled by its own preset** (`20-edgegauge.preset`), so the device package changes only in its firewall file.
+- **Build.** `scripts/edgegauge-source`, `scripts/setup-pmaports`, `scripts/pmb -o build --force` for the device package and for
+  `edgegauge`, and `scripts/duranium-image` with the options of `26121801`. Offline and with the index files of 2026-12-21, as for
+  `26122403`. pmbootstrap wanted `crossdirect`, which an offline build does not have: the package says `!pmb:crossdirect`.
+- **Checked inside the image** against `26122403` (erofs extracted in a container): the 8 files of edgegauge and its plugin are the
+  only new ones; one new user (988), every other number the same; `hanoip-health`, `hanoip-ml-charge` and the firewall file as in this
+  repo; and from Alpine iproute2 7.4.0 (7.3.0 before) and mesa r1.
+- **Delivery.** SHA-256 equal on both sides, `systemd-sysupdate update` as a service of the phone (35 s), `veritysetup verify` of the new
+  pair, `scripts/slot-update` (slot b), reboot: 74 s from the reboot command to SSH. `26122403` stays in slot a.
+- **On the phone, the first minutes.** `running`, nothing failed, slot b marked good, `/run/hanoip-slot-good` says `yes`,
+  `hanoip-etc-opaque` clean, DNS answers, the battery at 82 % and not charging. edgegauge waited for the tailnet and listens on its two
+  addresses only; from the LAN 8470 does not answer. It read every figure and the plugin's 13 items, with 5.5 MB of memory.
+- **Two lines of the comparison say DIFFERS from the first samples, and this is why.** `power.watts`, 1.68 W old and 1.21 W new over 26
+  samples: both read the same two files, but the dashboard reads them while it answers the request, and edgegauge on its own 10 s
+  timer. The energy each one adds up by itself agrees: 1.28 W and 1.35 W on average over the same 9 minutes. The daily energy is the
+  figure to judge. `cpu.mhz_min`, 1180 and 729 MHz: probably the same cause, not proven.
+- **Known:** `http://motorola-hanoip:8470/` answers 403, because the kernel's name is `duranium`; the full `.ts.net` name and the
+  address work. Fixed in edgegauge, not in this image.
+- **Not checked:** a charge past the limit (`/run/hanoip-ml-charge.over`), the port over the USB cable, the address filter against a
+  neighbour on the LAN.
+
