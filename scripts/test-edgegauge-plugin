@@ -1,9 +1,9 @@
 #!/bin/sh
-# Checks hanoip-edgegauge (the phone's plugin for edgegauge) without the phone: the unit tests inside the source
-# (rustc --test), then the binary against a made-up /sys, /proc, /run and /var, with the real scripts that hold the
-# limits, in the clean environment the agent gives a plugin. The report is checked against the edgegauge.plugin/v1
-# contract. With HANOIP_EDGEGAUGE_DIR set to a checkout of edgegauge, its own parser reads the reports too (cargo,
-# offline; the checkout is not written to).
+# Checks hanoip-edgegauge (the phone's plugin for edgegauge) without the phone: the unit tests in
+# hanoip-edgegauge-tests.rs (rustc --test), then the binary against a made-up /sys, /proc, /run and /var, with the
+# real scripts that hold the limits, in the clean environment the agent gives a plugin. The report is checked against
+# the edgegauge.plugin/v1 contract. With HANOIP_EDGEGAUGE_DIR set to a checkout of edgegauge, its own parser reads the
+# reports too (cargo, offline; the checkout is not written to).
 set -eu
 cd "$(dirname "$0")/.."
 d=pmaports/device/testing/device-motorola-hanoip
@@ -13,7 +13,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 rustc --edition 2021 --test -o "$tmp/unit" "$d/hanoip-edgegauge.rs"
 "$tmp/unit" -q >/dev/null
-rustc --edition 2021 -o "$tmp/phone" "$d/hanoip-edgegauge.rs"
+# The package's build has the source files of source= only: the plugin must compile without its test file.
+mkdir "$tmp/alone"; cp "$d/hanoip-edgegauge.rs" "$tmp/alone/"
+rustc --edition 2021 -o "$tmp/phone" "$tmp/alone/hanoip-edgegauge.rs"
 
 # What the plugin relies on in other files of the package.
 grep -q "gp('g.above', as, gt(600))" "$d/dashboard/index.html" || fail "the dashboard no longer warns at 600 s above the limit: ABOVE_LONG_S"
