@@ -700,3 +700,26 @@ Not done: the disk was not formatted, wiped or repartitioned. Its data (`obsidia
   tailnet, no restart or reboot asked by the sentinel.
 - **Known and harmless:** the sentinel logs a `socket.gaierror` traceback when it looks up Telegram's address before the
   network is up.
+
+## Images `26122401` to `26122403` (`pkgrel 91` to `93`): the security audit (2026-12-24)
+
+- **Why.** The fixes of the audit (CHANGELOG, "Security"). The first two images were replaced the same evening by what the phone showed.
+- **Build.** `scripts/setup-pmaports`, `scripts/pmb -o build --force device-motorola-hanoip` and `scripts/duranium-image` with the
+  options of `26121801`, all by the agent. `-o` (offline) because that day's Alpine edge index had packages with two `p:` lines, which
+  pmbootstrap 3.12.1 refuses ("Key provides specified twice"): the index files of 2026-12-21 were copied over the new ones in its
+  `cache_apk_aarch64`. The kernel package was not rebuilt.
+- **Checked inside the images.** `26122401` against `26122105`: 14844 files against 14845. `lib/repart.d/00-esp.conf` is gone and the
+  verity partition has a fixed 400 MB, the size the phone already has (duranium-build of 2026-12-22); gcc's libraries and mesa are newer;
+  the changed `hanoip` files are equal to the repo's. Each later image differs from the one before only in the files of its fixes.
+- **Delivery.** SHA-256 equal on both sides, `systemd-sysupdate update`, `scripts/slot-update`, reboot: 74 or 75 s from the reboot command to SSH.
+- **`26122401`, slot a.** The dashboard did not start (a credential line that systemd refuses), and the units copied to `/etc` on
+  2026-12-05 and a hand-made firewall file hid the new ones (PITFALLS).
+- **`26122402`, slot b.** Both fixed. The first `systemd-sysupdate` was cut with its SSH connection and the phone was rebooted
+  before that was noticed: it came back on slot a, with nothing in slot b to fall back to until the update was done again.
+- **`26122403`, slot a, the one running.** `hanoip-sentinel` and `hanoip-slot-install` corrected after a second review. `running`, nothing
+  failed, slot marked successful, `scripts/hanoip-etc-opaque` clean. From the LAN only port 53 answers (22, 880, 3000 and 8080 do not);
+  the dashboard refuses a foreign host name (403) and shows AdGuard's figures; the modem's EFS copies and the black box log are root's.
+- **Warm-up.** 2572 of 2574 names in 126 s, after about 3.5 min reading a log that still holds 1.46 million queries of the load tests of
+  2026-12-17 and 18. It was 28 to 46 s before.
+- **Not checked on the phone:** a hung service or a silent gateway up to the reboot limits, a refused SSH flood, a connection from the LAN to a
+  tailnet device (the rule was read, not tried), the pages over the USB cable.

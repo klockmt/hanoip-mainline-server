@@ -51,7 +51,7 @@ Everything is scripted. Steps marked **[manual]** need your hands on the phone o
 
 ```sh
 git clone https://github.com/klockmt/hanoip-mainline-server.git && cd hanoip-mainline-server
-cp .env.example .env      # [manual] set HANOIP_USER (the login name you will use) and adjust paths if you like
+install -m 600 .env.example .env      # [manual] set HANOIP_USER (the login name you will use) and adjust paths if you like
 scripts/check-host
 ```
 
@@ -196,7 +196,7 @@ I want to be clear about what has and has not been run end to end.
 
 ## What is not in this repo
 
-Partition backups, the device collection (serial, MAC and IMEI), and the proprietary firmware from `/vendor`. Take them from your own phone with `scripts/backup-partitions` and `scripts/collect-device`.
+Partition backups, the device collection (serial, MAC and IMEI), and the proprietary firmware from `/vendor`. Take them from your own phone with `scripts/backup-partitions` and `scripts/collect-device`. Only root on the phone can read the collection; copy it to the PC with `. ./.env; adb exec-out su -c 'tar -C /data/local/tmp/hanoip-kernel -cf - .' | tar -xf - -C "$HANOIP_COLLECTION_DIR"` (in `sh`, from this folder; this command was not run yet).
 
 ## License
 

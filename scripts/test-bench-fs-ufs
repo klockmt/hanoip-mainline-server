@@ -25,7 +25,7 @@ for f in bench-fs-ufs-device bench-fs-ufs-small bench-fs-ufs-age bench-fs-ufs-cr
 done
 out=$(plan run ext4 f2fs:nodiscard,nolazytime) || fail "run exits non-zero with DRY_RUN=1"
 echo "$out" | grep -q "bench-fs-ufs-device 5 256 20 ext4 f2fs:nodiscard,nolazytime" || fail "run plan lacks the device call: $out"
-echo "$out" | grep -q "StandardOutput=truncate:/var/tmp/fsbench/log" || fail "a run keeps the previous run's log lines: $out"
+echo "$out" | grep -q "StandardOutput=truncate:/var/lib/hanoip-fsbench/log" || fail "a run keeps the previous run's log lines: $out"
 out=$(cd "$dir" && DRY_RUN=1 BENCH_AGE="50 80" BENCH_REPS=3 sh scripts/bench-fs-ufs run ext4 2>&1) || fail "aging run exits non-zero"
 echo "$out" | grep -q "env BENCH_AGE='50 80' sh .*bench-fs-ufs-device 3 256 20 ext4" || fail "aging levels do not reach the device: $out"
 out=$(cd "$dir" && DRY_RUN=1 BENCH_DNS=1 BENCH_RUNTIME_S=60 sh scripts/bench-fs-ufs run ext4@none 2>&1) || fail "DNS run exits non-zero"

@@ -21,6 +21,7 @@ root() { HANOIP_USER=root "$dir/hanoip-ssh" "$@"; }
 
 case $what in
 password)
+	hide_secrets
 	[ -n "${HANOIP_SUDO_PASSWORD:-}" ] || { echo "HANOIP_SUDO_PASSWORD is not set in .env" >&2; exit 1; }
 	[ -n "${HANOIP_USER:-}" ] || { echo "HANOIP_USER is not set in .env" >&2; exit 1; }
 	if [ -n "${DRY_RUN:-}" ]; then echo "+ set the password hash of $HANOIP_USER (value not shown)"; exit 0; fi

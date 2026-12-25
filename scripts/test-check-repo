@@ -2,7 +2,8 @@
 # Checks the private-data scan of scripts/check-repo on a throwaway git repository (no phone, no real data):
 # a 15-digit number (IMEI-like), the login user and the names in HANOIP_PRIVATE_NAMES from .env, planted in a
 # committable file, must each be reported (without echoing them back), and a long hex checksum or a longer word
-# that merely contains one of them must not. Upstream authors' e-mails in kernel/mainline/patches, and in the kernel
+# that merely contains one of them must not. So must an address of the home network, a value of .env, a token, a file changed
+# only in the index, a commit that was not pushed yet and a binary file nobody checked. Upstream authors' e-mails in kernel/mainline/patches, and in the kernel
 # package's copies of those patches, are allowed.
 set -eu
 cd "$(dirname "$0")/.."
@@ -17,15 +18,17 @@ scan() {
 	rm -rf "$dir/r"; mkdir -p "$dir/r/scripts" "$dir/r/$(dirname "$f")"
 	cp "$src" "$dir/r/scripts/check-repo"
 	(cd "$dir/r" && git init -q && printf '.env\n' > .gitignore &&
-		printf 'HANOIP_USER=planteduser\nHANOIP_HOST=host\nHANOIP_PRIVATE_NAMES="plantedname other-name"\n' > .env &&
+		printf 'HANOIP_USER=planteduser\nHANOIP_HOST=host\nHANOIP_PRIVATE_NAMES="plantedname other-name"\nHANOIP_ROUTER_IP=10.99.88.1\nHANOIP_SUDO_PASSWORD=planted-pass\n' > .env &&
 		printf '%s\n' "$2" > "$f" && git add -A)
 	out=$(cd "$dir/r" && sh scripts/check-repo 2>&1 || true)
 	if echo "$out" | grep -qF "FAIL  private-looking data: $f"; then got=hit; else got=clean; fi
 	[ "$got" = "$3" ] || { echo "FAIL $1: $got, expected $3" >&2; bad=1; }
-	# the user name and the private names must never be echoed back
-	if echo "$out" | grep -qiE 'planteduser|plantedname|other-name'; then echo "FAIL $1: the report prints a name" >&2; bad=1; fi
+	# no value may be echoed back: not a name, and not what a pattern found
+	if echo "$out" | grep -qiE "planteduser|plantedname|other-name|planted-pass|10\.99\.88\.1|$mac|$em|$n15"; then echo "FAIL $1: the report prints the value" >&2; bad=1; fi
 }
 n15=$(printf "12345%s" 6789012345)
+# Built at run time, like n15, so this file itself holds no e-mail, MAC or address for the scan to find.
+em="dev@example"; em="$em.org"; mac=$(printf '12:34:56:%s' '78:9A:BC'); lan=$(printf '192.168.%s' 7.20)
 scan "15-digit number" "serial $n15 here" hit
 scan "15-digit number at line start" "$n15" hit
 scan "login user as a word" "ssh planteduser@somewhere" hit
@@ -38,8 +41,6 @@ scan "private name as a word" "made by plantedname here" hit
 scan "private name in capitals" "PLANTEDNAME" hit
 scan "private name with a hyphen" "credit: other-name" hit
 scan "longer word with a private name" "plantednamesake" clean
-# Built at run time, like n15, so this file itself holds no e-mail or MAC for the scan to find.
-em="dev@example"; em="$em.org"; mac=$(printf '12:34:56:%s' '78:9A:BC')
 scan "private name in an upstream patch" "From: plantedname <$em>" hit kernel/mainline/patches/0001-x.patch
 scan "upstream author e-mail in a patch" "From: Kernel Dev <$em>" clean kernel/mainline/patches/0001-x.patch
 scan "the same e-mail anywhere else" "From: Kernel Dev <$em>" hit
@@ -50,6 +51,33 @@ scan "private name in the kernel package's copy" "From: plantedname <$em>" hit $
 scan "e-mail in the kernel package's APKBUILD" "maintainer=\"Kernel Dev <$em>\"" hit $kp/APKBUILD
 scan "MAC placeholder" "parse AA:BB:CC:DD:EE:FF here" clean
 scan "MAC-like value" "mac $mac" hit
+scan "a real MAC next to the placeholder" "AA:BB:CC:DD:EE:FF and $mac" hit
+scan "e-mail under a country domain" "$(printf 'someone%smail.example.com.br' @)" hit
+scan "a systemd unit is not an e-mail" "getty@ttyGS0.service" clean
+scan "a sysupdate pattern is not an e-mail" "20-uki.transfer: %M_%W_%w_@v+@l-@d.efi" clean
+scan "home path with no slash at the end" "$(printf 'cd /home/%s' someone)" hit
+scan "address of a home network" "ping $lan" hit
+scan "tailnet address" "$(printf 'ssh 100.%s' 101.102.103)" hit
+scan "Tailscale's own DNS and a version number" "100.100.100.100, version 10.0.7" clean
+scan "address from .env" "the router is 10.99.88.1" hit
+scan "password from .env" "xplanted-passx" hit
+scan "bot token" "$(printf '123456789:%s' AAbbCCddEEffGGhhIIjjKKllMMnnOOppQQr)" hit
+
+# What is committed counts, not only what the working copy says: a value removed after git add, and one in a commit whose next
+# commit removes it, still go to GitHub.
+scan "clean start" "nothing" clean
+(cd "$dir/r" && echo "mac $mac" > notes.txt && git add notes.txt && echo nothing > notes.txt)
+out=$(cd "$dir/r" && sh scripts/check-repo 2>&1 || true)
+echo "$out" | grep -q 'private-looking data: notes.txt:1 (MAC)' || { echo "FAIL: a value that is only in the index is not reported" >&2; bad=1; }
+(cd "$dir/r" && git commit -qm one && git add notes.txt && git commit -qm two)
+out=$(cd "$dir/r" && sh scripts/check-repo 2>&1 || true)
+echo "$out" | grep -qE 'private-looking data: [0-9a-f]+ b/notes.txt \(MAC, in a commit not pushed yet\)' || { echo "FAIL: a value in a commit to push is not reported" >&2; bad=1; }
+if echo "$out" | grep -q "$mac"; then echo "FAIL: the report of a commit prints the value" >&2; bad=1; fi
+(cd "$dir/r" && git update-ref refs/remotes/origin/beta HEAD)
+if (cd "$dir/r" && sh scripts/check-repo 2>&1 || true) | grep -q 'FAIL  private-looking'; then echo "FAIL: a commit that was already pushed is reported again" >&2; bad=1; fi
+printf 'a\0b' > "$dir/r/photo.bin"; (cd "$dir/r" && git add photo.bin)
+(cd "$dir/r" && sh scripts/check-repo 2>&1 || true) | grep -q 'binary file not checked for private data: photo.bin' || { echo "FAIL: a new binary file passes unchecked" >&2; bad=1; }
+
 # APKBUILD sources: a local file that is missing is reported; a downloaded tarball (.tar.gz, or the kernel's .tar.xz)
 # is not, since it never sits next to the APKBUILD.
 rm -rf "$dir/a"; mkdir -p "$dir/a/scripts" "$dir/a/pmaports/device/testing/x"

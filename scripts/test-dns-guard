@@ -27,12 +27,20 @@ class H(http.server.BaseHTTPRequestHandler):
     def reply(self, obj):
         body = b"" if obj is None else json.dumps(obj).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def refused(self):
+        if self.headers.get("Authorization") != "Basic aGFub2lwOnB3":
+            self.send_error(401)
+            return True
     def do_GET(self):
+        if self.refused():
+            return
         s = state()
         if s.get("status"):
             self.send_error(s["status"]); return
         self.reply({"upstream_dns": s["upstream"], "bootstrap_dns": ["9.9.9.10"]})
     def do_POST(self):
+        if self.refused():
+            return
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         s = state()
         if self.path == "/control/test_upstream_dns":
@@ -52,6 +60,7 @@ EOF
 echo '{"upstream": [], "ok": []}' > "$dir/state.json"
 python3 "$dir/fake.py" "$dir" & pid=$!
 i=0; while [ ! -s "$dir/port" ]; do i=$((i + 1)); [ $i -lt 50 ] || fail "the fake API did not start"; sleep 0.1; done
+mkdir "$dir/creds"; echo hanoip:pw > "$dir/creds/adguard-auth"; export CREDENTIALS_DIRECTORY=$dir/creds
 printf '#!/bin/sh\necho "$1" >> "%s/alerts"\n' "$dir" > "$dir/alert"; chmod +x "$dir/alert"
 export HANOIP_ADGUARD_API="http://127.0.0.1:$(cat "$dir/port")" HANOIP_DNS_GUARD_RUN=$dir/run HANOIP_ALERT_CMD=$dir/alert
 

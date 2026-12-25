@@ -4,8 +4,10 @@
 # Nothing is written to the partitions; it only reads them with dd and copies system files.
 set -u
 
-# An empty DEST (DEST= sh ...) keeps everything only in $STAGE; the default copies to shared storage.
-: "${DEST=/storage/emulated/0/Download/hanoip-kernel}"
+# The collection holds the serial, the MACs and the partitions with the IMEI, so it stays in $STAGE, which only root can read.
+# DEST=/storage/emulated/0/Download/hanoip-kernel also copies it to shared storage, where other apps can read it: delete it there
+# once it is on the PC.
+: "${DEST=}"
 STAGE=/data/local/tmp/hanoip-kernel
 MIN_FREE_KB=2097152
 SELF=$(readlink -f "$0")
@@ -86,6 +88,7 @@ collect_device_tree() {
 }
 
 run_as_root() {
+  umask 077
   rm -rf "$STAGE"
   mkdir -p "$STAGE"
   : > "$ERRORS"
@@ -119,11 +122,11 @@ main() {
   fi
 
   echo "Requesting root (grant access in the root manager)..."
-  if ! su -c "/system/bin/sh $SELF --root"; then
+  if ! su -c "DEST='$DEST' /system/bin/sh $SELF --root"; then
     echo "Failed to get root or the collection was interrupted." >&2
     exit 1
   fi
-  echo "Files in: $DEST"
+  echo "Files in: ${DEST:-$STAGE (only root can read them)}"
 }
 
 main "$@"

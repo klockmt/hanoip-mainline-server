@@ -2,6 +2,8 @@
 # Copy modem EFS partitions to /run/efs, served read-only by rmtfs.
 # Partitions: modemst1, modemst2, fsg, fsc (by partlabel).
 # fsg only exists per slot (fsg_a, fsg_b: identical copies); the 4.14 links fsg to the active one.
+# The copies keep the access of the partitions: only root (they hold the phone's identity). rmtfs and tqftpserv run as root.
+umask 077
 mkdir -p /run/efs /var/lib/tqftpserv
 for p in modemst1:modem_fs1 modemst2:modem_fs2 fsg:modem_fsg fsc:modem_fsc; do
     src=/dev/disk/by-partlabel/${p%%:*}

@@ -17,7 +17,7 @@ networkmanager-cli wpa_supplicant rmtfs tqftpserv linux-firmware-ath10k wireless
 PKGS=$(echo $PKGS)
 if [ -n "${DRY_RUN:-}" ]; then
 	echo "+ check that the phone runs the 4.14 server and that super is not in use"
-	echo "+ pv -L 1m modules-*.tar.gz and kernel/mainline/root-overlay | hanoip-ssh 'cat > /var/tmp/...'"
+	echo "+ pv -L 1m modules-*.tar.gz and kernel/mainline/root-overlay | hanoip-ssh 'cat > STAGE/...' (a private folder in the login user's home)"
 	echo "+ hanoip-sudo: hash super outside [$OFF, +$SIZE); losetup -o $OFF --sizelimit $SIZE; mkfs.ext4 -L hanoip_ml if new, e2fsck -p"
 	echo "+ hanoip-sudo: apk --root add $PKGS; overlay; firmware, Wi-Fi, Tailscale, nftables and SSH from the server"
 	echo "+ hanoip-sudo: umount; hash super again and compare"
@@ -28,9 +28,11 @@ mods=$(ls "$k"/out/modules-*.tar.gz 2>/dev/null | head -1)
 [ -n "$mods" ] || { echo "missing $k/out/modules-*.tar.gz (run scripts/build-mainline-kernel)" >&2; exit 1; }
 case $("$dir/hanoip-ssh" 'uname -r') in 4.14.*) ;; *) echo "the phone is not running the 4.14 server" >&2; exit 1 ;; esac
 echo "uploading $(basename "$mods") and the overlay (1 MB/s)"
-pv -L 1m -q "$mods" | "$dir/hanoip-ssh" 'cat > /var/tmp/hanoip-ml-modules.tar.gz'
+there=$(stage_dir)
+trap '"$dir/hanoip-ssh" "rm -rf $there"' EXIT
+pv -L 1m -q "$mods" | "$dir/hanoip-ssh" "cat > $there/modules.tar.gz"
 tar -C "$HANOIP_ROOT/kernel/mainline/root-overlay" --owner=0 --group=0 -czf - . | pv -L 1m -q |
-	"$dir/hanoip-ssh" 'cat > /var/tmp/hanoip-ml-overlay.tar.gz'
+	"$dir/hanoip-ssh" "cat > $there/overlay.tar.gz"
 echo "running on the phone as root"
 
 phone=$(cat <<'EOF'
@@ -69,8 +71,8 @@ cp /etc/apk/repositories $MNT/etc/apk/
 apk --root $MNT --initdb --arch aarch64 add $PKGS
 mkdir -p $MNT/lib/modules
 rm -rf $MNT/lib/modules/*
-tar -C $MNT/lib/modules -xzf /var/tmp/hanoip-ml-modules.tar.gz
-tar -C $MNT --no-same-owner -xzf /var/tmp/hanoip-ml-overlay.tar.gz
+tar -C $MNT/lib/modules -xzf @STAGE@/modules.tar.gz
+tar -C $MNT --no-same-owner -xzf @STAGE@/overlay.tar.gz
 echo hanoip-ml > $MNT/etc/hostname
 printf '127.0.0.1\tlocalhost hanoip-ml\n::1\tlocalhost hanoip-ml\n' > $MNT/etc/hosts
 printf '/dev/loop7\t/\text4\trw,noatime\t0 0\n' > $MNT/etc/fstab
@@ -145,9 +147,8 @@ trap - EXIT
 after=$(outside)
 echo "super outside the region after:  $after"
 [ "$before" = "$after" ] || fail "super changed outside the region"
-rm -f /var/tmp/hanoip-ml-modules.tar.gz /var/tmp/hanoip-ml-overlay.tar.gz
 echo "root written: ext4 $LABEL at $OFF + $SIZE of $DEV"
 EOF
 )
-phone=$(printf '%s\n' "$phone" | sed "s|@OFF@|$OFF|; s|@SIZE@|$SIZE|; s|@USER@|$HANOIP_USER|; s|@PKGS@|$PKGS|")
+phone=$(printf '%s\n' "$phone" | sed "s|@OFF@|$OFF|; s|@SIZE@|$SIZE|; s|@USER@|$HANOIP_USER|; s|@PKGS@|$PKGS|; s|@STAGE@|$there|")
 "$dir/hanoip-sudo" "$phone"

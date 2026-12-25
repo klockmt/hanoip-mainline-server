@@ -3,6 +3,7 @@
 # the ssh stdin, so it is never in an argument list or a log; the command goes over as base64, so any quoting
 # works. The command cannot read stdin. E.g.: scripts/hanoip-sudo 'rc-service hanoip-charge-limit status'
 . "$(dirname "$0")/env.sh"
+hide_secrets
 [ -n "${HANOIP_SUDO_PASSWORD:-}" ] || { echo "HANOIP_SUDO_PASSWORD is not set in .env" >&2; exit 1; }
 [ $# -eq 1 ] || { echo "usage: $0 'command'" >&2; exit 2; }
 cmd=$(printf '%s' "$1" | base64 -w0)

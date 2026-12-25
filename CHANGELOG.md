@@ -10,6 +10,33 @@ Up to v0.1.14 the notes lived only in the message of each annotated tag; this fi
 
 ## [Unreleased]
 
+### Security
+
+- Files that root reads on the phone are staged in a private folder, no longer under a fixed name in `/tmp` or `/var/tmp`, where a
+  compromised local service could swap them (`slot-update`, `flash-boot-ssh`, `push-modules`, `mainline-make-root`, `backup-server`, `bench-fs-ufs`).
+- `hanoip-slot-install` refuses images in a folder that another user can write to or swap.
+- AdGuard Home's admin page and API ask for a login (`HANOIP_ADGUARD_PASSWORD` in `.env`). Any tailnet device could change the DNS of the
+  whole house. **After the update, set the password and run `scripts/adguard-install`**: until then the admin page does not open, the dashboard shows no AdGuard figures and
+  `hanoip-dns-guard` does not switch to plain DNS when the encrypted servers are blocked.
+- `scripts/adguard-install` edits AdGuard's configuration as AdGuard's own user, no longer as root.
+- The home LAN can no longer open connections into the tailnet through the phone: only replies pass. The AdGuard page and the
+  dashboard are refused over the USB cable.
+- A flood of DNS queries or SSH connections, or a silenced gateway, can no longer keep the phone rebooting: `hanoip-sentinel` reboots
+  for a service once a day at most, `hanoip-watchdog` for the network three times.
+- Files with the phone's identity or a password are readable by their owner only: the modem's EFS copies on the phone, `.env`, the
+  partition backups and the device tree of `abl-read-handover`. `collect-device` copies to shared storage only with `DEST=`.
+- `sh -x` no longer prints the phone's sudo password in any script.
+- The builds stop at a source whose hash is not the one in this repository (`build-image`, `build-kernel`, `build-mainline-kernel`).
+- `push-firmware` takes only plain file names from the collection, and works from any folder.
+- `check-repo` also finds private addresses, tokens and the values of `.env`, in the index and in commits not pushed yet, and no longer prints
+  what it found. The addresses it missed are out of the docs and tests; the git history still has them.
+- The dashboard answers only when opened by its address or a tailnet name, and bounds idle connections.
+- The black box log is readable by root only, and a process name can no longer write a line in it.
+- The DNS warm-up has a limit on memory and time.
+- A message with a broken character can no longer stop the Telegram bot.
+- `scripts/adguard-install` no longer copies the image's units to `/etc`, where they hid every later version, fixes included.
+  **After the update, run `scripts/hanoip-etc-opaque --fix` and reboot**: it now finds those copies, scripts in `/etc/hanoip` included, and moves them away, and lists firewall files that no image carries.
+
 ## [3.0.1] - 2026-12-21
 
 A PC plugged in where the hub was reaches the phone over USB again; in v3.0.0 it could see no phone until a reboot. Tested as image `26122105`

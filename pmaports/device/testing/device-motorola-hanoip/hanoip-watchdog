@@ -4,7 +4,8 @@
 # is not scheduled, nothing feeds) and a network that does not come back. A check passes when the default gateway
 # answers or a usb* link is up (someone is at the cable).
 # To keep a dead router from turning into a boot loop: nothing is checked in the first GRACE seconds of the uptime, at
-# most MAX resets in a row are caused this way (the count goes to zero after HEALTHY good checks in a row), and
+# most MAX resets in a row are caused this way (the count goes to zero after HEALTHY good checks in a row, once the last
+# reset is DAY minutes old: a neighbour who silences the gateway from time to time gets MAX reboots a day, no more), and
 # the phone says on Telegram, when it can, that the watchdog reset it. State is in STATE, which survives a reset.
 # Closing the device without the magic character would leave the watchdog armed, so TERM writes it first.
 # Under systemd (hanoip-watchdog.service sets NOTIFY_SOCKET) PID 1 owns /dev/watchdog (RuntimeWatchdogSec), so this
@@ -27,6 +28,7 @@ fails_max=${HANOIP_WATCHDOG_FAILS:-30}
 grace=${HANOIP_WATCHDOG_GRACE:-900}
 healthy_for=${HANOIP_WATCHDOG_HEALTHY:-60}
 max=${HANOIP_WATCHDOG_MAX:-3}
+day=${HANOIP_WATCHDOG_DAY:-1440}
 wait_reset=${HANOIP_WATCHDOG_RESET_WAIT:-120}
 loops=${HANOIP_WATCHDOG_LOOPS:-}
 
@@ -67,7 +69,7 @@ while :; do
 	elif reachable; then
 		fails=0; good=$((good + 1))
 		if [ -n "$pending" ]; then $alert "$pending" >/dev/null 2>&1; pending=; fi
-		if [ "$good" -ge "$healthy_for" ] && [ "$count" -ne 0 ]; then count=0; echo 0 > "$state/count"; fi
+		if [ "$good" -ge "$healthy_for" ] && [ "$count" -ne 0 ] && [ -n "$(find "$state/count" -mmin "+$day")" ]; then count=0; echo 0 > "$state/count"; fi
 	else
 		good=0; fails=$((fails + 1))
 		if [ "$fails" -ge "$fails_max" ]; then

@@ -41,7 +41,7 @@ cat > "$bin/journalctl" <<'EOF'
 #!/bin/sh
 case "$*" in
 *--list-boots*) printf '%s\n' '-2 0000 Mon' '-1 0001 Tue' ' 0 0002 Wed' ;;
-*hanoip-health*) cat "$TEST_DIR/health" 2>/dev/null ;;
+*_UID=0*hanoip-health*) cat "$TEST_DIR/health" 2>/dev/null ;; # without _UID=0 any process could write the answer
 *systemd-sysupdate*) cat "$TEST_DIR/sysupdate" 2>/dev/null ;;
 esac
 EOF
@@ -292,7 +292,7 @@ echo "nulls: ok"
 
 # 4. The server. Nothing runs before the first request (no timer).
 rm -f "$dir/runs"
-port=18080
+port=$("$py" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])') # a fixed one broke two runs at once
 env PATH="$bin:$PATH" HANOIP_PROC_DIR="$proc" HANOIP_SYS_DIR="$sys" HANOIP_SHARE_DIR="$share" \
 	HANOIP_DT_ABL_ARGS="$dir/abl-bootargs" HANOIP_STATUS_CMD="$bin/hanoip-status" \
 	HANOIP_WATCHDOG_STATE="$dir/no-count" HANOIP_DASHBOARD_BIND=127.0.0.1 HANOIP_DASHBOARD_PORT=$port HANOIP_DASHBOARD_TTL=4 \
@@ -332,6 +332,31 @@ expect GET '/%2e%2e/bin' 404
 expect POST /api/status 405
 expect PUT /api/status 405
 expect DELETE /api/status 405
+# A web page whose own name points at the phone (DNS rebinding) reads nothing; the address and the tailnet names work.
+host() { "$py" -c 'import http.client, sys
+c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=10)
+c.request("GET", "/api/status", headers={"Host": sys.argv[2]})
+print(c.getresponse().status)' $port "$1"; }
+for name in evil.example evil.example:$port 127.0.0.1.evil.example ts.net.evil.example; do
+	[ "$(host $name)" = 403 ] || fail "a request for the host name $name was answered"
+done
+for name in 127.0.0.1 phone:$port phone.tail1234.ts.net phone.tail1234.ts.net.:$port; do
+	[ "$(host $name)" = 200 ] || fail "a request for $name was refused"
+done
+# Connections that say nothing are bounded, and the page works again once they go.
+"$py" -c 'import socket, sys, time
+idle = [socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5) for _ in range(40)]
+time.sleep(1)
+closed = 0
+for s in idle:
+    s.settimeout(0.2)
+    try:
+        closed += s.recv(1) == b""
+    except TimeoutError:
+        pass
+sys.exit(not 8 <= closed < 40)' $port || fail "idle connections are not bounded to 32"
+sleep 0.5
+expect GET / 200
 echo "routes: ok"
 
 # The cache held: still one run for the whole burst above, and a new run after the 4 s TTL.

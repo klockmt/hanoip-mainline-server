@@ -47,6 +47,7 @@ want=$(sha256sum "$img" | cut -d' ' -f1)
 # The guard loop (local.d/05-hanoip-ml-guard.start) sets every partition but super's read-only every 2 s: stop it, then unlock userdata.
 root_ "pkill -f 05-hanoip-ml-guard || true; touch /run/hanoip-ml-keep; blockdev --setrw \$(readlink -f $dev); sleep 3; blockdev --getro \$(readlink -f $dev)" |
 	grep -qx 0 || { echo "userdata could not be made writable" >&2; exit 1; }
+hide_secrets
 {
 	printf '%s\n' "$HANOIP_SUDO_PASSWORD"
 	gzip -1 -c "$img" | pv -L 1m

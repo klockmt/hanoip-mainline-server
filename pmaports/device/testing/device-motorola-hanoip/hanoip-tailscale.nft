@@ -7,10 +7,10 @@ table inet filter {
 		iifname "eth*" udp dport 41641 accept comment "Tailscale direct connections over Ethernet"
 		iifname "wlan*" udp dport 41641 accept comment "Tailscale direct connections over Wi-Fi"
 	}
-	# Subnet route: the home LAN is advertised to the tailnet, so tailnet traffic may be forwarded to it. Replies from
-	# the LAN come back on the established rule, and the second rule keeps them explicit here.
+	# Subnet route: the home LAN is advertised to the tailnet, so tailnet traffic may be forwarded to it. Only replies
+	# go back: without the state match any device on the LAN could open connections into the tailnet through the phone.
 	chain forward {
 		iifname "tailscale0" accept comment "Forward tailnet traffic to the home LAN"
-		iifname "eth*" oifname "tailscale0" accept comment "Return LAN traffic to the tailnet"
+		iifname "eth*" oifname "tailscale0" ct state established,related accept comment "Return LAN traffic to the tailnet"
 	}
 }
